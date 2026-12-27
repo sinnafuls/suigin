@@ -33,3 +33,16 @@ impl Environment for Windows {
         std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
     }
 }
+
+/// One folder in place of `%LOCALAPPDATA%`, and no registry at all.
+pub(crate) struct Confined(pub PathBuf);
+
+impl Environment for Confined {
+    fn registry(&self, _: Hive, _: &str, _: &str) -> Option<String> {
+        None
+    }
+
+    fn local_app_data(&self) -> Option<PathBuf> {
+        Some(self.0.clone())
+    }
+}

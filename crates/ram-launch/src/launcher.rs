@@ -24,7 +24,7 @@ use windows_sys::Win32::System::Threading::{
     NORMAL_PRIORITY_CLASS,
 };
 
-use crate::env::{Environment, Windows};
+use crate::env::{Confined, Environment, Windows};
 use crate::fps::{self, AppliedCap};
 use crate::{discover, files, uri, win};
 
@@ -65,6 +65,13 @@ impl WindowsLauncher {
     /// Also undoes a frame-rate cap that a crash left behind.
     pub fn new(settings: LaunchSettings) -> Self {
         Self::with_env(Arc::new(Windows), settings)
+    }
+
+    /// Looks for the client, its settings and its logs only under `root`, which
+    /// stands in for `%LOCALAPPDATA%`. An installed Roblox is never found, so
+    /// end-to-end tests cannot start it.
+    pub fn confined_to(root: PathBuf, settings: LaunchSettings) -> Self {
+        Self::with_env(Arc::new(Confined(root)), settings)
     }
 
     fn with_env(env: Arc<dyn Environment>, settings: LaunchSettings) -> Self {

@@ -6,7 +6,7 @@ Resume from here. Order of work: the brief's phases 0 to 3.
 |---|---|
 | 0 Recon | Done. `parity.md`, `legacy-formats.md`, `defects.md`, `roblox-api.md`, `platform.md` |
 | 0.5 Contracts | Done. `ram-core` frozen; only the lead changes it |
-| 1 Foundations | All crates merged, including the `ram-app` shell. Left: wire the real parts in `main.rs`, then the end-to-end gate |
+| 1 Foundations | Done. `ram-app/src/main.rs` joins the real parts; the gate is `ram-app/tests/end_to_end.rs` (mock server, stub client) |
 | 2 Features | Not started |
 | 3 Adversarial review | Not started |
 

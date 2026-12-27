@@ -3068,13 +3068,23 @@ name = "ram-app"
 version = "0.1.0"
 dependencies = [
  "arboard",
+ "async-trait",
  "eframe",
  "egui_kittest",
+ "ram-api",
  "ram-core",
  "ram-engine",
+ "ram-launch",
+ "ram-vault",
+ "ram-watch",
  "rfd",
+ "serde_json",
+ "tempfile",
  "time",
  "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "wiremock",
  "zeroize",
 ]
 
