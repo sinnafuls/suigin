@@ -22,11 +22,12 @@ use crate::account_list::{
 use crate::app::{App, Phase, Platform, Tab};
 use crate::dialog::{Dialog, ImportStep, Risk};
 use crate::draft::Draft;
-use crate::quick_login::{AddStep, POLL_EVERY, Step};
+use crate::quick_login::{APPROVE_AFTER, AddStep, POLL_EVERY, Step};
 use crate::theme;
 
 mod access;
 mod chaos;
+mod safety;
 mod screens_games;
 
 #[derive(Default)]
@@ -179,6 +180,7 @@ impl Rig {
                     if *now == text {
                         now.clear();
                     }
+                    true
                 }
             }),
             show_folder: Arc::new(|| {}),
@@ -249,6 +251,15 @@ impl Rig {
         self.harness.get_by_label(label).click();
         self.harness.step();
         self.harness.step();
+    }
+
+    /// Long enough on the UI clock for Approve to come alive.
+    fn past_the_pause(&mut self) {
+        let now = |rig: &Self| rig.harness.ctx.input(|i| i.time);
+        let from = now(self);
+        while now(self) - from <= APPROVE_AFTER {
+            self.harness.step();
+        }
     }
 
     fn shows(&self, label: &str) -> bool {
@@ -368,6 +379,7 @@ fn a_failed_lookup_keeps_the_dialog_and_a_second_code_works() {
     rig.settle();
     assert!(rig.shows("Fake device"));
     assert!(rig.shows("Nowhere"));
+    rig.past_the_pause();
     rig.click("Approve");
     rig.settle();
     assert!(matches!(rig.step_of_quick_login(), Step::Approved));
@@ -399,6 +411,7 @@ fn double_clicks_send_one_request() {
     rig.settle();
     assert_eq!(rig.count("look_up"), 1);
 
+    rig.past_the_pause();
     rig.harness.get_by_label("Approve").click();
     rig.harness.get_by_label("Approve").click();
     rig.harness.step();

@@ -3,11 +3,11 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use ram_core::quick_login::{LoginOffer, OfferStatus, QuickLoginCode};
+use ram_core::quick_login::{DeviceInfo, LoginOffer, OfferStatus, QuickLoginCode};
 use ram_core::{AccountId, ApiError, Explain, Explanation, SecretString};
 use ram_engine::{Approval, Engine, EngineError};
 use time::OffsetDateTime;
-use tokio::sync::oneshot;
+use tokio::sync::oneshot::{self, error::TryRecvError};
 use tokio::task::JoinHandle;
 
 use crate::app::App;
@@ -15,6 +15,8 @@ use crate::background::{Poster, update};
 use crate::dialog::{Dialog, SecretInput};
 
 pub(crate) const POLL_EVERY: Duration = Duration::from_secs(4);
+/// An offer is short-lived, so a longer `Retry-After` would only stop the polling.
+pub(crate) const LONGEST_PAUSE: Duration = Duration::from_secs(60);
 
 // ---------------------------------------------------------------- approving
 
@@ -22,7 +24,7 @@ pub(crate) enum Step {
     Enter,
     LookingUp,
     Confirm(Box<Approval>),
-    Approving,
+    Approving(DeviceInfo),
     Approved,
     Declined,
 }
@@ -37,6 +39,17 @@ pub(crate) struct QuickLogin {
     pub error: Option<Explanation>,
     /// The code field or Decline was given the keyboard once.
     pub focused: bool,
+    /// When the confirm step was first drawn, on the UI clock.
+    pub asked_at: Option<f64>,
+}
+
+/// Seconds before Approve can be pressed, so that a second click meant for
+/// "Look up code" cannot land on it.
+pub(crate) const APPROVE_AFTER: f64 = 1.0;
+
+/// Whether there is anything the user can recognise the device by.
+pub(crate) fn identified(device: &DeviceInfo) -> bool {
+    device.device.is_some() || device.location.is_some()
 }
 
 impl QuickLogin {
@@ -51,6 +64,7 @@ impl QuickLogin {
             step: Step::Enter,
             error: None,
             focused: false,
+            asked_at: None,
         }
     }
 }
@@ -71,7 +85,8 @@ impl App {
         }
     }
 
-    /// Only for the "Look up" button.
+    /// Only for the "Look up" button, and for `Scene::QuickLoginConfirm` in the
+    /// demo, which runs on a mock API.
     pub(crate) fn look_up(&mut self) {
         let Some(Dialog::QuickLogin(dialog)) = &mut self.dialog else {
             return;
@@ -103,6 +118,7 @@ impl App {
                         dialog.step = Step::Confirm(Box::new(approval));
                         // Decline takes the keyboard.
                         dialog.focused = false;
+                        dialog.asked_at = None;
                     }
                     Err(error) => {
                         dialog.step = Step::Enter;
@@ -118,13 +134,14 @@ impl App {
         let Some(Dialog::QuickLogin(dialog)) = &mut self.dialog else {
             return;
         };
-        let approval = match std::mem::replace(&mut dialog.step, Step::Approving) {
-            Step::Confirm(approval) => *approval,
+        let approval = match std::mem::replace(&mut dialog.step, Step::Enter) {
+            Step::Confirm(approval) if identified(approval.device()) => *approval,
             other => {
                 dialog.step = other;
                 return;
             }
         };
+        dialog.step = Step::Approving(approval.device().clone());
         let serial = dialog.serial;
         let engine = Arc::clone(&self.engine);
         self.background.read(async move {
@@ -235,7 +252,7 @@ fn show(poster: &Poster, serial: u64, step: AddStep) {
 }
 
 /// Owns the offer from creation until it is redeemed or cancelled.
-async fn run_offer(
+pub(crate) async fn run_offer(
     engine: Arc<Engine>,
     poster: Poster,
     serial: u64,
@@ -258,7 +275,14 @@ async fn run_offer(
             () = tokio::time::sleep(pause) => {}
         }
         pause = POLL_EVERY;
-        match engine.poll_offer(&offer).await {
+        let polled = engine.poll_offer(&offer).await;
+        // The dialog may have been closed while the answer was on its way, and
+        // then an approval must not add the account.
+        if !matches!(stopped.try_recv(), Err(TryRecvError::Empty)) {
+            let _ = engine.cancel_offer(offer).await;
+            return;
+        }
+        match polled {
             Ok(OfferStatus::Created) => show(&poster, serial, waiting(&offer, None)),
             Ok(OfferStatus::UserLinked { account_name }) => {
                 show(&poster, serial, waiting(&offer, Some(account_name)));
@@ -271,7 +295,7 @@ async fn run_offer(
                     retry_after: Some(wait),
                 }) = &error
                 {
-                    pause = (*wait).max(POLL_EVERY);
+                    pause = (*wait).clamp(POLL_EVERY, LONGEST_PAUSE);
                 }
                 let why = error.explain();
                 poster.post(update(move |app| {

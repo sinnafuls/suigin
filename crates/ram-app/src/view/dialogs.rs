@@ -4,7 +4,7 @@ use eframe::egui::{
     self, Align2, Event, Key, Modifiers, Pos2, Rect, Sense, Stroke, Ui, WidgetInfo,
     accesskit::Role, vec2,
 };
-use ram_core::AccountId;
+use ram_core::{AccountId, SecretString};
 use time::OffsetDateTime;
 
 use crate::app::App;
@@ -13,7 +13,7 @@ use crate::clipboard::SecretKind;
 use crate::dialog::{CookieEntry, Dialog, Import, ImportStep, Restore};
 use crate::icons::{self, Icon};
 use crate::paste::Outcome;
-use crate::quick_login::{AddAccount, AddStep, QuickLogin, Step};
+use crate::quick_login::{APPROVE_AFTER, AddAccount, AddStep, QuickLogin, Step, identified};
 use crate::theme::{self, Type};
 use crate::widgets::{self, Button, RiskAnswer, Status, Tone, Width};
 
@@ -49,6 +49,8 @@ enum Act {
     Browser,
     SignInWindow,
     Copy(AccountId, SecretKind),
+    /// The code of a Quick Log In offer.
+    CopyCode(SecretString),
     Choose(Choice),
 }
 
@@ -302,6 +304,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) -> Option<Rect> {
             app.dialog = None;
             app.copy_secret(id, kind);
         }
+        Act::CopyCode(code) => app.hold_secret(code),
         Act::Choose(choice) => {
             app.dialog = None;
             app.choose(choice);
@@ -517,16 +520,34 @@ fn quick_login(app: &App, ui: &mut Ui, d: &mut QuickLogin, act: &mut Option<Act>
         Step::Confirm(approval) => {
             let under = format!("It will be signed in as {name}");
             heading(app, ui, d.account, "Is this your device?", &under);
-            device(ui, approval.device());
+            let known = identified(approval.device());
+            if known {
+                device(ui, approval.device());
+            } else {
+                widgets::remark(
+                    ui,
+                    Icon::Warn,
+                    Tone::Plain,
+                    "Roblox did not say which device this is, so it cannot be approved here. \
+                     Press Decline, then get a new code on your device and try again.",
+                );
+            }
             warning(ui);
             let focus = !std::mem::replace(&mut d.focused, true);
-            answers(ui, act, focus, false);
+            let now = ui.input(|i| i.time);
+            let wait = *d.asked_at.get_or_insert(now) + APPROVE_AFTER - now;
+            if wait > 0.0 {
+                let wait = std::time::Duration::from_secs_f64(wait);
+                ui.ctx().request_repaint_after(wait);
+            }
+            answers(ui, act, focus, false, known && wait <= 0.0);
         }
-        Step::Approving => {
+        Step::Approving(asking) => {
             let under = format!("It will be signed in as {name}");
             heading(app, ui, d.account, "Is this your device?", &under);
+            device(ui, asking);
             warning(ui);
-            answers(ui, act, false, true);
+            answers(ui, act, false, true, true);
         }
         Step::Approved | Step::Declined => {
             let (title, under) = if matches!(d.step, Step::Approved) {
@@ -573,7 +594,7 @@ fn device(ui: &mut Ui, device: &ram_core::quick_login::DeviceInfo) {
 
 /// Decline and Approve, the same size and look. Focus starts on Decline, and
 /// Enter never approves.
-fn answers(ui: &mut Ui, act: &mut Option<Act>, focus: bool, approving: bool) {
+fn answers(ui: &mut Ui, act: &mut Option<Act>, focus: bool, approving: bool, ready: bool) {
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         let width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
@@ -593,7 +614,8 @@ fn answers(ui: &mut Ui, act: &mut Option<Act>, focus: bool, approving: bool) {
                 )
             });
         });
-        let approve = ui.add(Button::new("Approve").width(width).busy(approving));
+        let approve = Button::new("Approve").width(width);
+        let approve = ui.add(approve.enabled(ready).busy(approving));
         if decline.clicked() {
             *act = Some(Act::Decline);
         }
@@ -675,7 +697,7 @@ fn add_account(ui: &mut Ui, d: &mut AddAccount, added: &str, hide: bool, act: &m
                     let copy = Button::new("Copy").icon(Icon::Copy).quiet();
                     ui.add_space((ui.available_width() - copy.size(ui).x).max(0.0));
                     if ui.add(copy).clicked() {
-                        ui.ctx().copy_text(code.expose().to_owned());
+                        *act = Some(Act::CopyCode(code.clone()));
                     }
                 });
                 ui.ctx()

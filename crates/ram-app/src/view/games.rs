@@ -36,6 +36,8 @@ pub(super) const PAGE: PageDef = PageDef {
 const PAUSE: f64 = 0.6;
 /// What to wait when Roblox limits requests without saying how long.
 const DEFAULT_WAIT: Duration = Duration::from_secs(60);
+/// A nonsense `Retry-After` must not overflow the clock.
+const LONGEST_WAIT: Duration = Duration::from_secs(24 * 60 * 60);
 const LIST_ROW: f32 = 48.0;
 
 // ------------------------------------------------------------------- state
@@ -52,7 +54,7 @@ impl Problem {
     fn new(error: &EngineError) -> Self {
         let until = match error {
             EngineError::Api(ApiError::RateLimited { retry_after }) => {
-                Some(Instant::now() + retry_after.unwrap_or(DEFAULT_WAIT))
+                Some(Instant::now() + retry_after.unwrap_or(DEFAULT_WAIT).min(LONGEST_WAIT))
             }
             _ => None,
         };

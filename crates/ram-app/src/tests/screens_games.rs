@@ -11,6 +11,8 @@ use ram_engine::ClientParts;
 use super::*;
 use crate::view::{GameTab, Page};
 
+mod retry_after;
+
 fn server(n: u32, playing: u32) -> GameServer {
     GameServer {
         job: JobId(uuid::Uuid::from_u128(u128::from(n) << 96)),
@@ -52,7 +54,7 @@ fn rig() -> (Rig, Arc<MockLauncher>) {
         pick_file: Arc::new(|| None),
         browser: None,
         copy_secret: Arc::new(|_: &str| true),
-        clear_secret: Arc::new(|_: &str| {}),
+        clear_secret: Arc::new(|_: &str| true),
         show_folder: Arc::new(|| {}),
     };
     let app = App::new(engine, rig.runtime.handle().clone(), platform);

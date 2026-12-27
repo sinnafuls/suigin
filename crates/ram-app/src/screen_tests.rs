@@ -146,7 +146,7 @@ impl Rig {
             pick_file: Arc::new(|| None),
             browser: None,
             copy_secret: Arc::new(|_: &str| true),
-            clear_secret: Arc::new(|_: &str| {}),
+            clear_secret: Arc::new(|_: &str| true),
             show_folder: Arc::new(|| {}),
         };
         let app = App::new(engine.clone(), runtime.handle().clone(), platform);
@@ -563,3 +563,5 @@ fn positions_are_put_in_words() {
     );
     assert_eq!(place_words(area(1920), &monitors), "2, full");
 }
+
+mod lag;

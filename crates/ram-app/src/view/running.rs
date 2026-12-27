@@ -197,6 +197,19 @@ impl App {
         if let Ok(relaunches) = self.engine.relaunches() {
             self.running.relaunches = relaunches.into_iter().collect();
         }
+        if let Ok(stages) = self.engine.launch_stages() {
+            for job in &mut self.running.queue {
+                if let Some(stage) = stages.get(&job.account) {
+                    job.stage = stage.clone();
+                }
+            }
+            for (account, stage) in &stages {
+                if !stage.is_final() && self.running.stage_of(*account).is_none() {
+                    self.running.on_stage(*account, stage.clone());
+                }
+            }
+            self.stages = stages.into_iter().filter(|s| !s.1.is_final()).collect();
+        }
     }
 
     /// The name of a game, looked up once. The place ID until then.

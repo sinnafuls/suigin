@@ -4,7 +4,7 @@
 //! function. That function should not await anything after the client has
 //! started, or a cancel could be reported for a client that is running.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -30,11 +30,17 @@ type LaunchFn = Arc<dyn Fn(Progress) -> LaunchFuture + Send + Sync>;
 pub struct Progress {
     account: AccountId,
     events: EventSink,
+    launched_since_queued: bool,
 }
 
 impl Progress {
     pub fn account(&self) -> AccountId {
         self.account
+    }
+
+    /// Another launch succeeded while this one waited in the queue.
+    pub fn launched_since_queued(&self) -> bool {
+        self.launched_since_queued
     }
 
     /// Signing in is done and the client is about to start.
@@ -53,6 +59,8 @@ const LONGEST_WAIT: Duration = Duration::from_secs(24 * 60 * 60);
 struct Job {
     account: AccountId,
     launch: LaunchFn,
+    /// `State::launched` when it was queued.
+    queued_at: u64,
 }
 
 struct State {
@@ -60,6 +68,8 @@ struct State {
     running: Option<(AccountId, AbortHandle)>,
     failed: Vec<Job>,
     paused: bool,
+    /// How many launches have succeeded.
+    launched: u64,
     /// The wanted delay, and the most it may grow to.
     delay: Duration,
     max_delay: Duration,
@@ -99,6 +109,8 @@ struct Shared {
     state: Mutex<State>,
     changed: Notify,
     events: EventSink,
+    /// The last stage announced for each account.
+    stages: Arc<Mutex<HashMap<AccountId, LaunchStage>>>,
 }
 
 impl Shared {
@@ -117,12 +129,23 @@ impl LaunchQueue {
     /// Must be called inside a tokio runtime. `delay` separates launches;
     /// `max_delay` bounds how far rate limits stretch it.
     pub fn new(delay: Duration, max_delay: Duration, events: EventSink) -> Self {
+        let stages = Arc::new(Mutex::new(HashMap::new()));
+        let latest = Arc::clone(&stages);
+        // Noted before it is sent, so that `stages` is never behind the events.
+        let events: EventSink = Arc::new(move |event| {
+            if let Event::Launch { account, stage } = &event {
+                let mut latest = latest.lock().unwrap_or_else(PoisonError::into_inner);
+                latest.insert(*account, stage.clone());
+            }
+            events(event);
+        });
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 pending: VecDeque::new(),
                 running: None,
                 failed: Vec::new(),
                 paused: false,
+                launched: 0,
                 delay,
                 max_delay,
                 current: delay,
@@ -130,9 +153,17 @@ impl LaunchQueue {
             }),
             changed: Notify::new(),
             events,
+            stages,
         });
         let worker = tokio::spawn(work(Arc::clone(&shared)));
         Self { shared, worker }
+    }
+
+    /// Where every account queued so far stands, for a listener that missed
+    /// events.
+    pub fn stages(&self) -> HashMap<AccountId, LaunchStage> {
+        let stages = self.shared.stages.lock();
+        stages.unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// Takes effect from the next launch that finishes.
@@ -160,8 +191,10 @@ impl LaunchQueue {
             return false;
         }
         state.failed.retain(|job| job.account != account);
+        let queued_at = state.launched;
         state.pending.push_back(Job {
             account,
+            queued_at,
             launch: Arc::new(move |progress| Box::pin(launch(progress))),
         });
         emit(&self.shared.events, account, LaunchStage::Queued);
@@ -224,7 +257,8 @@ impl LaunchQueue {
         let mut state = self.shared.state();
         let failed = std::mem::take(&mut state.failed);
         let count = failed.len();
-        for job in failed {
+        for mut job in failed {
+            job.queued_at = state.launched;
             emit(&self.shared.events, job.account, LaunchStage::Queued);
             state.pending.push_back(job);
         }
@@ -278,6 +312,7 @@ fn next(shared: &Shared, announced: &mut Option<(AccountId, Instant)>) -> Next {
     let progress = Progress {
         account: job.account,
         events: Arc::clone(&shared.events),
+        launched_since_queued: state.launched != job.queued_at,
     };
     let launch = Arc::clone(&job.launch);
     // Its own task, so that it can be cancelled and a panic stays inside it.
@@ -294,7 +329,10 @@ fn finish(shared: &Shared, job: Job, result: Result<Outcome, JoinError>) {
         Ok(outcome) => {
             state.pace(Some(&outcome));
             match outcome {
-                Ok(process) => LaunchStage::Started { process },
+                Ok(process) => {
+                    state.launched += 1;
+                    LaunchStage::Started { process }
+                }
                 Err(LaunchError::Cancelled) => LaunchStage::Cancelled,
                 Err(error) => {
                     state.failed.push(job);

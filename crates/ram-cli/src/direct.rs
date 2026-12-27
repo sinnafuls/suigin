@@ -145,7 +145,13 @@ async fn follow(
         interrupted: false,
     };
     let mut waiting: HashSet<_> = wanted.iter().copied().collect();
+    // Stages to look at before waiting for the next event.
+    let mut missed = Vec::new();
     while !waiting.is_empty() {
+        if let Some((account, stage)) = missed.pop() {
+            settle(&mut run, &mut waiting, account, stage, output);
+            continue;
+        }
         let event = tokio::select! {
             () = interrupt.as_mut(), if !run.interrupted => {
                 run.interrupted = true;
@@ -163,38 +169,53 @@ async fn follow(
                 output.note(&format!("{message} {next_step}"));
                 continue;
             }
-            Ok(_) | Err(RecvError::Lagged(_)) => continue,
-            Err(RecvError::Closed) => break,
-        };
-        if !waiting.contains(&account) {
-            continue;
-        }
-        let (status, message, next_step) = match stage {
-            LaunchStage::Started { process } => {
-                run.processes.extend(process);
-                ("started", None, None)
-            }
-            LaunchStage::Failed { message, next_step } => {
-                ("failed", Some(message), Some(next_step))
-            }
-            LaunchStage::Cancelled => ("cancelled", None, None),
-            LaunchStage::Waiting { rate_limited, .. } => {
-                if rate_limited {
-                    output.note("Roblox asked us to slow down. Waiting...");
-                }
+            // Events were missed, and with them perhaps how some launches ended.
+            Err(RecvError::Lagged(_)) => {
+                let stages = engine.launch_stages().unwrap_or_default();
+                missed = stages.into_iter().filter(|(_, s)| s.is_final()).collect();
                 continue;
             }
-            _ => continue,
+            Ok(_) => continue,
+            Err(RecvError::Closed) => break,
         };
-        waiting.remove(&account);
-        run.launches.push(Launched {
-            account,
-            status,
-            message,
-            next_step,
-        });
+        settle(&mut run, &mut waiting, account, stage, output);
     }
     run
+}
+
+/// Records how a waited-for account ended.
+fn settle(
+    run: &mut Run,
+    waiting: &mut HashSet<AccountId>,
+    account: AccountId,
+    stage: LaunchStage,
+    output: &mut Output<'_>,
+) {
+    if !waiting.contains(&account) {
+        return;
+    }
+    let (status, message, next_step) = match stage {
+        LaunchStage::Started { process } => {
+            run.processes.extend(process);
+            ("started", None, None)
+        }
+        LaunchStage::Failed { message, next_step } => ("failed", Some(message), Some(next_step)),
+        LaunchStage::Cancelled => ("cancelled", None, None),
+        LaunchStage::Waiting { rate_limited, .. } => {
+            if rate_limited {
+                output.note("Roblox asked us to slow down. Waiting...");
+            }
+            return;
+        }
+        _ => return,
+    };
+    waiting.remove(&account);
+    run.launches.push(Launched {
+        account,
+        status,
+        message,
+        next_step,
+    });
 }
 
 /// Waits for the engine to note what started, saves, and reports.
