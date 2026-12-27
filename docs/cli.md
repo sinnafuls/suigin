@@ -1,0 +1,71 @@
+# Command line
+
+`suigin` does the common jobs without the window.
+
+```
+suigin list
+suigin launch <account> --place <id> [--job <server id>]
+suigin launch <account> --place <id> --private-server <link>
+suigin launch <account> --follow <username or user ID>
+suigin session list
+suigin session start <name>
+```
+
+`<account>` is an alias, username or user ID, ignoring case. A name that fits two
+accounts is an error that lists them.
+
+Options for every command: `--json`, and `--password-stdin`, which reads the
+vault password from the first line of standard input. Without it, a protected
+vault asks on the terminal without showing what you type. Passwords, tokens and
+cookies are never taken as arguments. A private server link is an argument, so
+your shell may keep it in its history.
+
+## With Suigin open
+
+Only one program can have the account file open. While Suigin has it, `suigin`
+uses the app's [local API](local-api.md):
+
+1. In Suigin, open Settings, Local API. Turn it on, allow "List accounts" (and
+   "Start games" to launch), and make a token.
+2. Set `SUIGIN_API_TOKEN` to the token. Set `SUIGIN_API_PORT` if the port is not
+   7963.
+
+Launches are then handed to the app and `suigin` returns at once. The token is
+sent to whatever listens on that port of this PC, so keep the variables set only
+while the app's API is on.
+
+## With Suigin closed
+
+`suigin` opens the account file itself and waits for each launch to start or
+fail. The lock that lets several clients run belongs to the running program, so
+`session start` with several accounts stays open until those clients have
+closed. Ctrl+C ends it sooner and leaves them running. Your watcher settings
+apply while it is open.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Done |
+| 1 | Tried and failed |
+| 2 | Wrong command line, or an ambiguous name |
+| 3 | No such account or session, or no account file |
+| 4 | Refused: password, token, permission, or the app's API is off |
+
+Problems go to standard error with what to do next.
+
+## JSON output
+
+One object on standard output. Fields are only added, never renamed.
+
+| Command | Output |
+|---|---|
+| `list` | `{"accounts": [Account]}`, as in the local API |
+| `session list` | `{"sessions": [{"id", "name", "entries": [{"account", "target"}]}]}` |
+| `launch` | `{"launches": [{"account", "status", "message"?, "next_step"?}]}` |
+| `session start` | the same, with `"session": <id>` |
+
+`status` is `started`, `failed` or `cancelled` with Suigin closed, and `queued`
+when handed to the app. With `--json`, an error is the last line of standard
+error: `{"error": {"code", "message", "next_step"}}`. Errors in the command line
+itself are plain text.
