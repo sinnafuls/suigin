@@ -1,0 +1,113 @@
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/suigin-wordmark-dark.svg">
+    <img src="assets/suigin-wordmark-light.svg" alt="Suigin" height="80">
+  </picture>
+</h1>
+
+<p align="center">
+  <strong>One player, many accounts.</strong><br>
+  An open-source Roblox account manager for Windows, built in Rust.
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/status-in%20development-d29922?style=flat&colorA=222222" alt="Status: in development">
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-c8c8cc?style=flat&colorA=222222" alt="Windows 10 and 11">
+  <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/Rust-DEA584?style=flat&colorA=222222&logo=rust&logoColor=white" alt="Rust"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-GPL--3.0-3FB950?style=flat&colorA=222222" alt="Licence: GPL-3.0"></a>
+</p>
+
+<p align="center">
+  <a href="#build">Build</a> ·
+  <a href="#your-accounts">Your accounts</a> ·
+  <a href="#documentation">Documentation</a> ·
+  <a href="#contributing">Contributing</a>
+</p>
+
+---
+
+Suigin keeps your Roblox accounts in one place, starts them in the games you choose, shows what is running, and
+helps you fix what broke. It is a Rust rebuild of
+[Roblox Account Manager](https://github.com/ic3w0lf22/Roblox-Account-Manager) by ic3w0lf22, which is now archived.
+
+> [!NOTE]
+> There is no release yet. The core is tested against a mock server, not against live Roblox, and some screens are
+> still being built.
+
+## At a glance
+
+| | |
+|---|---|
+| **Accounts** | Groups, search, drag and drop, notes and custom fields, with session health and presence on every row. |
+| **Quick Log In** | Approve another device, or add an account with a code. You always see the device and location first. |
+| **Launching** | A queue that spaces out launches, backs off when Roblox limits you, and retries only what failed. |
+| **Watching** | Reads process state and Roblox's own logs to tell joining from in game, disconnected or crashed, and can relaunch within limits you set. |
+| **Import** | Brings over accounts from Roblox Account Manager and never changes the original file. |
+
+Sessions, window layouts, a game and server browser, a sign-in window, a local API and a command line are on the way.
+
+## Your accounts
+
+- **Encrypted on your PC**, with your Windows sign-in or a password you choose.
+- **Hard to lose.** Every save is atomic, and earlier versions are kept as backups you can restore.
+- **Kept out of logs.** Cookies, passwords and login codes are never written to logs or error messages.
+
+Never enter a Quick Log In code that someone else gave you. It signs them in to your account.
+
+### Several clients at once
+
+This is off by default. Suigin holds a named Windows object in its own process and does not touch the Roblox client.
+Roblox staff have called running several clients an exploit, though not one they ban for, and that can change. The
+evidence is in [platform notes](docs/platform.md).
+
+### What it will not do
+
+Solve captchas, create accounts in bulk, inject code, change the Roblox client, or support script executors.
+
+## Build
+
+You need Windows 10 or 11 (x64), [Rust](https://rustup.rs) 1.95 or later, and the Visual Studio C++ build tools.
+
+```powershell
+git clone https://github.com/sinnafuls/suigin.git
+cd suigin
+cargo run --release -p ram-app
+```
+
+To look around without real accounts, run the demo on fake data:
+
+```powershell
+cargo run --release -p ram-app --example demo
+```
+
+## Documentation
+
+| Page | What is in it |
+|---|---|
+| [Architecture](docs/architecture.md) | The crates, and the rules between them |
+| [Roblox API](docs/roblox-api.md) | Every endpoint used, marked confirmed, assumed or dead |
+| [Platform notes](docs/platform.md) | Launch protocol, client logs and multi-instance |
+| [Old file formats](docs/legacy-formats.md) | How `AccountData.json` is read |
+| [Feature parity](docs/parity.md) | Each feature of the original, and where it stands here |
+| [Decisions](docs/decisions.md) | What was chosen, and why |
+
+## Contributing
+
+Bug reports and pull requests are welcome in
+[issues](https://github.com/sinnafuls/suigin/issues) and [pull requests](https://github.com/sinnafuls/suigin/pulls).
+**Never paste a cookie, a password or your account file.** Tests use a mock server and made-up accounts, so you never
+need a real one. Before you open a pull request, run:
+
+```powershell
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo deny check
+```
+
+## Licence
+
+[GPL-3.0](LICENSE), like the project it is based on. Thanks to
+[ic3w0lf22](https://github.com/ic3w0lf22) and everyone who worked on the original.
+
+Suigin is not made by, endorsed by or connected to Roblox.
