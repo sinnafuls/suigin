@@ -53,7 +53,10 @@ async fn session_values() {
     mount_all_ok(&server).await;
     let me = who(COOKIE);
 
-    assert_eq!(client.validate(&me.cookie).await.unwrap().id, UserId(5));
+    assert_eq!(
+        client.validate(&me.cookie).await.unwrap().user.id,
+        UserId(5)
+    );
     assert_eq!(
         client.auth_ticket(&me).await.unwrap().expose(),
         "FAKE-TICKET"

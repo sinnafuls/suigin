@@ -3,7 +3,7 @@
 use async_trait::async_trait;
 use ram_core::account::{Credential, UserId};
 use ram_core::error::ApiError;
-use ram_core::roblox::User;
+use ram_core::roblox::{NewLogin, User};
 use ram_core::secret::SecretString;
 use ram_core::traits::AuthApi;
 use serde::Deserialize;
@@ -69,11 +69,13 @@ impl RobloxClient {
 
 #[async_trait]
 impl AuthApi for RobloxClient {
-    async fn validate(&self, cookie: &SecretString) -> Result<User, ApiError> {
-        // The contract gives no account here, so a rotated cookie cannot be
-        // reported to the sink.
-        self.authenticated(&mut Actor::unknown(cookie.clone()))
-            .await
+    async fn validate(&self, cookie: &SecretString) -> Result<NewLogin, ApiError> {
+        // No account is known here, so a rotated cookie goes back to the caller
+        // instead of the sink.
+        let mut actor = Actor::unknown(cookie.clone());
+        let user = self.authenticated(&mut actor).await?;
+        let cookie = actor.cookie.unwrap_or_else(|| cookie.clone());
+        Ok(NewLogin { user, cookie })
     }
 
     async fn auth_ticket(&self, who: &Credential) -> Result<SecretString, ApiError> {

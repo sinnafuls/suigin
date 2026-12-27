@@ -99,7 +99,12 @@ async fn adding_the_same_user_renews_and_keeps_details() {
         .edit_account(id, |a| a.alias = "Main".into())
         .await
         .unwrap();
-    let user = rig.api.validate(&"FAKE-COOKIE-1".into()).await.unwrap();
+    let user = rig
+        .api
+        .validate(&"FAKE-COOKIE-1".into())
+        .await
+        .unwrap()
+        .user;
     rig.api
         .users
         .lock()
@@ -213,6 +218,18 @@ async fn one_expired_account_does_not_stop_the_health_check() {
             (second, SessionHealth::Healthy)
         ]
     );
+}
+
+#[tokio::test]
+async fn a_cookie_rotated_during_a_check_is_kept() {
+    let rig = Rig::new().await;
+    let rotate = |to: &str| *rig.api.rotate_on_validate.lock().unwrap() = Some(to.into());
+    rotate("FAKE-COOKIE-A");
+    let id = rig.add("FAKE-COOKIE-1").await;
+    assert_eq!(rig.saved_cookie(id).as_deref(), Some("FAKE-COOKIE-A"));
+    rotate("FAKE-COOKIE-B");
+    rig.engine.check_health(&[id]).await.unwrap();
+    assert_eq!(rig.saved_cookie(id).as_deref(), Some("FAKE-COOKIE-B"));
 }
 
 #[tokio::test]

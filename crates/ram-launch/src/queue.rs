@@ -47,6 +47,9 @@ fn emit(events: &EventSink, account: AccountId, stage: LaunchStage) {
     events(Event::Launch { account, stage });
 }
 
+/// A nonsense `Retry-After` must not overflow the clock.
+const LONGEST_WAIT: Duration = Duration::from_secs(24 * 60 * 60);
+
 struct Job {
     account: AccountId,
     launch: LaunchFn,
@@ -73,19 +76,22 @@ impl State {
 
     /// Sets when the next launch may start.
     fn pace(&mut self, outcome: Option<&Outcome>) {
+        // A wait Roblox asked for is honoured even past `max_delay`.
+        let mut asked = Duration::ZERO;
         match outcome {
             Some(Err(LaunchError::Api(ApiError::RateLimited { retry_after }))) => {
+                asked = retry_after.unwrap_or_default().min(LONGEST_WAIT);
                 self.current = self
                     .current
                     .saturating_mul(2)
                     .max(Duration::from_secs(1))
-                    .max(retry_after.unwrap_or_default())
+                    .max(asked)
                     .min(self.max_delay.max(self.delay));
             }
             Some(Ok(_)) => self.current = (self.current / 2).max(self.delay),
             _ => {}
         }
-        self.ready_at = Instant::now() + self.current;
+        self.ready_at = Instant::now() + self.current.max(asked);
     }
 }
 
@@ -464,8 +470,9 @@ mod tests {
             h.job(0, vec![]);
         }
         h.settle().await;
-        // Gaps: 16 (doubled), 45 (retry_after), 60 (ceiling), 30, 15, 8.
-        assert_eq!(h.times(), [0, 16, 61, 121, 151, 166, 174]);
+        // Gaps: 16 (doubled), 45 and 600 (retry_after, the second past the
+        // ceiling), then down from the ceiling of 60: 30, 15, 8.
+        assert_eq!(h.times(), [0, 16, 61, 661, 691, 706, 714]);
         assert!(h.stages().iter().any(|(_, stage)| matches!(
             stage,
             LaunchStage::Waiting {
@@ -473,6 +480,18 @@ mod tests {
                 ..
             }
         )));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_absurd_retry_after_does_not_kill_the_queue() {
+        let h = Harness::new(8, 60);
+        let endless = LaunchError::Api(ApiError::RateLimited {
+            retry_after: Some(Duration::MAX),
+        });
+        h.job(0, vec![endless]);
+        h.job(0, vec![]);
+        tokio::time::sleep(LONGEST_WAIT + SECOND).await;
+        assert_eq!(h.times(), [0, LONGEST_WAIT.as_secs()]);
     }
 
     #[tokio::test(start_paused = true)]

@@ -43,6 +43,8 @@ pub struct MockApi {
     pub presences: Mutex<Vec<Presence>>,
     pub offer_states: Mutex<VecDeque<OfferStatus>>,
     pub failures: Mutex<VecDeque<ApiError>>,
+    /// Replaces the cookie of the next successful `validate`.
+    pub rotate_on_validate: Mutex<Option<SecretString>>,
     pub calls: Mutex<Vec<&'static str>>,
 }
 
@@ -89,8 +91,13 @@ impl MockApi {
 
 #[async_trait]
 impl AuthApi for MockApi {
-    async fn validate(&self, cookie: &SecretString) -> ApiResult<User> {
-        self.call_as("validate", cookie)
+    async fn validate(&self, cookie: &SecretString) -> ApiResult<NewLogin> {
+        let user = self.call_as("validate", cookie)?;
+        let cookie = lock(&self.rotate_on_validate)
+            .take()
+            .unwrap_or_else(|| cookie.clone());
+        lock(&self.users).insert(cookie.expose().clone(), user.clone());
+        Ok(NewLogin { user, cookie })
     }
     async fn auth_ticket(&self, who: &Credential) -> ApiResult<SecretString> {
         self.call_as("auth_ticket", &who.cookie)?;
@@ -559,7 +566,7 @@ mod tests {
             api.validate(&who.cookie).await.unwrap_err(),
             ApiError::SessionExpired
         );
-        assert_eq!(api.validate(&fresh).await.unwrap().id, UserId(1));
+        assert_eq!(api.validate(&fresh).await.unwrap().user.id, UserId(1));
     }
 
     #[test]

@@ -244,8 +244,8 @@ impl Engine {
     /// Checks the cookie with Roblox, then adds the account, or renews the
     /// cookie of the one with the same user.
     pub async fn add_by_cookie(&self, cookie: SecretString) -> Result<AccountId, EngineError> {
-        let user = self.api.validate(&cookie).await?;
-        self.save_login(NewLogin { user, cookie }).await
+        let login = self.api.validate(&cookie).await?;
+        self.save_login(login).await
     }
 
     /// Renews the cookie of one account. Refuses a different user's cookie.
@@ -254,13 +254,13 @@ impl Engine {
         id: AccountId,
         cookie: SecretString,
     ) -> Result<(), EngineError> {
-        let user = self.api.validate(&cookie).await?;
+        let login = self.api.validate(&cookie).await?;
         self.change(|data| {
             let record = find_mut(data, id).ok_or(EngineError::NoSuchAccount)?;
-            if !belongs_to(&record.account, &user) {
+            if !belongs_to(&record.account, &login.user) {
                 return Err(EngineError::WrongUser);
             }
-            renew(record, NewLogin { user, cookie });
+            renew(record, login);
             Ok(())
         })
         .await??;
@@ -325,13 +325,13 @@ impl Engine {
     }
 
     async fn check_one(&self, id: AccountId) -> Result<SessionHealth, EngineError> {
-        let answer = match self.store.credential(id) {
-            Ok(who) => self.api.validate(&who.cookie).await,
-            Err(EngineError::Api(error)) => Err(error),
+        let who = match self.store.credential(id) {
+            Ok(who) => who,
+            Err(EngineError::Api(ApiError::SessionExpired)) => return Ok(SessionHealth::Expired),
             Err(error) => return Err(error),
         };
-        let user = match answer {
-            Ok(user) => user,
+        let NewLogin { user, cookie } = match self.api.validate(&who.cookie).await {
+            Ok(login) => login,
             Err(ApiError::SessionExpired) => return Ok(SessionHealth::Expired),
             Err(ApiError::Moderated) => return Ok(SessionHealth::Moderated),
             Err(error) => return Err(error.into()),
@@ -342,6 +342,20 @@ impl Engine {
             .ok_or(EngineError::NoSuchAccount)?;
         if !belongs_to(&account, &user) {
             return Err(EngineError::WrongUser);
+        }
+        if cookie.expose() != who.cookie.expose() {
+            self.change(|data| {
+                // A sign-in that finished during the check is newer: keep it.
+                if let Some(record) = find_mut(data, id)
+                    && record
+                        .cookie
+                        .as_ref()
+                        .is_some_and(|now| now.expose() == who.cookie.expose())
+                {
+                    record.cookie = Some(cookie);
+                }
+            })
+            .await?;
         }
         let mut updated = account.clone();
         set_user(&mut updated, user.clone());

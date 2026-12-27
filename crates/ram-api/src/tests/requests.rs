@@ -191,10 +191,11 @@ async fn only_reads_retry_a_broken_connection_and_only_once() {
 }
 
 #[tokio::test]
-async fn validate_cannot_report_but_still_works() {
+async fn validate_returns_the_rotated_cookie() {
     let (server, client, sink) = start().await;
     let user = set_cookie(ok(user_json(5, "builder")), "FAKE-COOKIE-2");
     on(&server, "GET", "/v1/users/authenticated", user).await;
-    client.validate(&COOKIE.into()).await.unwrap();
+    let login = client.validate(&COOKIE.into()).await.unwrap();
+    assert_eq!(login.cookie.expose(), "FAKE-COOKIE-2");
     assert!(sink.seen().is_empty());
 }

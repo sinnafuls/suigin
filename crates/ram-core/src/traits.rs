@@ -32,8 +32,9 @@ pub trait CookieSink: Send + Sync {
 
 #[async_trait]
 pub trait AuthApi: Send + Sync {
-    /// The user behind a cookie. `SessionExpired` when it no longer works.
-    async fn validate(&self, cookie: &SecretString) -> ApiResult<User>;
+    /// The user behind a cookie, and the cookie to use from now on: Roblox may
+    /// replace it during the check. `SessionExpired` when it no longer works.
+    async fn validate(&self, cookie: &SecretString) -> ApiResult<NewLogin>;
     /// A one-use ticket for starting a client. Ask for it just before use.
     async fn auth_ticket(&self, who: &Credential) -> ApiResult<SecretString>;
     /// Signs out every other session and returns the replacement cookie.

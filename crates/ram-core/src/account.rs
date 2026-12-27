@@ -97,7 +97,8 @@ pub enum JoinTarget {
         place: PlaceId,
         job: JobId,
     },
-    /// A private server. `access_code` is filled in by resolving the link.
+    /// A private server. `access_code` is filled in by resolving the link. It
+    /// is `Some` but empty for a share link, which joins by link code alone.
     PrivateServer {
         place: PlaceId,
         link_code: PrivateCode,

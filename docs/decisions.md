@@ -65,3 +65,12 @@ The brief lists nine crates. The GUI, CLI and local API all need the same
 orchestration (launch queue wiring, sessions, health checks, saving rotated
 cookies). Putting that in `ram-app` would make the CLI depend on the GUI, so it
 lives in `ram-engine`, owned by the lead.
+
+## D7. Contract changes after the freeze (lead, 2026-12-27)
+
+- `AuthApi::validate` returns `NewLogin` instead of `User`. Roblox can replace
+  the cookie during the check, and the old signature lost the new one.
+- A resolved share link has `access_code: Some("")`, meaning "join by link code".
+- `LaunchQueue` waits as long as `Retry-After` asks, up to 24 hours, even past
+  `max_delay`. The first version cut it to `max_delay`, and its test expected
+  that; the expectation was changed with the behaviour.
