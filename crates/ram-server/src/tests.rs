@@ -730,7 +730,7 @@ async fn old_replies_keep_their_shapes() {
         rig.call("GET", "/GetAccounts", "").await.body,
         "fake_one,fake_two"
     );
-    // F6: no match threw in the original.
+    // The original threw when no account matched.
     let empty = rig.call("GET", "/GetAccounts?Group=none", "").await;
     assert_eq!((empty.status, empty.body.as_str()), (200, ""));
     let list = rig.call("GET", "/GetAccountsJson", "").await.json();
@@ -754,12 +754,12 @@ async fn old_replies_keep_their_shapes() {
     assert_eq!(wrapped.json()["Message"], "kept");
 }
 
-/// Defects 5 to 7 and F1 of the original.
+/// The original served some of these without the password or the permission.
 #[tokio::test]
 async fn old_defects_stay_gone() {
     let rig = Rig::new().await;
     rig.settings(&[], true).await;
-    // 5 and 6: neither no password nor a wrong one opens anything.
+    // It let a missing password through, and gave cookies to a wrong one.
     for path in [
         "/GetCookie?Account=fake_one",
         "/GetCookie?Account=fake_one&Password=wrong",
@@ -774,11 +774,11 @@ async fn old_defects_stay_gone() {
         assert_eq!(answer.status, 401, "{path}");
         assert!(!answer.body.contains("FAKE"));
     }
-    // 7: importing needs its permission.
+    // Importing needs its permission. The original asked for none.
     let import = rig.call("POST", "/ImportCookie", "FAKE-COOKIE-3").await;
     assert_eq!(import.status, 403);
     assert_eq!(rig.engine.accounts().unwrap().len(), 2);
-    // F1: a refused description is not written.
+    // The original answered "not allowed" and wrote the description anyway.
     let edit = rig
         .call("POST", "/SetDescription?Account=fake_one", "changed")
         .await;

@@ -48,8 +48,9 @@ Constructors the engine and front ends rely on. Errors are the `ram-core` types.
 - Dependencies used by one crate go in that crate's `Cargo.toml`. The root
   manifest and `ram-core` are changed only by the lead.
 - Quick Log In approval takes `PendingApproval` by value, so it cannot be stored
-  or replayed (defect 0). Declining sends nothing: there is no evidence that an
-  approving session may call `cancel`.
+  or replayed. The original could remember the answer and approve a later request
+  without asking. Declining sends nothing: there is no evidence that an approving
+  session may call `cancel`.
 
 ## Behaviour that may surprise you
 

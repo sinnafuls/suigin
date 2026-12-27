@@ -2,7 +2,7 @@
 
 Everything an importer needs, without reading the C#. Source references are relative to `ref/Roblox-Account-Manager/RBX Alt Manager/`.
 
-All files live in the process working directory (`Environment.CurrentDirectory`, normally the folder of the exe). The official 3.7.2 binary uses a `Program.DataDirectory` path for `AccountData.json` and `RecentGames.json` instead (see `defects.md`), so an importer should let the user pick the file.
+All files live in the process working directory (`Environment.CurrentDirectory`, normally the folder of the exe). The official 3.7.2 binary uses a `Program.DataDirectory` path for `AccountData.json` and `RecentGames.json` instead (the first writable of the exe's base directory, the app domain directory, the executable's folder and `%LocalAppData%\Roblox Account Manager`), so an importer should let the user pick the file.
 
 ## 1. AccountData.json
 
@@ -108,11 +108,11 @@ The document is a JSON array of objects, written by `JsonConvert.SerializeObject
 | `Description` | string | `""` | setter ignores null and more than 5000 |
 | `Password` | string | `""` | setter ignores null and more than 5000. **Secret** |
 
-`[JsonIgnore]`, never in the file: `PinUnlocked`, `TokenSet`, `LastAppLaunch`, `CSRFToken`, `Presence` (`Classes/Account.cs:33-37`). There are no renaming `[JsonProperty]` attributes. The 3.7.2 release adds a field `Region` (string or null); accept and keep it, and ignore unknown properties.
+`[JsonIgnore]`, never in the file: `PinUnlocked`, `TokenSet`, `LastAppLaunch`, `CSRFToken`, `Presence` (`Classes/Account.cs:33-37`). There are no renaming `[JsonProperty]` attributes. The 3.7.2 release adds a field `Region` (string or null); Suigin keeps it as a custom field; ignore unknown properties.
 
 Importer rules:
 
-- Dates are Newtonsoft ISO 8601, with 0 to 7 fraction digits and one of three suffixes: `Z`, `+hh:mm` / `-hh:mm` (the usual case, since `DateTime.Now` is used), or none (unspecified time). `0001-01-01T00:00:00` means "never".
+- Dates are Newtonsoft ISO 8601, with 0 to 7 fraction digits and one of three suffixes: `Z`, `+hh:mm` / `-hh:mm` (the usual case, since `DateTime.Now` is used), or none (unspecified time, which Suigin reads as UTC). `0001-01-01T00:00:00` means "never".
 - Over-length strings are dropped silently by the original on load. Keep them.
 - Treat `null` for `Fields` as empty.
 
@@ -143,9 +143,103 @@ Parser and writer: `Classes/IniFile.cs:191-303`.
 - Writing emits `# comment` lines, `Key=Value` without spaces, and a blank line after each section. A blank value removes the key.
 - Booleans are `true`/`false` in any case. Numbers are read with the invariant culture. An unparsable value throws in the original; an importer should fall back to the default.
 
-Sections: `General`, `Developer`, `WebServer`, `AccountControl`, `Watcher`, `Prompts`. Every key is listed in `parity.md`, appendix A. `WebServer/Password` is a secret in clear text.
+Sections: `General`, `Developer`, `WebServer`, `AccountControl`, `Watcher`, `Prompts`. `WebServer/Password` is a secret in clear text. The keys are listed after the next paragraph.
 
 `Prompts` keys are `VCPrompted`, or an MD5 hex of `"<caption>.<instruction>.<text>"` of a remembered yes/no dialog with value `true`/`false` (`Classes/Utilities.cs:215-238`). Do not import them.
+
+In the tables, "-" means the original writes no value at start and reads false, 0 or empty. "Imported" is what Suigin does (`ram-vault/src/sidecar.rs`), and only when the user chooses to replace their settings. A key that is not imported keeps Suigin's own default.
+
+3.7.2 also writes `General/AccountJoinDelayMS` (milliseconds, imported in place of `AccountJoinDelay`), and `HasUWPInstances`, `UWPMultiInstance` and `WebServer/UseCamelCase` (not imported).
+
+#### General
+
+| Key | Default | Meaning | Imported |
+|---|---|---|---|
+| `CheckForUpdates` | true | check GitHub at start | yes |
+| `AccountJoinDelay` | 8 | seconds between queued launches | yes, unless `AccountJoinDelayMS` is there |
+| `AsyncJoin` | false | wait for the launcher instead of a delay | no |
+| `DisableAgingAlert` | false | hide the aging indicator | yes, when true |
+| `SavePasswords` | true | keep passwords typed at login | yes |
+| `ServerRegionFormat` | `<city>, <countryCode>` | region text template | no |
+| `MaxRecentGames` | 8 | recent games kept | yes |
+| `ShuffleChoosesLowestServer` | false | stored only; never read | no |
+| `ShufflePageCount` | 5 | server pages scanned when shuffling | yes |
+| `IPApiLink` | `http://ip-api.com/json/<ip>` | geolocation URL | no |
+| `WindowScale` | from screen height | UI scale | no |
+| `ScaleFonts` | true | scale fonts with the window | no |
+| `AutoCookieRefresh` | true | refresh stale cookies | yes, but nothing uses it yet |
+| `AutoCloseLastProcess` | true | close the account's previous instance | yes |
+| `ShowPresence` | true | presence dots | yes |
+| `PresenceUpdateRate` | 5 | minutes; ignored (fixed 2 min) | no |
+| `UnlockFPS` | false | write the FPS cap | yes |
+| `MaxFPSValue` | 120 | FPS cap | yes, when `UnlockFPS` is true |
+| `UseCefSharpBrowser` | false | alternative login browser | no |
+| `CustomClientSettings` | - | path to custom ClientAppSettings | yes, if the file exists |
+| `DisableImages` | - | skip thumbnails | yes |
+| `EnableMultiRbx` | - | hold the singleton mutex | left off, and the import says so |
+| `HideRbxAlert` | - | suppress the Multi Roblox alert | no |
+| `HideUsernames` | - | mask names | yes |
+| `ShuffleJobId` | - | shuffle toggle | yes |
+| `SavedPlaceId` | - (UI shows `5315046213`) | last Place ID | no |
+| `SavedFollowUser` | - | last followed user | no |
+| `NopechaKey`, `NopechaAutoSolve` | - | captcha service | no |
+| `UseProxies` | - | browser proxies | no |
+| `ProxyTimeout` | 3000 (code fallback) | ms per proxy test | no |
+| `ProxyTestLimit` | 10 (code fallback) | proxies tried | no |
+
+#### Developer
+
+| Key | Default | Meaning | Imported |
+|---|---|---|---|
+| `DevMode` | false | show developer actions | yes, but nothing uses it yet |
+| `EnableWebServer` | false | start the local API | left off, and the import says so |
+
+#### WebServer
+
+| Key | Default | Meaning | Imported |
+|---|---|---|---|
+| `WebServerPort` | 7963 | listen port | yes |
+| `Password` | absent | API password, clear text, `[0-9a-zA-Z ]` | no |
+| `EveryRequestRequiresPassword` | false | require it everywhere | no |
+| `AllowGetCookie` | false | cookie output | left off, and the import says so |
+| `AllowGetAccounts` | false | account listing | no |
+| `AllowLaunchAccount` | false | launch and follow | no |
+| `AllowAccountEditing` | false | fields, alias, description | no |
+| `AllowExternalConnections` | false | listen for non-local requests | no; Suigin listens on this PC only |
+
+#### AccountControl (nothing is imported)
+
+| Key | Default | Meaning | Imported |
+|---|---|---|---|
+| `AllowExternalConnections` | false | Nexus listens externally | no |
+| `NexusPort` | 5242 | Nexus port | no |
+| `SaveOutput` | - | save Nexus output | no |
+| `StartOnLaunch` | - | open account control at start | no |
+| `RelaunchDelay` | 60 | seconds | no |
+| `LauncherDelayNumber` | 9 | seconds between relaunches | no |
+| `LauncherDelay` | - | written by mistake instead of the above | no |
+| `InternetCheck` | - | pause when offline | no |
+| `UsePresence` | - | judge in-game by presence | no |
+| `AutoMinimizeEnabled`, `AutoMinimizeInterval` | - | minimise windows periodically | no |
+| `AutoCloseEnabled`, `AutoCloseInterval` | - | close periodically (minutes) | no |
+| `AutoCloseType` | - (0) | 0 per instance, 1 all | no |
+| `MaxInstances` | - (clamped to the control's minimum) | instance limit | no |
+
+#### Watcher
+
+| Key | Default | Meaning | Imported |
+|---|---|---|---|
+| `Enabled` | - | watcher on | gates the closing rules below |
+| `ExitOnBeta` | - | close beta home menu | yes, when `Enabled` is true |
+| `ExitIfNoConnection` | - | close disconnected instances; the original looks for the key with a leading space, so there it never works | yes, when `Enabled` is true |
+| `NoConnectionTimeout` | 60 (UI fallback) | seconds | yes, with the above |
+| `SaveWindowPositions` | - | remember window rectangles | yes |
+| `VerifyDataModel` | true | check logs for a loaded game | no |
+| `IgnoreExistingProcesses` | true | leave earlier processes alone | yes |
+| `CloseRbxWindowTitle`, `ExpectedWindowTitle` | -, `Roblox` | close on other titles | yes, when `Enabled` is true |
+| `CloseRbxMemory`, `MemoryLowValue` | -, 200 | close below this many MB | yes, when `Enabled` is true |
+| `ScanInterval` | 6 (UI fallback) | seconds between process scans | yes |
+| `ReadInterval` | 250 (UI fallback) | ms between log reads | no |
 
 ## 4. RecentGames.json
 
@@ -175,7 +269,7 @@ The original never persists an empty list (`Forms/ServerList.cs:479`), so the fi
 
 ## 6. RAMTheme.ini
 
-Same INI dialect, one section `[Roblox Account Manager]` (the assembly name; old `[RBX Alt Manager]` accepted). Loader and saver: `Forms/ThemeEditor.cs:98-162`. Colours are `#RRGGBB` when written; the loader uses `ColorTranslator.FromHtml`, so HTML colour names are also valid.
+Same INI dialect, one section `[Roblox Account Manager]` (the assembly name; old `[RBX Alt Manager]` accepted). Loader and saver: `Forms/ThemeEditor.cs:98-162`. Colours are `#RRGGBB` when written; the loader uses `ColorTranslator.FromHtml`, so HTML colour names are also valid. Suigin imports `FormsBG`, `AccountsBG`, `FormsFG` and `ButtonsBC`, in `#RRGGBB` form only.
 
 | Key | Value | Shipped default (`Properties/Resources.resx:152-169`) |
 |---|---|---|
@@ -193,16 +287,18 @@ Same INI dialect, one section `[Roblox Account Manager]` (the assembly name; old
 
 Array of controlled accounts (`Nexus/ControlledAccount.cs:21-31`, `Nexus/AccountControl.cs:59-90`), matched to accounts by `Username`:
 
-| Property | Type | Default | Import |
-|---|---|---|---|
-| `Username` | string | | match key |
-| `PlaceId` | integer | 0 | yes |
-| `JobId` | string or null | null | yes |
-| `RelaunchDelay` | number, seconds | 30 | yes |
-| `AutoRelaunch` | bool | false | yes |
-| `IsChecked` | bool | false | optional |
-| `AutoExecute` | string | `""` | no (script executor, dropped) |
-| `ClientCanReceive` | bool | false | no (Nexus, dropped) |
+| Property | Type | Default |
+|---|---|---|
+| `Username` | string | |
+| `PlaceId` | integer | 0 |
+| `JobId` | string or null | null |
+| `RelaunchDelay` | number, seconds | 30 |
+| `AutoRelaunch` | bool | false |
+| `IsChecked` | bool | false |
+| `AutoExecute` | string (script) | `""` |
+| `ClientCanReceive` | bool | false |
+
+Suigin does not read this file. Set the relaunch rules on each account instead.
 
 ## 8. Other files
 

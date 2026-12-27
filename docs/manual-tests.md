@@ -8,7 +8,9 @@ first because it is the crash this project set out to fix.
 
 - Use accounts you can afford to lose, above all for tests 7 to 10.
 - Keep a copy of your `AccountData.json` somewhere else.
-- Build with `cargo run --release -p ram-app`.
+- Build with `cargo build --release --workspace`, then run
+  `target\release\suigin-app.exe`. Building `ram-app` alone leaves out the browser
+  helper that tests 9 and 10 need.
 - Never send anyone a cookie, password, login code, private server link, or
   `vault.ram`. Screenshots of an account list show usernames.
 
@@ -22,7 +24,8 @@ Read log lines before you share them. The logs are in `%LOCALAPPDATA%\suigin\log
 
 1. Note the size, date and SHA-256 of `AccountData.json`
    (`Get-FileHash AccountData.json`).
-2. Import it. Compare the preview with what you expect, then finish.
+2. Choose Add account, **Import from the original app…**, pick the file and press
+   **Show what is in it**. Compare the list with what you expect, then import.
 3. Pass: every account is listed, and size, date and hash are unchanged.
 4. Restart the app. Pass: the accounts are still there.
 
@@ -45,7 +48,7 @@ Read log lines before you share them. The logs are in `%LOCALAPPDATA%\suigin\log
 
 ### 3. Quick Log In: add an account
 
-1. Choose Add account and get a code. Pass: a code and a countdown appear.
+1. Choose Add account, **With Quick Log In**. Pass: a code and a countdown appear.
 2. Enter it on a device that is signed in to Roblox, and approve. Pass: the
    account is added, and is still signed in after a restart.
 3. Repeat, but cancel on the other device. Then repeat and let the code expire.
@@ -58,19 +61,23 @@ Read log lines before you share them. The logs are in `%LOCALAPPDATA%\suigin\log
 1. Close Roblox completely, including its tray icon.
 2. Launch an account into a public game. Pass: Roblox opens as that account, in
    that game.
-3. Repeat with a server ID, a private server link, and by following a user.
-4. If you use a bootstrapper such as Bloxstrap, repeat step 2 with that setting on.
+3. Repeat with a server ID and a private server link in the Server field, then with
+   **Launch to** set to Follow user and a user ID or profile link.
+4. If you use a bootstrapper such as Bloxstrap, set **Start through** in
+   Settings, Launching to Registered handler and repeat step 2.
 
 ### 5. Expired session
 
 1. Sign a test account out of all sessions on the Roblox website.
-2. Check its session in the app. Pass: it shows as expired and offers to sign in
-   again. Other accounts are not affected.
+2. Right-click it and choose **Check sign-in**. Pass: its Sign-in column says
+   Expired, and **Sign in again with a cookie** or **with a browser** in the same
+   menu brings it back. Other accounts are not affected.
 
 ### 6. FPS cap
 
-1. Launch an account with a cap of 30. Check the frame rate with Shift+F5.
-2. Close it, then launch one without a cap. Pass: the old frame rate is back.
+1. Set Settings, Launching, **Frame rate cap** to 30 and launch an account.
+   Check the frame rate with Shift+F5.
+2. Close it, turn the cap off, then launch again. Pass: the old frame rate is back.
    Known risk: the capped client may write its setting back when it closes.
 
 ### 7. Several clients at once
@@ -84,33 +91,101 @@ is Roblox staff.
 2. With the setting **off**, start one client from the app and a second from the
    Roblox website. The first should close. If both stay open, stop: the rest of
    this test proves nothing on this build.
-3. Close Roblox again, turn the setting on, and choose the first method.
+3. Close Roblox again. In Settings, Multi-instance, turn on **Allow several Roblox
+   clients at once** and choose the method **Event name**.
 4. Launch two accounts into public games. Pass: both stay in game for 30 minutes.
 5. Teleport each client once. Write down any error 773.
-6. Repeat steps 3 to 5 for the other two methods, closing Roblox before each.
+6. Repeat steps 3 to 5 for **Mutex name** and **Both**, closing Roblox before each.
 7. Repeat after a Roblox update.
 
 ### 8. Holding the client cookie file
 
 Only if test 7 showed error 773.
 
-1. Close Roblox, turn on **Hold the client cookie file open**, and repeat the
-   teleports. Pass: no 773.
+1. Close Roblox, turn on **Hold the client cookie file open** in Settings,
+   Multi-instance, and repeat the teleports. Pass: no 773.
 2. Turn it off, start Roblox from the website, and check that you can sign in and
    that it remembers you.
 
-## Waiting for screens that are being built
+### 9. Browser sign-in
 
-The steps will be completed when the screens are merged.
+1. Choose Add account, **With a browser…**, then **Open the sign-in window**. Sign in
+   with a username and password, and with a two-step code if the account has one.
+   Pass: the window closes and the account is added.
+2. If Roblox shows a security check, complete it yourself in that window. Pass: the
+   sign-in carries on.
+3. Repeat with an account that signs in through Google or Apple, if you have one.
+4. Right-click the account and choose **Open browser**. Pass: Roblox opens signed in
+   as that account.
 
-| # | Test | What has to be proven |
-|---|---|---|
-| 9 | Browser sign-in | Password sign-in, two-step code, security check, and Google or Apple sign-in complete, and the account is added |
-| 10 | Account tools | Password, email, PIN, display name, follow privacy, friend request, block and outfits each change what they say. Several endpoints are assumed |
-| 11 | Dashboard | Joining, in game, disconnected, home screen and crash are told apart on the current client |
-| 12 | Auto-relaunch | A lost client comes back, and stops after the set number of attempts |
-| 13 | Games and servers | Search, server list, private servers and finding a player return real data. The private server endpoint is assumed |
-| 14 | Pictures | Faces and game icons load. The picture host is assumed |
-| 15 | Local API and `suigin` | A launch through each works while the app is open, and through `suigin` while it is closed |
-| 16 | Notifications | A Windows toast and a Discord message arrive for a disconnect |
-| 17 | Updates | An installed and a portable copy update from one signed release to the next. Needs the owner's signing key |
+### 10. Account tools
+
+Right-click a test account and choose **Account tools**. Several of these endpoints
+are assumed, so check each result on the Roblox website.
+
+1. Change the display name and who can follow the account into games.
+2. Send a friend request to another of your accounts. Block it, find it under
+   **Blocked users**, and unblock it.
+3. Wear another outfit. If the account has a PIN, unlock it.
+4. Change the email, then the password. Pass: the account still works in the app
+   after a restart.
+5. Sign out other sessions. Pass: another device is signed out and the app is not.
+
+### 11. Running page
+
+Launch an account and watch its State on the Running page.
+
+1. Pass: it goes from Joining to In game.
+2. Disconnect the PC from the internet until Roblox shows its error. Pass:
+   Disconnected.
+3. Leave a game to the Roblox home screen. Pass: At home screen.
+4. End `RobloxPlayerBeta.exe` in Task Manager. Pass: it is reported as a crash.
+   Closing the window normally is not.
+
+### 12. Relaunch after a disconnect
+
+1. In the account's **Launch rules**, turn on Relaunch and set Attempts to 2. Save.
+2. Launch it, and once it is in game end it in Task Manager. Pass: it comes back
+   after the wait.
+3. End it again each time it returns. Pass: after two attempts the Running page says
+   it gave up.
+4. Launch it again and close its window normally. Pass: it stays closed.
+
+### 13. Games and servers
+
+1. On the Games page, choose who is joining and search for a game by name. Pass: real
+   games are listed.
+2. Open **Servers** and join one. Then try **Join fewest players**.
+3. Open **Private servers** for a game where the account has one, and join it. This
+   endpoint is assumed.
+4. In **Find a player**, look for another of your accounts that is in a public server
+   of that game. Pass: its server is found.
+
+### 14. Pictures
+
+1. With **Show pictures** on in Settings, General, look at Accounts and Games. Pass:
+   faces and game icons load. The host they come from is assumed.
+
+### 15. Local API and `suigin`
+
+1. In Settings, Local API, turn the API on, allow **List accounts** and
+   **Start games**, and copy the token.
+2. In a terminal, set `SUIGIN_API_TOKEN` and run
+   `target\release\suigin.exe launch <account> --place <id>`. Pass: the app launches it.
+3. Send `POST /v1/launch` as [local-api.md](local-api.md) describes. Pass: the same.
+4. Close the app and repeat step 2. Pass: it launches without the app.
+
+### 16. Notifications
+
+1. In Settings, Notifications, turn on **Windows notifications**, and save a
+   Discord webhook, which turns on **Discord messages**.
+2. Launch an account and end it in Task Manager. Pass: a Windows notification and a
+   Discord message arrive, once each.
+
+## Not ready to run
+
+### 17. Updates
+
+Needs two signed releases ([releasing.md](releasing.md)). Until then
+Settings, About says "Updates are off in this build." It has to prove that an
+installed copy and a portable copy each update from one release to the next.

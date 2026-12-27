@@ -27,6 +27,7 @@ cargo deny check
 - Do not weaken or skip a test to make it pass.
 
 [docs/architecture.md](docs/architecture.md) explains the crates and the rules between them.
+[docs/manual-tests.md](docs/manual-tests.md) lists what only a person can check against live Roblox.
 
 ## Never use real accounts
 

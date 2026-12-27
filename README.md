@@ -47,6 +47,10 @@ helps you fix what broke. It is a Rust rebuild of
 | **Local API** | Control the app from other programs on your PC, or with the `suigin` command. Off by default. |
 | **Import** | Brings over accounts from Roblox Account Manager and never changes the original file. |
 
+**Not here yet**, compared with the original: automatic cookie refresh, server regions, browser proxies, opening the
+browser at a custom or group page, adding accounts from `user:password` lists, copying launch links, and minimizing or
+closing clients on a timer.
+
 ## Your accounts
 
 - **Encrypted on your PC**, with your Windows sign-in or a password you choose.
@@ -90,7 +94,6 @@ cargo run --release -p ram-app --example demo
 | [Roblox API](docs/roblox-api.md) | Every endpoint used, marked confirmed, assumed or dead |
 | [Platform notes](docs/platform.md) | Launch protocol, client logs and multi-instance |
 | [Old file formats](docs/legacy-formats.md) | How `AccountData.json` is read |
-| [Feature parity](docs/parity.md) | Each feature of the original, and where it stands here |
 
 ## Contributing
 
