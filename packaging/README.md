@@ -11,7 +11,8 @@ This builds the release programs (with the C runtime linked in) and writes to `t
 - `update.json`, which the release workflow signs, and `SHA256SUMS.txt`
 
 The version is `ram-app`'s. It needs Inno Setup 6; pass `-Iscc <path to ISCC.exe>` if it is not installed in the
-usual place. `-SkipBuild -BinDir <folder>` packages programs that are already built.
+usual place. `-BuildOnly` compiles and stops. `-SkipBuild -BinDir <folder>` packages programs that are already
+built, without cargo; the release workflow signs in that phase only.
 
 ## Files
 
@@ -20,7 +21,8 @@ missing stops the build, and the message names every missing one.
 
 ## Installer: Inno Setup
 
-- GitHub's `windows-latest` image already has it (6.7.1 when this was written), so CI downloads no installer tool.
+- The release workflow downloads the version pinned by SHA-256 in `.github/scripts/get-tool.ps1`, not whatever the
+  runner image has.
 - A per-user install without administrator rights is one directive, and the uninstaller removes only what was
   installed.
 - It has silent switches for the updater and a portable mode for trying it without installing it.

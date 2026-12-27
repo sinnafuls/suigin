@@ -35,6 +35,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SetForegroundWindow, SetWindowPos, ShowWindowAsync, WINDOWPLACEMENT, WM_CLOSE, WS_CAPTION,
 };
 use windows_sys::core::BOOL;
+use zeroize::Zeroizing;
 
 /// `ProcessCommandLineInformation`: the kernel copies the command line out for
 /// a caller holding only limited query rights (Windows 8.1 and later).
@@ -178,7 +179,8 @@ impl Process {
     /// say. The command line holds the login ticket, so it never leaves here.
     pub fn command_line_contains(&self, flag: &str) -> Option<bool> {
         // u64 elements align the UNICODE_STRING header. 64 KiB of text fits.
-        let mut buffer = vec![0u64; 8200];
+        // Wiped on every way out, the early returns included.
+        let mut buffer = Zeroizing::new(vec![0u64; 8200]);
         let bytes = (buffer.len() * size_of::<u64>()) as u32;
         let mut written = 0;
         // SAFETY: `buffer` is valid for `bytes` bytes and `written` is valid.
@@ -206,9 +208,7 @@ impl Process {
             std::slice::from_raw_parts(buffer.as_ptr().cast::<u16>().add(start / 2), length / 2)
         };
         let flag: Vec<u16> = flag.encode_utf16().collect();
-        let found = text.windows(flag.len()).any(|part| part == flag);
-        buffer.fill(0);
-        Some(found)
+        Some(text.windows(flag.len()).any(|part| part == flag))
     }
 
     pub fn terminate(&self) -> io::Result<()> {

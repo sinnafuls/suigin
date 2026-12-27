@@ -16,6 +16,9 @@ use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
 use crate::files::write_atomic;
 
 const NAME: &[u8] = b"name=\"FramerateCap\"";
+const LONGEST_VALUE: usize = 64;
+/// `previous=`, a value and the newline.
+const LONGEST_JOURNAL: u64 = LONGEST_VALUE as u64 + 10;
 
 #[derive(Clone)]
 pub(crate) struct Paths {
@@ -54,6 +57,11 @@ fn element(value: &str) -> String {
     format!("<int name=\"FramerateCap\">{value}</int>")
 }
 
+/// What may be spliced into the settings file as the cap.
+fn is_number(text: &str) -> bool {
+    text.len() <= LONGEST_VALUE && text.trim().parse::<i64>().is_ok() && !text.contains('\n')
+}
+
 /// Sets the cap and returns the new file with the previous value, `None` when
 /// there was no element. Every other byte stays.
 fn with_cap(xml: &[u8], value: &str) -> io::Result<(Vec<u8>, Option<String>)> {
@@ -61,7 +69,7 @@ fn with_cap(xml: &[u8], value: &str) -> io::Result<(Vec<u8>, Option<String>)> {
     if let Some(range) = value_range(xml) {
         let previous = std::str::from_utf8(&xml[range.clone()])
             .ok()
-            .filter(|text| text.trim().parse::<i64>().is_ok() && !text.contains('\n'))
+            .filter(|text| is_number(text))
             .ok_or_else(|| invalid("FramerateCap is not a number"))?;
         out.splice(range, value.bytes());
         return Ok((out, Some(previous.to_owned())));
@@ -165,16 +173,21 @@ pub(crate) fn recover(paths: &Paths) -> io::Result<()> {
         Err(error) if error.raw_os_error() == Some(SHARING_VIOLATION) => return Ok(()),
         Err(error) => return Err(error),
     };
-    let mut line = String::new();
-    journal.read_to_string(&mut line)?;
+    let mut bytes = Vec::new();
+    Read::by_ref(&mut journal)
+        .take(LONGEST_JOURNAL + 1)
+        .read_to_end(&mut bytes)?;
+    let line = std::str::from_utf8(&bytes)
+        .ok()
+        .filter(|_| bytes.len() as u64 <= LONGEST_JOURNAL);
     // A line without its newline was cut off before the settings were touched.
-    match line.strip_suffix('\n') {
+    // Anything else that `apply` did not write is dropped the same way.
+    match line.and_then(|line| line.strip_suffix('\n')) {
         Some("absent") => put_back(&paths.settings, None)?,
-        Some(line) => {
-            if let Some(previous) = line.strip_prefix("previous=") {
-                put_back(&paths.settings, Some(previous))?;
-            }
-        }
+        Some(line) => match line.strip_prefix("previous=") {
+            Some(previous) if is_number(previous) => put_back(&paths.settings, Some(previous))?,
+            _ => tracing::warn!("an unreadable frame-rate journal was dropped"),
+        },
         None => {}
     }
     drop(journal);
@@ -244,6 +257,25 @@ pub(crate) mod tests {
         recover(&paths).unwrap();
         assert_eq!(read(&paths), XML);
         assert!(!paths.journal.exists());
+    }
+
+    #[test]
+    fn a_tampered_journal_is_dropped_and_never_reaches_the_settings() {
+        let (_env, paths) = setup(XML);
+        std::fs::create_dir_all(paths.journal.parent().unwrap()).unwrap();
+        let long = format!("previous={}1\n", " ".repeat(100));
+        for journal in [
+            &b"previous=1</int><string name=\"x\">y</string><int>\n"[..],
+            b"previous=1\n2\n",
+            b"previous=\n",
+            b"previous=\xff\n",
+            long.as_bytes(),
+        ] {
+            std::fs::write(&paths.journal, journal).unwrap();
+            recover(&paths).unwrap();
+            assert_eq!(read(&paths), XML);
+            assert!(!paths.journal.exists());
+        }
     }
 
     #[test]

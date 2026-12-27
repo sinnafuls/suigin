@@ -83,15 +83,27 @@ off, the token is renewed or the server stops.
 
 ## Cookie audit log
 
-Every request for a cookie, allowed or refused, adds one line to the audit log
-(`logs\api-audit.log` in Suigin's data folder):
+Every request for a cookie, allowed or refused, goes into the audit log
+(`logs\api-audit.log` in Suigin's data folder), one line each:
 
 ```json
 {"time":"2026-01-01T12:00:00Z","account":"<id or null>","client":"127.0.0.1:50000","outcome":"allowed","reason":null}
 ```
 
 The cookie is never written. If the line cannot be written, the cookie is not
-sent. At 5 MB the log is renamed to `api-audit.old`, replacing the previous one.
+sent.
+
+A refused request needs no token, so it cannot be allowed to crowd out the other
+lines:
+
+- At most 10 refused lines are written in a minute. The rest are counted in one
+  line with `"reason":"more_refused"` and a `count`; its `time` and `client` are
+  those of the last one counted. That line is written with the first request
+  after the minute, or when the API stops. A count still in memory is lost if
+  Suigin is killed.
+- At 5 MB all but the newest 100 refused lines are removed. Only if the log is
+  then still at least 2.5 MB is it renamed to `api-audit.old`, replacing the
+  previous one. Refused requests alone never cause that.
 
 ## The original app's addresses
 
@@ -121,7 +133,8 @@ Access:
 
 Parameters:
 
-- `ImportCookie` takes the cookie as the body. A `Cookie` parameter is refused.
+- `ImportCookie` takes the cookie as the body. A `Cookie` parameter is refused,
+  here and on every other old address.
 - `LaunchAccount` with `JoinVIP=true` takes the private server link as the body,
   not as `JobId`.
 - A missing parameter is 400 (the original answered 404).

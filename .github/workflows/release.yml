@@ -13,26 +13,40 @@ concurrency:
   group: release-${{ github.ref }}
 
 jobs:
+  # Fails before the long build when a release could not be signed. It checks
+  # out nothing, and hands the public key on to the build, which has no access
+  # to the environment.
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: release
+    permissions: {}
+    outputs:
+      public_key: ${{ vars.MINISIGN_PUBLIC_KEY }}
+    steps:
+      - name: Check that a release can be signed
+        env:
+          PUBLIC_KEY: ${{ vars.MINISIGN_PUBLIC_KEY }}
+          HAS_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY != '' }}
+        run: |
+          if [ -z "$PUBLIC_KEY" ] || [ "$HAS_SECRET_KEY" != true ]; then
+              echo 'Set the MINISIGN_PUBLIC_KEY variable and the MINISIGN_SECRET_KEY secret (docs/releasing.md).'
+              exit 1
+          fi
+
+  # Runs third-party build scripts and tests, so it has no environment and no
+  # secrets.
   build:
+    needs: preflight
     runs-on: windows-latest
     timeout-minutes: 60
-    environment: release
     env:
       RAM_UPDATE_REPO: ${{ github.repository }}
-      RAM_UPDATE_PUBLIC_KEY: ${{ vars.MINISIGN_PUBLIC_KEY }}
+      RAM_UPDATE_PUBLIC_KEY: ${{ needs.preflight.outputs.public_key }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Check that a release can be signed
-        shell: pwsh
-        env:
-          KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
-        run: |
-          if (-not $env:RAM_UPDATE_PUBLIC_KEY -or -not $env:KEY) {
-              throw 'Set the MINISIGN_PUBLIC_KEY variable and the MINISIGN_SECRET_KEY secret (docs/releasing.md).'
-          }
 
       - name: Check that the tag matches the version
         shell: pwsh
@@ -44,23 +58,57 @@ jobs:
       - name: Toolchain
         run: rustup toolchain install
 
+      - name: Test
+        run: cargo test --workspace --locked
+
+      - name: Build
+        shell: pwsh
+        run: ./packaging/package.ps1 -BuildOnly
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: programs
+          path: target/release/*.exe
+          if-no-files-found: error
+
+  # Holds the keys. It runs no cargo and never runs the programs it signs. Its
+  # scripts come from its own checkout, not from the build job.
+  sign:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - name: minisign
         shell: pwsh
         run: ./.github/scripts/get-tool.ps1 minisign
 
-      - name: Test
-        run: cargo test --workspace --locked
+      - name: Inno Setup
+        shell: pwsh
+        run: ./.github/scripts/get-tool.ps1 innosetup
 
-      - name: Build and package
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: programs
+          path: ${{ runner.temp }}/programs
+
+      - name: Sign the programs and package
         shell: pwsh
         env:
           WINDOWS_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
           WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
-        run: ./packaging/package.ps1
+        run: >-
+          ./packaging/package.ps1 -SkipBuild -BinDir "$env:RUNNER_TEMP/programs"
+          -Iscc "$env:RUNNER_TEMP/innosetup/app/ISCC.exe"
 
       - name: Sign the manifest
         shell: pwsh
         env:
+          RAM_UPDATE_PUBLIC_KEY: ${{ vars.MINISIGN_PUBLIC_KEY }}
           KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
           PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
         run: |
@@ -90,7 +138,7 @@ jobs:
 
   # The only job that can write, and it runs no code from the repository.
   draft:
-    needs: build
+    needs: sign
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

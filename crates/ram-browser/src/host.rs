@@ -1,7 +1,7 @@
 //! The app's side: starts a helper for each window and follows it.
 
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -39,7 +39,8 @@ pub enum SignIn {
 /// I/O enabled.
 #[derive(Clone, Debug)]
 pub struct BrowserHost {
-    helper: PathBuf,
+    /// `None` when the running program's own folder is unknown.
+    helper: Option<PathBuf>,
     profiles: PathBuf,
     startup: Duration,
     silence: Duration,
@@ -49,13 +50,7 @@ impl BrowserHost {
     /// `profiles` holds the browser profiles. `helper` is [`HELPER_NAME`]
     /// beside the current executable when `None`.
     pub fn new(profiles: impl Into<PathBuf>, helper: Option<PathBuf>) -> Self {
-        let helper = helper.unwrap_or_else(|| {
-            std::env::current_exe()
-                .ok()
-                .and_then(|exe| exe.parent().map(|dir| dir.join(HELPER_NAME)))
-                // Never searched for on PATH.
-                .unwrap_or_else(|| Path::new(".").join(HELPER_NAME))
-        });
+        let helper = helper.or_else(|| beside(std::env::current_exe()));
         Self {
             helper,
             profiles: profiles.into(),
@@ -124,6 +119,12 @@ impl BrowserHost {
     }
 
     fn start(&self, profile: &str, task: Task) -> Result<Session, BrowserError> {
+        let helper = self
+            .helper
+            .as_deref()
+            .ok_or_else(|| BrowserError::HelperMissing {
+                path: HELPER_NAME.into(),
+            })?;
         let folder = std::path::absolute(self.profiles.join(profile))
             .map_err(|error| BrowserError::Profile(error.kind()))?;
         let profile = folder
@@ -133,7 +134,7 @@ impl BrowserHost {
         let request =
             protocol::encode(&Request { profile, task }).map_err(BrowserError::Protocol)?;
 
-        let mut command = Command::new(&self.helper);
+        let mut command = Command::new(helper);
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -153,7 +154,7 @@ impl BrowserHost {
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         let mut child = command.spawn().map_err(|error| match error.kind() {
             ErrorKind::NotFound => BrowserError::HelperMissing {
-                path: self.helper.clone(),
+                path: helper.to_owned(),
             },
             kind => BrowserError::HelperStart(kind),
         })?;
@@ -196,6 +197,12 @@ impl BrowserHost {
             task,
         })
     }
+}
+
+/// The helper receives the cookie, so it is only ever the one beside the
+/// running program: never searched for on PATH or in the working directory.
+fn beside(exe: std::io::Result<PathBuf>) -> Option<PathBuf> {
+    exe.ok()?.parent().map(|dir| dir.join(HELPER_NAME))
 }
 
 /// Waits for the helper to leave, killing it if it will not.
@@ -346,5 +353,23 @@ impl BrowserWindow {
 impl std::fmt::Debug for BrowserWindow {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("BrowserWindow")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn without_the_programs_folder_no_helper_is_started() {
+        assert_eq!(beside(Err(ErrorKind::NotFound.into())), None);
+        let mut host = BrowserHost::new("profiles", None);
+        host.helper = beside(Err(ErrorKind::NotFound.into()));
+        assert_eq!(
+            host.sign_in().await.unwrap_err(),
+            BrowserError::HelperMissing {
+                path: HELPER_NAME.into()
+            }
+        );
     }
 }
