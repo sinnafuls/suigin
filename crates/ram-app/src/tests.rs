@@ -26,6 +26,7 @@ use crate::quick_login::{AddStep, POLL_EVERY, Step};
 use crate::theme;
 
 mod access;
+mod chaos;
 mod screens_games;
 
 #[derive(Default)]
