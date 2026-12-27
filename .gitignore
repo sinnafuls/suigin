@@ -5,3 +5,8 @@
 *.log
 AccountData.json
 RAMSettings.ini
+
+# Working notes
+/docs/decisions.md
+/docs/progress.md
+/docs/ui-features.md

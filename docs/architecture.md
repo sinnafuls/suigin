@@ -51,6 +51,19 @@ Constructors the engine and front ends rely on. Errors are the `ram-core` types.
   or replayed (defect 0). Declining sends nothing: there is no evidence that an
   approving session may call `cancel`.
 
+## Behaviour that may surprise you
+
+- With multi-instance off, Roblox closes the running client when another starts.
+  So the engine refuses to queue several accounts at once, and does not relaunch
+  an account while another account's client runs.
+- The launch queue waits as long as `Retry-After` asks, up to 24 hours, even past
+  the user's maximum delay.
+- All clients share one Roblox settings file, so launches with different frame
+  rate caps run one after another. A capped client may write its cap back when it
+  closes.
+- Old account dates without an offset are imported as UTC, though the original
+  wrote local time. `AccountControlData.json` is not imported.
+
 ## Data
 
 `%LOCALAPPDATA%\suigin\` holds `vault.ram`, `backups\`, `logs\` and

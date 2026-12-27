@@ -91,7 +91,6 @@ cargo run --release -p ram-app --example demo
 | [Platform notes](docs/platform.md) | Launch protocol, client logs and multi-instance |
 | [Old file formats](docs/legacy-formats.md) | How `AccountData.json` is read |
 | [Feature parity](docs/parity.md) | Each feature of the original, and where it stands here |
-| [Decisions](docs/decisions.md) | What was chosen, and why |
 
 ## Contributing
 
