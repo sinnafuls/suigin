@@ -13,5 +13,24 @@ workspace = true
 [dependencies]
 ram-core.workspace = true
 
+async-trait.workspace = true
+percent-encoding = "2.3"
+serde_json.workspace = true
+time.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Threading",
+] }
+winreg = "0.56"
+
 [dev-dependencies]
 ram-core = { workspace = true, features = ["mock"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

@@ -1,0 +1,594 @@
+//! One launch at a time, paced, with progress reported per account.
+//!
+//! The queue knows nothing about Roblox: each job brings its own launch
+//! function. That function should not await anything after the client has
+//! started, or a cancel could be reported for a client that is running.
+
+use std::collections::VecDeque;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use ram_core::instance::ProcessKey;
+use ram_core::{AccountId, ApiError, Event, Explain, LaunchError, LaunchStage};
+use time::OffsetDateTime;
+use tokio::sync::Notify;
+use tokio::task::{AbortHandle, JoinError, JoinHandle};
+use tokio::time::Instant;
+
+/// Receives [`Event::Launch`] and [`Event::QueuePaused`], in order. It must not
+/// block or call back into the queue.
+pub type EventSink = Arc<dyn Fn(Event) + Send + Sync>;
+
+type Outcome = Result<Option<ProcessKey>, LaunchError>;
+type LaunchFuture = Pin<Box<dyn Future<Output = Outcome> + Send>>;
+type LaunchFn = Arc<dyn Fn(Progress) -> LaunchFuture + Send + Sync>;
+
+/// Lets a launch function say how far it is.
+#[derive(Clone)]
+pub struct Progress {
+    account: AccountId,
+    events: EventSink,
+}
+
+impl Progress {
+    pub fn account(&self) -> AccountId {
+        self.account
+    }
+
+    /// Signing in is done and the client is about to start.
+    pub fn starting(&self) {
+        emit(&self.events, self.account, LaunchStage::Starting);
+    }
+}
+
+fn emit(events: &EventSink, account: AccountId, stage: LaunchStage) {
+    events(Event::Launch { account, stage });
+}
+
+struct Job {
+    account: AccountId,
+    launch: LaunchFn,
+}
+
+struct State {
+    pending: VecDeque<Job>,
+    running: Option<(AccountId, AbortHandle)>,
+    failed: Vec<Job>,
+    paused: bool,
+    /// The wanted delay, and the most it may grow to.
+    delay: Duration,
+    max_delay: Duration,
+    /// The delay in use, stretched by rate limits.
+    current: Duration,
+    ready_at: Instant,
+}
+
+impl State {
+    fn knows(&self, account: AccountId) -> bool {
+        self.running.as_ref().is_some_and(|(id, _)| *id == account)
+            || self.pending.iter().any(|job| job.account == account)
+    }
+
+    /// Sets when the next launch may start.
+    fn pace(&mut self, outcome: Option<&Outcome>) {
+        match outcome {
+            Some(Err(LaunchError::Api(ApiError::RateLimited { retry_after }))) => {
+                self.current = self
+                    .current
+                    .saturating_mul(2)
+                    .max(Duration::from_secs(1))
+                    .max(retry_after.unwrap_or_default())
+                    .min(self.max_delay.max(self.delay));
+            }
+            Some(Ok(_)) => self.current = (self.current / 2).max(self.delay),
+            _ => {}
+        }
+        self.ready_at = Instant::now() + self.current;
+    }
+}
+
+struct Shared {
+    state: Mutex<State>,
+    changed: Notify,
+    events: EventSink,
+}
+
+impl Shared {
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Dropping it cancels the running launch and forgets the rest.
+pub struct LaunchQueue {
+    shared: Arc<Shared>,
+    worker: JoinHandle<()>,
+}
+
+impl LaunchQueue {
+    /// Must be called inside a tokio runtime. `delay` separates launches;
+    /// `max_delay` bounds how far rate limits stretch it.
+    pub fn new(delay: Duration, max_delay: Duration, events: EventSink) -> Self {
+        let shared = Arc::new(Shared {
+            state: Mutex::new(State {
+                pending: VecDeque::new(),
+                running: None,
+                failed: Vec::new(),
+                paused: false,
+                delay,
+                max_delay,
+                current: delay,
+                ready_at: Instant::now(),
+            }),
+            changed: Notify::new(),
+            events,
+        });
+        let worker = tokio::spawn(work(Arc::clone(&shared)));
+        Self { shared, worker }
+    }
+
+    /// Takes effect from the next launch that finishes.
+    pub fn set_delays(&self, delay: Duration, max_delay: Duration) {
+        let mut state = self.shared.state();
+        state.delay = delay;
+        state.max_delay = max_delay;
+        state.current = state.current.min(max_delay).max(delay);
+    }
+
+    /// `false` when the account is already waiting or being launched.
+    /// `launch` is called again by [`Self::retry_failed`].
+    pub fn enqueue<F, Fut>(&self, account: AccountId, launch: F) -> bool
+    where
+        F: Fn(Progress) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<Option<ProcessKey>, LaunchError>> + Send + 'static,
+    {
+        let mut state = self.shared.state();
+        if state.knows(account) {
+            return false;
+        }
+        state.failed.retain(|job| job.account != account);
+        state.pending.push_back(Job {
+            account,
+            launch: Arc::new(move |progress| Box::pin(launch(progress))),
+        });
+        emit(&self.shared.events, account, LaunchStage::Queued);
+        self.shared.changed.notify_one();
+        true
+    }
+
+    /// No further launch starts until [`Self::resume`]. A running one finishes.
+    pub fn pause(&self) {
+        self.set_paused(true);
+    }
+
+    pub fn resume(&self) {
+        self.set_paused(false);
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.shared.state().paused
+    }
+
+    fn set_paused(&self, paused: bool) {
+        let mut state = self.shared.state();
+        if state.paused != paused {
+            state.paused = paused;
+            (self.shared.events)(Event::QueuePaused { paused });
+            self.shared.changed.notify_one();
+        }
+    }
+
+    /// `false` when the account is neither waiting nor being launched. A launch
+    /// that completes before the cancel reaches it is reported as it ended.
+    pub fn cancel(&self, account: AccountId) -> bool {
+        let mut state = self.shared.state();
+        if let Some((_, task)) = state.running.as_ref().filter(|(id, _)| *id == account) {
+            task.abort();
+            return true;
+        }
+        let Some(at) = state.pending.iter().position(|job| job.account == account) else {
+            return false;
+        };
+        state.pending.remove(at);
+        emit(&self.shared.events, account, LaunchStage::Cancelled);
+        self.shared.changed.notify_one();
+        true
+    }
+
+    pub fn cancel_all(&self) {
+        let mut state = self.shared.state();
+        if let Some((_, task)) = &state.running {
+            task.abort();
+        }
+        for job in state.pending.drain(..) {
+            emit(&self.shared.events, job.account, LaunchStage::Cancelled);
+        }
+        self.shared.changed.notify_one();
+    }
+
+    /// Queues the failed launches again and returns how many.
+    pub fn retry_failed(&self) -> usize {
+        let mut state = self.shared.state();
+        let failed = std::mem::take(&mut state.failed);
+        let count = failed.len();
+        for job in failed {
+            emit(&self.shared.events, job.account, LaunchStage::Queued);
+            state.pending.push_back(job);
+        }
+        self.shared.changed.notify_one();
+        count
+    }
+}
+
+impl Drop for LaunchQueue {
+    fn drop(&mut self) {
+        self.worker.abort();
+        if let Some((_, task)) = &self.shared.state().running {
+            task.abort();
+        }
+    }
+}
+
+enum Next {
+    /// Nothing to do until the queue changes.
+    Sleep,
+    Wait(Instant),
+    Run(Job, JoinHandle<Outcome>),
+}
+
+fn next(shared: &Shared, announced: &mut Option<(AccountId, Instant)>) -> Next {
+    let mut state = shared.state();
+    if state.paused {
+        *announced = None;
+        return Next::Sleep;
+    }
+    let Some(head) = state.pending.front().map(|job| job.account) else {
+        return Next::Sleep;
+    };
+    let ready_at = state.ready_at;
+    let remaining = ready_at.saturating_duration_since(Instant::now());
+    if !remaining.is_zero() {
+        if *announced != Some((head, ready_at)) {
+            *announced = Some((head, ready_at));
+            let stage = LaunchStage::Waiting {
+                until: OffsetDateTime::now_utc() + remaining,
+                rate_limited: state.current > state.delay,
+            };
+            emit(&shared.events, head, stage);
+        }
+        return Next::Wait(ready_at);
+    }
+    let Some(job) = state.pending.pop_front() else {
+        return Next::Sleep;
+    };
+    emit(&shared.events, job.account, LaunchStage::Authenticating);
+    let progress = Progress {
+        account: job.account,
+        events: Arc::clone(&shared.events),
+    };
+    let launch = Arc::clone(&job.launch);
+    // Its own task, so that it can be cancelled and a panic stays inside it.
+    let task = tokio::spawn(async move { launch(progress).await });
+    state.running = Some((job.account, task.abort_handle()));
+    Next::Run(job, task)
+}
+
+fn finish(shared: &Shared, job: Job, result: Result<Outcome, JoinError>) {
+    let mut state = shared.state();
+    state.running = None;
+    let account = job.account;
+    let stage = match result {
+        Ok(outcome) => {
+            state.pace(Some(&outcome));
+            match outcome {
+                Ok(process) => LaunchStage::Started { process },
+                Err(LaunchError::Cancelled) => LaunchStage::Cancelled,
+                Err(error) => {
+                    state.failed.push(job);
+                    LaunchStage::failed(error.explain())
+                }
+            }
+        }
+        Err(error) => {
+            state.pace(None);
+            if error.is_cancelled() {
+                LaunchStage::Cancelled
+            } else {
+                state.failed.push(job);
+                LaunchStage::Failed {
+                    message: "The launch stopped unexpectedly.".to_owned(),
+                    next_step: "Try again. If it keeps happening, report it with the log file."
+                        .to_owned(),
+                }
+            }
+        }
+    };
+    emit(&shared.events, account, stage);
+}
+
+async fn work(shared: Arc<Shared>) {
+    let mut announced = None;
+    loop {
+        // `notify_one` keeps a permit, so a change made meanwhile is not lost.
+        match next(&shared, &mut announced) {
+            Next::Sleep => shared.changed.notified().await,
+            Next::Wait(until) => tokio::select! {
+                () = tokio::time::sleep_until(until) => {}
+                () = shared.changed.notified() => {}
+            },
+            Next::Run(job, task) => {
+                let result = task.await;
+                finish(&shared, job, result);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+
+    const SECOND: Duration = Duration::from_secs(1);
+
+    struct Harness {
+        queue: LaunchQueue,
+        events: UnboundedReceiver<Event>,
+        /// Account and time of every call of a launch function.
+        calls: Arc<Mutex<Vec<(AccountId, Duration)>>>,
+        start: Instant,
+    }
+
+    impl Harness {
+        fn new(delay: u64, max_delay: u64) -> Self {
+            let (sender, events) = unbounded_channel();
+            let sink: EventSink = Arc::new(move |event| {
+                let _ = sender.send(event);
+            });
+            Self {
+                queue: LaunchQueue::new(SECOND * delay as u32, SECOND * max_delay as u32, sink),
+                events,
+                calls: Arc::default(),
+                start: Instant::now(),
+            }
+        }
+
+        /// A job that takes `takes` seconds and then answers from `script`,
+        /// succeeding once that is used up.
+        fn job(&self, takes: u64, script: Vec<LaunchError>) -> (AccountId, bool) {
+            let account = AccountId::random();
+            (account, self.job_for(account, takes, script))
+        }
+
+        fn job_for(&self, account: AccountId, takes: u64, script: Vec<LaunchError>) -> bool {
+            let calls = Arc::clone(&self.calls);
+            let script = Arc::new(Mutex::new(VecDeque::from(script)));
+            let start = self.start;
+            self.queue.enqueue(account, move |progress| {
+                calls.lock().unwrap().push((account, start.elapsed()));
+                let script = Arc::clone(&script);
+                async move {
+                    tokio::time::sleep(SECOND * takes as u32).await;
+                    progress.starting();
+                    match script.lock().unwrap().pop_front() {
+                        Some(error) => Err(error),
+                        None => Ok(None),
+                    }
+                }
+            })
+        }
+
+        fn times(&self) -> Vec<u64> {
+            self.calls
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(_, at)| at.as_secs())
+                .collect()
+        }
+
+        fn stages(&mut self) -> Vec<(AccountId, LaunchStage)> {
+            std::iter::from_fn(|| self.events.try_recv().ok())
+                .filter_map(|event| match event {
+                    Event::Launch { account, stage } => Some((account, stage)),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        /// Lets virtual time run until everything has happened.
+        async fn settle(&self) {
+            tokio::time::sleep(SECOND * 10_000).await;
+        }
+    }
+
+    fn rate_limited(retry_after: Option<u64>) -> LaunchError {
+        LaunchError::Api(ApiError::RateLimited {
+            retry_after: retry_after.map(|s| SECOND * s as u32),
+        })
+    }
+
+    fn of(account: AccountId, stages: &[(AccountId, LaunchStage)]) -> Vec<&LaunchStage> {
+        stages
+            .iter()
+            .filter(|(id, _)| *id == account)
+            .map(|(_, stage)| stage)
+            .collect()
+    }
+
+    fn last(account: AccountId, stages: &[(AccountId, LaunchStage)]) -> &LaunchStage {
+        of(account, stages).last().unwrap()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stages_arrive_in_order_and_launches_are_spaced() {
+        let mut h = Harness::new(8, 120);
+        let (a, _) = h.job(2, vec![]);
+        let (b, _) = h.job(2, vec![]);
+        h.settle().await;
+        assert_eq!(h.times(), [0, 10]);
+        let stages = h.stages();
+        let started = LaunchStage::Started { process: None };
+        assert_eq!(
+            of(a, &stages),
+            [
+                &LaunchStage::Queued,
+                &LaunchStage::Authenticating,
+                &LaunchStage::Starting,
+                &started
+            ]
+        );
+        assert!(matches!(
+            of(b, &stages)[1],
+            LaunchStage::Waiting {
+                rate_limited: false,
+                ..
+            }
+        ));
+        assert_eq!(last(b, &stages), &started);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn rate_limits_stretch_the_delay_and_success_shrinks_it() {
+        let mut h = Harness::new(8, 60);
+        for script in [
+            vec![rate_limited(None)],
+            vec![rate_limited(Some(45))],
+            vec![rate_limited(Some(600))],
+        ] {
+            h.job(0, script);
+        }
+        for _ in 0..4 {
+            h.job(0, vec![]);
+        }
+        h.settle().await;
+        // Gaps: 16 (doubled), 45 (retry_after), 60 (ceiling), 30, 15, 8.
+        assert_eq!(h.times(), [0, 16, 61, 121, 151, 166, 174]);
+        assert!(h.stages().iter().any(|(_, stage)| matches!(
+            stage,
+            LaunchStage::Waiting {
+                rate_limited: true,
+                ..
+            }
+        )));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failure_or_panic_stops_nobody_else_and_only_failures_are_retried() {
+        let mut h = Harness::new(1, 10);
+        let (bad, _) = h.job(0, vec![LaunchError::ClientNotFound]);
+        let (good, _) = h.job(0, vec![]);
+        let broken = AccountId::random();
+        h.queue.enqueue(broken, |progress| async move {
+            assert!(progress.account() == AccountId::random(), "boom");
+            Ok(None)
+        });
+        let (after, _) = h.job(0, vec![]);
+        h.settle().await;
+        let stages = h.stages();
+        assert!(matches!(last(bad, &stages), LaunchStage::Failed { .. }));
+        assert!(matches!(last(broken, &stages), LaunchStage::Failed { .. }));
+        for account in [good, after] {
+            assert!(matches!(
+                last(account, &stages),
+                LaunchStage::Started { .. }
+            ));
+        }
+
+        assert_eq!(h.queue.retry_failed(), 2);
+        h.settle().await;
+        let stages = h.stages();
+        assert!(matches!(last(bad, &stages), LaunchStage::Started { .. }));
+        assert!(of(good, &stages).is_empty());
+        // The panicking one failed again and can be retried again.
+        assert_eq!(h.queue.retry_failed(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_account_is_not_queued_twice() {
+        let h = Harness::new(1, 10);
+        let (a, _) = h.job(5, vec![]);
+        let (b, _) = h.job(0, vec![]);
+        assert!(!h.job_for(b, 0, vec![]), "waiting");
+        tokio::time::sleep(SECOND).await;
+        assert!(!h.job_for(a, 0, vec![]), "running");
+        h.settle().await;
+        assert!(h.job_for(a, 0, vec![]), "finished");
+        h.settle().await;
+        assert_eq!(h.times().len(), 3);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pause_holds_back_until_resume() {
+        let mut h = Harness::new(1, 10);
+        h.queue.pause();
+        h.queue.pause();
+        h.job(0, vec![]);
+        h.settle().await;
+        assert!(h.queue.is_paused());
+        assert!(h.times().is_empty());
+        h.queue.resume();
+        h.settle().await;
+        assert_eq!(h.times(), [10_000]);
+        let pauses: Vec<_> = std::iter::from_fn(|| h.events.try_recv().ok())
+            .filter_map(|event| match event {
+                Event::QueuePaused { paused } => Some(paused),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(pauses, [true, false]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cancelling_one_stops_a_waiting_or_running_launch() {
+        let mut h = Harness::new(1, 10);
+        let (running, _) = h.job(100, vec![]);
+        let (waiting, _) = h.job(0, vec![]);
+        let (kept, _) = h.job(0, vec![]);
+        tokio::time::sleep(SECOND).await;
+        assert!(h.queue.cancel(waiting));
+        assert!(h.queue.cancel(running));
+        assert!(!h.queue.cancel(AccountId::random()));
+        h.settle().await;
+        let stages = h.stages();
+        assert_eq!(last(running, &stages), &LaunchStage::Cancelled);
+        assert!(!of(running, &stages).contains(&&LaunchStage::Starting));
+        assert_eq!(last(waiting, &stages), &LaunchStage::Cancelled);
+        assert!(matches!(last(kept, &stages), LaunchStage::Started { .. }));
+        assert_eq!(h.times(), [0, 2]);
+        assert_eq!(h.queue.retry_failed(), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cancel_all_empties_the_queue() {
+        let mut h = Harness::new(1, 10);
+        let accounts = [h.job(100, vec![]).0, h.job(0, vec![]).0, h.job(0, vec![]).0];
+        tokio::time::sleep(SECOND).await;
+        h.queue.cancel_all();
+        h.settle().await;
+        let stages = h.stages();
+        for account in accounts {
+            assert_eq!(last(account, &stages), &LaunchStage::Cancelled);
+        }
+        assert_eq!(h.times().len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn failure_text_has_no_ticket() {
+        let mut h = Harness::new(1, 10);
+        let account = AccountId::random();
+        h.queue.enqueue(account, |_| async {
+            let ticket = ram_core::SecretString::from("FAKE-TICKET");
+            assert!(ticket.expose().is_empty(), "boom");
+            Ok(None)
+        });
+        h.settle().await;
+        let shown = format!("{:?}", h.stages());
+        assert!(
+            shown.contains("Failed") && !shown.contains("FAKE-"),
+            "{shown}"
+        );
+    }
+}
