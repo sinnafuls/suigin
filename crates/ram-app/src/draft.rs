@@ -2,8 +2,14 @@
 
 use std::collections::BTreeMap;
 
-use ram_core::account::{DEFAULT_GROUP, MAX_ALIAS_CHARS, MAX_DESCRIPTION_CHARS};
+use std::time::Duration;
+
+use ram_core::account::{DEFAULT_GROUP, JoinTarget, MAX_ALIAS_CHARS, MAX_DESCRIPTION_CHARS};
+use ram_core::instance::{ProcessPriority, QuietHours, RelaunchPolicy, WindowRect};
 use ram_core::{Account, AccountId};
+use time::Time;
+
+use crate::launch::{fields_of, game_target};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Values {
@@ -11,11 +17,93 @@ pub(crate) struct Values {
     pub description: String,
     pub group: String,
     pub fields: Vec<(String, String)>,
+    /// The saved game, as typed.
+    pub game: String,
+    pub server: String,
+    pub window: Option<WindowRect>,
+    /// Empty to follow the setting.
+    pub fps_cap: String,
+    pub priority: ProcessPriority,
+    pub rules: Rules,
+}
+
+/// The relaunch rules, as typed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Rules {
+    pub enabled: bool,
+    pub attempts: String,
+    pub cooldown_secs: String,
+    pub reset_mins: String,
+    /// `HH:MM`, or empty for no quiet hours.
+    pub quiet_from: String,
+    pub quiet_until: String,
+}
+
+impl Rules {
+    fn of(policy: &RelaunchPolicy) -> Self {
+        let clock = |t: Time| format!("{:02}:{:02}", t.hour(), t.minute());
+        Self {
+            enabled: policy.enabled,
+            attempts: policy.max_attempts.to_string(),
+            cooldown_secs: policy.cooldown.as_secs().to_string(),
+            reset_mins: (policy.reset_after.as_secs() / 60).to_string(),
+            quiet_from: policy
+                .quiet_hours
+                .map_or_else(String::new, |q| clock(q.from)),
+            quiet_until: policy
+                .quiet_hours
+                .map_or_else(String::new, |q| clock(q.until)),
+        }
+    }
+
+    fn policy(&self) -> Result<RelaunchPolicy, String> {
+        let whole = |text: &str, what: &str| {
+            text.trim()
+                .parse::<u32>()
+                .map_err(|_| format!("{what} must be a whole number."))
+        };
+        let clock = |text: &str| {
+            let parsed = text
+                .trim()
+                .split_once(':')
+                .and_then(|(h, m)| Time::from_hms(h.parse().ok()?, m.parse().ok()?, 0).ok());
+            parsed.ok_or_else(|| "Quiet hours are written as 23:00.".to_owned())
+        };
+        let quiet_hours = match (self.quiet_from.trim(), self.quiet_until.trim()) {
+            ("", "") => None,
+            (from, until) => Some(QuietHours {
+                from: clock(from)?,
+                until: clock(until)?,
+            }),
+        };
+        Ok(RelaunchPolicy {
+            enabled: self.enabled,
+            max_attempts: whole(&self.attempts, "Attempts")?,
+            cooldown: Duration::from_secs(whole(&self.cooldown_secs, "The wait")?.into()),
+            reset_after: Duration::from_secs(
+                u64::from(whole(&self.reset_mins, "The reset time")?) * 60,
+            ),
+            quiet_hours,
+        })
+    }
 }
 
 impl Values {
     fn of(account: &Account) -> Self {
+        let (game, server) = account
+            .saved_target
+            .as_ref()
+            .map(fields_of)
+            .unwrap_or_default();
         Self {
+            game,
+            server,
+            window: account.window,
+            fps_cap: account
+                .fps_cap
+                .map_or_else(String::new, |cap| cap.to_string()),
+            priority: account.priority,
+            rules: Rules::of(&account.relaunch),
             alias: account.alias.clone(),
             description: account.description.clone(),
             group: account.group.clone(),
@@ -38,6 +126,11 @@ pub(crate) struct Edit {
     description: Option<String>,
     group: Option<String>,
     fields: Option<BTreeMap<String, String>>,
+    target: Option<Option<JoinTarget>>,
+    window: Option<Option<WindowRect>>,
+    fps_cap: Option<Option<u16>>,
+    priority: Option<ProcessPriority>,
+    relaunch: Option<RelaunchPolicy>,
 }
 
 impl Edit {
@@ -53,6 +146,21 @@ impl Edit {
         }
         if let Some(fields) = self.fields {
             account.fields = fields;
+        }
+        if let Some(target) = self.target {
+            account.saved_target = target;
+        }
+        if let Some(window) = self.window {
+            account.window = window;
+        }
+        if let Some(cap) = self.fps_cap {
+            account.fps_cap = cap;
+        }
+        if let Some(priority) = self.priority {
+            account.priority = priority;
+        }
+        if let Some(relaunch) = self.relaunch {
+            account.relaunch = relaunch;
         }
     }
 }
@@ -115,6 +223,30 @@ impl Draft {
                 }
             }
             edit.fields = Some(fields);
+        }
+        if (&new.game, &new.server) != (&old.game, &old.server) {
+            edit.target = Some(game_target(&new.game, &new.server)?);
+        }
+        if new.window != old.window {
+            edit.window = Some(new.window);
+        }
+        if new.fps_cap != old.fps_cap {
+            let cap = match new.fps_cap.trim() {
+                "" => None,
+                text => Some(
+                    text.parse::<u16>()
+                        .ok()
+                        .filter(|&cap| cap > 0)
+                        .ok_or("The FPS cap must be a number.")?,
+                ),
+            };
+            edit.fps_cap = Some(cap);
+        }
+        if new.priority != old.priority {
+            edit.priority = Some(new.priority);
+        }
+        if new.rules != old.rules {
+            edit.relaunch = Some(new.rules.policy()?);
         }
         Ok(edit)
     }
