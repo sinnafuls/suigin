@@ -14,6 +14,8 @@ use time::macros::datetime;
 
 use super::*;
 
+mod chaos;
+
 const NOW: OffsetDateTime = datetime!(2026-12-27 12:00 UTC);
 
 struct NoImporter;

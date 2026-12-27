@@ -13,6 +13,8 @@ use uuid::Uuid;
 
 use super::*;
 
+mod chaos;
+
 struct NoImporter;
 
 impl LegacyImporter for NoImporter {

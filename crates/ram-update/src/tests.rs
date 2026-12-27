@@ -19,6 +19,8 @@ use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
 use super::*;
+
+mod chaos;
 use crate::manifest::{digest, file_name, hex};
 use crate::portable::{JOURNAL, install_with, old};
 
