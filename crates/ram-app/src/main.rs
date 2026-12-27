@@ -44,8 +44,10 @@ fn start() -> Result<(), String> {
         .map(PathBuf::from)
         .ok_or("Windows did not say where app data is kept (LOCALAPPDATA is not set).")?;
     let folder = local.join("suigin");
-    // Without a log the app still works.
-    let _ = log_to(&folder.join("logs"));
+    // Without a log the app still works; the window says so.
+    let log_problem = log_to(&folder.join("logs"))
+        .err()
+        .map(|error| error.to_string());
     // Finishes or undoes an update that was interrupted.
     if let Err(error) = ram_update::recover(&exe) {
         tracing::warn!(%error, "an earlier update could not be tidied up");
@@ -69,6 +71,7 @@ fn start() -> Result<(), String> {
     let host = Host {
         data_folder: folder,
         exe: exe.clone(),
+        log_problem,
     };
     let exit = ram_app::run(engine, runtime.handle().clone(), host)
         .map_err(|error| format!("The window could not be opened: {error}"))?;

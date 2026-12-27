@@ -43,6 +43,8 @@ pub struct Host {
     pub data_folder: PathBuf,
     /// The running program.
     pub exe: PathBuf,
+    /// Why no log is being written, to be told to the user.
+    pub log_problem: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -142,6 +144,7 @@ fn explanation(message: &str, next_step: &str) -> Explanation {
 impl App {
     /// Connects the real services. Call once, after [`App::attach`].
     pub fn start_services(&mut self, host: Host) {
+        self.tell_log_problem(host.log_problem.as_deref());
         let desktop = shell::Windows::start().map(|d| Arc::new(d) as Arc<dyn Desktop>);
         if let Some(desktop) = &desktop {
             let poster = self.background.poster.clone();
@@ -187,6 +190,15 @@ impl App {
                 .add_filter("Client settings", &["json"])
                 .pick_file()
         }));
+    }
+
+    pub(crate) fn tell_log_problem(&mut self, problem: Option<&str>) {
+        if let Some(why) = problem {
+            self.warn(
+                format!("Suigin cannot write its log file: {why}"),
+                "Check that %LOCALAPPDATA%\\suigin\\logs can be written to, then restart Suigin.",
+            );
+        }
     }
 
     /// Brings every service in line with the saved settings.

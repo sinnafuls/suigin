@@ -20,6 +20,8 @@ fn main() -> ExitCode {
         let place = panic.location().map(ToString::to_string);
         eprintln!("Internal error at {}.", place.unwrap_or_default());
     }));
+    // First, while this is the only thread.
+    let token = win::take("SUIGIN_API_TOKEN").map(SecretString::new);
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
         Err(error) => {
@@ -30,7 +32,7 @@ fn main() -> ExitCode {
     let variable = |name| std::env::var(name).ok();
     let host = Host {
         engine: Box::new(engine),
-        token: variable("SUIGIN_API_TOKEN").map(SecretString::new),
+        token,
         port: variable("SUIGIN_API_PORT"),
         password: Box::new(password),
         interrupt: Box::pin(async {
@@ -99,4 +101,31 @@ fn password(from_stdin: bool) -> Result<SecretString, Failure> {
     }
     let typed = rpassword::prompt_password("Vault password: ").map_err(unreadable)?;
     Ok(SecretString::new(typed))
+}
+
+mod win {
+    #![allow(unsafe_code)]
+
+    /// Reads a variable and removes it, so that no program started from here,
+    /// a Roblox client above all, inherits it.
+    pub fn take(name: &str) -> Option<String> {
+        let value = std::env::var(name).ok();
+        // SAFETY: changing the environment is always safe on Windows, the only
+        // platform this is built for.
+        unsafe { std::env::remove_var(name) };
+        value
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn a_taken_variable_is_gone_for_children() {
+            let name = "SUIGIN_TEST_TAKEN_TOKEN";
+            // SAFETY: as above.
+            unsafe { std::env::set_var(name, "FAKE-TOKEN") };
+            assert_eq!(super::take(name).as_deref(), Some("FAKE-TOKEN"));
+            assert!(std::env::var_os(name).is_none());
+            assert_eq!(super::take(name), None);
+        }
+    }
 }

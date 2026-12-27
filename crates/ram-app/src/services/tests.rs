@@ -106,7 +106,7 @@ impl Rig {
             pick_file: Arc::new(|| None),
             browser: None,
             copy_secret: Arc::new(|_: &str| true),
-            clear_secret: Arc::new(|_: &str| {}),
+            clear_secret: Arc::new(|_: &str| true),
             show_folder: Arc::new(|| {}),
         };
         let mut app = App::new(engine, runtime.handle().clone(), platform);

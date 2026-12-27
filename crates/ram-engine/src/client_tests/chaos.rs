@@ -137,3 +137,44 @@ async fn a_reused_pid_is_not_mistaken_for_the_old_client() {
     assert!(rig.engine.close_client(old).await.is_ok());
     assert_eq!(rig.running(), 1);
 }
+
+impl Rig {
+    async fn multi_off(&self) {
+        let mut settings = self.engine.settings().unwrap();
+        settings.launch.multi_instance = false;
+        self.engine.set_settings(settings).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn switching_multi_instance_off_mid_queue_stops_the_extra_launches() {
+    let mut rig = Rig::new(true).await;
+    rig.engine.set_queue_paused(true).unwrap();
+    let jobs = vec![(rig.first, place(1)), (rig.second, place(2))];
+    rig.engine.launch(jobs).unwrap();
+    rig.multi_off().await;
+    rig.engine.set_queue_paused(false).unwrap();
+
+    let refused = LaunchStage::failed(LaunchError::NeedsMultiInstance.explain());
+    assert_eq!(rig.outcome(rig.second).await, refused);
+    assert_eq!(rig.launches(), 1);
+}
+
+#[tokio::test]
+async fn a_queued_relaunch_gives_way_once_multi_instance_is_off() {
+    let mut rig = Rig::new(true).await;
+    rig.relaunch_policy(rig.first, 3).await;
+    let process = rig.launch(rig.first).await;
+    rig.launch(rig.second).await;
+    rig.scan(NOW).await;
+    rig.kill(process);
+    rig.scan(NOW).await;
+    rig.engine.set_queue_paused(true).unwrap();
+    rig.scan(minutes(5)).await;
+    rig.multi_off().await;
+    rig.engine.set_queue_paused(false).unwrap();
+
+    let refused = LaunchStage::failed(LaunchError::NeedsMultiInstance.explain());
+    assert_eq!(rig.outcome(rig.first).await, refused);
+    assert_eq!(rig.launches(), 2);
+}

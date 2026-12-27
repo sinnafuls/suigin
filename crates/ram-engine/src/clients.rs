@@ -1,5 +1,6 @@
 //! Starting, watching and closing clients.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
@@ -11,8 +12,8 @@ use ram_core::traits::{
     ClientLauncher, LaunchRequest, ProcessControl, ProcessSample, SingletonGuard,
 };
 use ram_core::{
-    AccountId, ApiError, BrowserTrackerId, Credential, Event, JoinTarget, LaunchError, PlaceId,
-    SessionHealth, Severity, WatchError,
+    AccountId, ApiError, BrowserTrackerId, Credential, Event, JoinTarget, LaunchError, LaunchStage,
+    PlaceId, SessionHealth, Severity, WatchError,
 };
 use ram_launch::queue::{LaunchQueue, Progress};
 use ram_watch::layout::{self, Spread, WindowSeen};
@@ -240,6 +241,18 @@ impl Engine {
         let multi = multi_instance(&settings);
         if multi {
             clients.hold(&settings)?;
+        } else {
+            // Without multi-instance a new client closes the one running, and
+            // the setting may have changed since the job was queued. A relaunch
+            // also leaves the clients of other accounts alone.
+            let others_run = || {
+                let watch = lock(&clients.watch);
+                let known = watch.known();
+                known.iter().any(|key| watch.account_of(*key) != Some(id))
+            };
+            if progress.launched_since_queued() || automatic && others_run() {
+                return Err(LaunchError::NeedsMultiInstance.into());
+            }
         }
         let who = self.store.credential(id)?;
         let resolved = match goal.target {
@@ -416,6 +429,12 @@ impl Engine {
             queue.resume();
         }
         Ok(())
+    }
+
+    /// The latest stage of every account queued so far, for a listener that
+    /// missed events.
+    pub fn launch_stages(&self) -> Result<HashMap<AccountId, LaunchStage>, EngineError> {
+        Ok(self.clients()?.queue.stages())
     }
 
     /// `false` when the account is neither waiting nor being launched.

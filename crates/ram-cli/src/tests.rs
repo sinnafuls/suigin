@@ -535,3 +535,5 @@ fn a_session_name_that_fits_two_is_ambiguous() {
     assert_eq!(failure.exit, Exit::Usage);
     assert!(failure.message.contains("a (0 accounts); A (0 accounts)"));
 }
+
+mod lag;

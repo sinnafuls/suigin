@@ -8,7 +8,7 @@ use ram_core::roblox::{Game, GameServer};
 use ram_core::settings::SessionEntry;
 use ram_core::traits::{ClientLauncher, LaunchRequest, ProcessSample, SingletonGuard};
 use ram_core::{
-    BrowserTrackerId, JobId, JoinTarget, LaunchError, LaunchStage, PlaceId, VaultError,
+    BrowserTrackerId, Explain, JobId, JoinTarget, LaunchError, LaunchStage, PlaceId, VaultError,
 };
 use time::macros::datetime;
 

@@ -65,8 +65,8 @@ mod win {
         IDI_APPLICATION, KillTimer, LoadIconW, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG,
         PostMessageW, RegisterClassW, RegisterWindowMessageW, SW_SHOWNORMAL, SendMessageW,
         SetForegroundWindow, SetTimer, TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD,
-        TrackPopupMenu, TranslateMessage, WM_APP, WM_CONTEXTMENU, WM_HOTKEY, WM_NULL, WM_TIMER,
-        WNDCLASSW,
+        TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_HOTKEY, WM_NULL,
+        WM_TIMER, WNDCLASSW,
     };
 
     use super::{Desktop, DesktopEvent, Listener, Tray};
@@ -101,7 +101,8 @@ mod win {
         commands: Receiver<Command>,
         listener: Option<Listener>,
         tray: Option<Tray>,
-        hotkeys: Vec<uuid::Uuid>,
+        /// By the number each was registered under.
+        hotkeys: Vec<(uuid::Uuid, Hotkey)>,
         show: u32,
         taskbar: u32,
     }
@@ -153,11 +154,16 @@ mod win {
         /// `None` when Windows gives no window, which leaves the app without
         /// tray, hotkeys and notifications.
         pub fn start() -> Option<Self> {
+            Self::start_as(CLASS)
+        }
+
+        /// Tests use a class of their own, so that the real app never finds it.
+        fn start_as(class: &'static str) -> Option<Self> {
             let (commands, received) = channel();
             let (ready, window) = channel();
             std::thread::Builder::new()
                 .name("shell".to_owned())
-                .spawn(move || run(received, &ready))
+                .spawn(move || run(class, received, &ready))
                 .ok()?;
             let window = window.recv().ok()?;
             Some(Self { commands, window })
@@ -219,8 +225,8 @@ mod win {
         }
     }
 
-    fn run(commands: Receiver<Command>, ready: &Sender<isize>) {
-        let class = wide(CLASS);
+    fn run(class: &str, commands: Receiver<Command>, ready: &Sender<isize>) {
+        let class = wide(class);
         let (show, taskbar) = (wide(SHOW_MESSAGE), wide("TaskbarCreated"));
         // SAFETY: the strings end in NUL and outlive the calls; `description`
         // is fully set and names a procedure of the right shape. The window is
@@ -313,19 +319,25 @@ mod win {
         notify_icon(NIM_DELETE, &icon_data(window, id));
     }
 
-    fn apply(window: HWND, state: &mut State, command: Command) {
+    /// The state is borrowed only between the calls into Windows: some of them
+    /// deliver messages to this window before they return.
+    fn apply(window: HWND, command: Command) {
         match command {
-            Command::Listen(listener) => state.listener = Some(listener),
+            Command::Listen(listener) => {
+                with(|state| state.listener = Some(listener));
+            }
             Command::Tray(tray) => {
-                match (&state.tray, &tray) {
-                    (None, Some(_)) => add_icon(window, TRAY),
-                    (Some(_), None) => remove_icon(window, TRAY),
+                let wanted = tray.is_some();
+                let had = with(|state| std::mem::replace(&mut state.tray, tray).is_some());
+                match (had, wanted) {
+                    (Some(false), true) => add_tray_icon(window),
+                    (Some(true), false) => remove_icon(window, TRAY),
                     _ => {}
                 }
-                state.tray = tray;
             }
             Command::Notify(title, body) => {
-                let id = if state.tray.is_some() { TRAY } else { PASSING };
+                let has_tray = with(|state| state.tray.is_some()) == Some(true);
+                let id = if has_tray { TRAY } else { PASSING };
                 if id == PASSING {
                     add_icon(window, PASSING);
                     // SAFETY: a timer on this thread's own window.
@@ -339,11 +351,11 @@ mod win {
                 notify_icon(NIM_MODIFY, &data);
             }
             Command::Hotkeys(keys) => {
-                for id in 0..state.hotkeys.len() {
+                let old = with(|state| std::mem::replace(&mut state.hotkeys, keys.clone()));
+                for id in 0..old.map_or(0, |old| old.len()) {
                     // SAFETY: gives back a hotkey this window registered.
                     unsafe { UnregisterHotKey(window, id as i32) };
                 }
-                state.hotkeys = keys.iter().map(|(session, _)| *session).collect();
                 let refused: Vec<_> = keys
                     .iter()
                     .enumerate()
@@ -355,7 +367,7 @@ mod win {
                     .map(|(_, (session, _))| *session)
                     .collect();
                 if !refused.is_empty() {
-                    state.tell(DesktopEvent::Refused(refused));
+                    with(|state| state.tell(DesktopEvent::Refused(refused)));
                 }
             }
             Command::Open(address) => {
@@ -376,6 +388,26 @@ mod win {
                 };
             }
         }
+    }
+
+    fn add_tray_icon(window: HWND) {
+        add_icon(window, TRAY);
+        // It was taken back while it was being added.
+        if with(|state| state.tray.is_none()) == Some(true) {
+            remove_icon(window, TRAY);
+        }
+    }
+
+    /// The session of a `WM_HOTKEY`. Any program can post one, and one for an
+    /// earlier registration may still be queued, so the keys must match too.
+    fn pressed(
+        hotkeys: &[(uuid::Uuid, Hotkey)],
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> Option<uuid::Uuid> {
+        let (session, key) = hotkeys.get(wparam)?;
+        let (modifiers, code) = (lparam as u32 & 0xffff, lparam as u32 >> 16);
+        (key.modifiers == modifiers && key.key == code).then_some(*session)
     }
 
     /// The tray's menu. Returns what was picked.
@@ -439,13 +471,14 @@ mod win {
     ) -> LRESULT {
         match message {
             WAKE => {
-                with(|state| {
-                    while let Ok(command) = state.commands.try_recv() {
-                        apply(window, state, command);
-                    }
-                });
+                while let Some(Some(command)) = with(|state| state.commands.try_recv().ok()) {
+                    apply(window, command);
+                }
                 return 0;
             }
+            // Nobody else may destroy the window: the tray, hotkeys and the
+            // check for a second copy go with it.
+            WM_CLOSE => return 0,
             ICON => {
                 // Version 4: the event below, the icon above, the place in
                 // `wparam`.
@@ -472,7 +505,7 @@ mod win {
             }
             WM_HOTKEY => {
                 with(|state| {
-                    if let Some(&session) = state.hotkeys.get(wparam) {
+                    if let Some(session) = pressed(&state.hotkeys, wparam, lparam) {
                         state.tell(DesktopEvent::Start(session));
                     }
                 });
@@ -485,14 +518,16 @@ mod win {
                 return 0;
             }
             _ => {
-                with(|state| {
+                let forgotten = with(|state| {
                     if message == state.show {
                         state.tell(DesktopEvent::Show);
-                    } else if message == state.taskbar && state.tray.is_some() {
-                        // Explorer restarted and forgot every icon.
-                        add_icon(window, TRAY);
                     }
+                    message == state.taskbar && state.tray.is_some()
                 });
+                // Explorer restarted and forgot every icon.
+                if forgotten == Some(true) {
+                    add_tray_icon(window);
+                }
             }
         }
         // SAFETY: passes the message on unchanged.
@@ -501,6 +536,8 @@ mod win {
 
     #[cfg(test)]
     mod tests {
+        use windows_sys::Win32::UI::WindowsAndMessaging::IsWindow;
+
         use super::*;
 
         #[test]
@@ -508,6 +545,39 @@ mod win {
             let mut field = [1u16; 6];
             copy(&mut field, "abcd\u{1f600}");
             assert_eq!(&field[..5], &[97, 98, 99, 100, 0]);
+        }
+
+        #[test]
+        fn another_program_cannot_close_the_window() {
+            let Some(shell) = Windows::start_as("SuiginShellTest") else {
+                unreachable!("Windows gave no window");
+            };
+            let window = shell.window as HWND;
+            // SAFETY: messages without pointers to a window of this process.
+            unsafe {
+                SendMessageW(window, WM_CLOSE, 0, 0);
+                assert!(IsWindow(window) != 0);
+            }
+            // Still answering, and returns.
+            shell.shutdown();
+        }
+
+        #[test]
+        fn a_hotkey_message_must_name_the_registered_keys() {
+            let session = uuid::Uuid::from_u128(1);
+            let keys = [(
+                session,
+                Hotkey {
+                    modifiers: 2,
+                    key: 0x41,
+                },
+            )];
+            let message = |modifiers: isize, key: isize| key << 16 | modifiers;
+            assert_eq!(pressed(&keys, 0, message(2, 0x41)), Some(session));
+            assert_eq!(pressed(&keys, 0, message(2, 0x42)), None);
+            assert_eq!(pressed(&keys, 0, message(6, 0x41)), None);
+            assert_eq!(pressed(&keys, 0, 0), None);
+            assert_eq!(pressed(&keys, 1, message(2, 0x41)), None);
         }
     }
 }

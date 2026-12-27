@@ -58,8 +58,9 @@ pub struct FrameRequest {
     pub close: bool,
 }
 
-/// A screen a measuring tool can jump to. Nothing is sent to Roblox, except
-/// that [`Scene::AddAccount`] asks for a login code.
+/// A screen a measuring tool can jump to. For the demo, which runs on a mock
+/// API: [`Scene::AddAccount`] asks for a login code and
+/// [`Scene::QuickLoginConfirm`] looks one up. No other scene sends anything.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scene {
     Accounts,
