@@ -1,0 +1,3 @@
+//! Desktop application.
+
+fn main() {}

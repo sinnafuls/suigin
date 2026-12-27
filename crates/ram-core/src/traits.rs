@@ -1,0 +1,280 @@
+//! The seams between crates. Implementations live elsewhere; `mock` has
+//! in-memory ones.
+
+use std::path::Path;
+
+use async_trait::async_trait;
+use time::OffsetDateTime;
+
+use crate::account::{
+    AccountId, AccountRecord, BrowserTrackerId, Credential, JobId, JoinTarget, PlaceId, UniverseId,
+    UserId,
+};
+use crate::error::{ApiError, LaunchError, VaultError, WatchError};
+use crate::instance::{ConnectionState, ProcessKey, ProcessPriority, WindowRect};
+use crate::quick_login::{LoginOffer, OfferStatus, PendingApproval, QuickLoginCode};
+use crate::roblox::{
+    FollowPrivacy, Game, GameServer, JoinProbe, NewLogin, Outfit, Page, PinState, Presence,
+    PrivateServer, ServerOrder, User, WearResult,
+};
+use crate::secret::SecretString;
+use crate::settings::{AppSecrets, FavouriteGame, RecentGame, Session, Settings, SingletonMode};
+
+type ApiResult<T> = Result<T, ApiError>;
+
+// ---------------------------------------------------------------- Roblox web
+
+/// Told when Roblox replaces an account's cookie on any response. The new value
+/// must be saved at once, because the old one may already be dead.
+pub trait CookieSink: Send + Sync {
+    fn cookie_rotated(&self, account: AccountId, cookie: SecretString);
+}
+
+#[async_trait]
+pub trait AuthApi: Send + Sync {
+    /// The user behind a cookie. `SessionExpired` when it no longer works.
+    async fn validate(&self, cookie: &SecretString) -> ApiResult<User>;
+    /// A one-use ticket for starting a client. Ask for it just before use.
+    async fn auth_ticket(&self, who: &Credential) -> ApiResult<SecretString>;
+    /// Signs out every other session and returns the replacement cookie.
+    async fn sign_out_others(&self, who: &Credential) -> ApiResult<SecretString>;
+}
+
+#[async_trait]
+pub trait QuickLoginApi: Send + Sync {
+    async fn look_up(&self, who: &Credential, code: QuickLoginCode) -> ApiResult<PendingApproval>;
+    async fn approve(&self, who: &Credential, approval: PendingApproval) -> ApiResult<()>;
+
+    async fn create_offer(&self) -> ApiResult<LoginOffer>;
+    async fn poll_offer(&self, offer: &LoginOffer) -> ApiResult<OfferStatus>;
+    async fn cancel_offer(&self, offer: LoginOffer) -> ApiResult<()>;
+    async fn redeem_offer(&self, offer: LoginOffer) -> ApiResult<NewLogin>;
+}
+
+#[async_trait]
+pub trait UsersApi: Send + Sync {
+    async fn find_user(&self, name: &str) -> ApiResult<User>;
+    /// Any number of users; the implementation batches.
+    async fn presence(
+        &self,
+        who: Option<&Credential>,
+        users: &[UserId],
+    ) -> ApiResult<Vec<Presence>>;
+    async fn headshot_url(&self, user: UserId) -> ApiResult<Option<String>>;
+}
+
+#[async_trait]
+pub trait GamesApi: Send + Sync {
+    async fn search(&self, query: &str, cursor: Option<&str>) -> ApiResult<Page<Game>>;
+    async fn game(&self, who: Option<&Credential>, place: PlaceId) -> ApiResult<Game>;
+    async fn universe_of(&self, place: PlaceId) -> ApiResult<UniverseId>;
+    async fn places_in(&self, universe: UniverseId, cursor: Option<&str>) -> ApiResult<Page<Game>>;
+    async fn icon_url(&self, place: PlaceId) -> ApiResult<Option<String>>;
+    async fn servers(
+        &self,
+        who: Option<&Credential>,
+        place: PlaceId,
+        order: ServerOrder,
+        cursor: Option<&str>,
+    ) -> ApiResult<Page<GameServer>>;
+    async fn private_servers(
+        &self,
+        who: &Credential,
+        place: PlaceId,
+        cursor: Option<&str>,
+    ) -> ApiResult<Page<PrivateServer>>;
+    async fn probe_server(
+        &self,
+        who: &Credential,
+        place: PlaceId,
+        job: JobId,
+    ) -> ApiResult<JoinProbe>;
+    /// Fills in the access code of a private server target, or resolves a
+    /// share link. Other targets come back unchanged.
+    async fn resolve_target(&self, who: &Credential, target: JoinTarget) -> ApiResult<JoinTarget>;
+    /// The server a user is in, by matching their headshot against the
+    /// server's player tokens. `None` when no page has them.
+    async fn find_player(
+        &self,
+        who: Option<&Credential>,
+        place: PlaceId,
+        user: UserId,
+    ) -> ApiResult<Option<GameServer>>;
+}
+
+#[async_trait]
+pub trait AccountActionsApi: Send + Sync {
+    async fn pin_state(&self, who: &Credential) -> ApiResult<PinState>;
+    async fn unlock_pin(&self, who: &Credential, pin: &SecretString) -> ApiResult<()>;
+    /// Returns the replacement cookie when Roblox sends one.
+    async fn change_password(
+        &self,
+        who: &Credential,
+        current: &SecretString,
+        new: &SecretString,
+    ) -> ApiResult<Option<SecretString>>;
+    async fn change_email(
+        &self,
+        who: &Credential,
+        password: &SecretString,
+        email: &str,
+    ) -> ApiResult<()>;
+    async fn set_follow_privacy(&self, who: &Credential, value: FollowPrivacy) -> ApiResult<()>;
+    async fn set_display_name(
+        &self,
+        who: &Credential,
+        user: UserId,
+        display_name: &str,
+    ) -> ApiResult<()>;
+    async fn send_friend_request(&self, who: &Credential, to: UserId) -> ApiResult<()>;
+    async fn set_blocked(&self, who: &Credential, user: UserId, blocked: bool) -> ApiResult<()>;
+    async fn blocked_users(&self, who: &Credential) -> ApiResult<Vec<User>>;
+    async fn outfits(&self, user: UserId) -> ApiResult<Vec<Outfit>>;
+    async fn wear_outfit(&self, who: &Credential, outfit: u64) -> ApiResult<WearResult>;
+}
+
+/// The whole web client.
+pub trait RobloxApi: AuthApi + QuickLoginApi + UsersApi + GamesApi + AccountActionsApi {}
+impl<T: AuthApi + QuickLoginApi + UsersApi + GamesApi + AccountActionsApi> RobloxApi for T {}
+
+// -------------------------------------------------------------------- storage
+
+/// Everything the vault keeps.
+#[derive(Clone, Debug, Default)]
+pub struct VaultData {
+    /// In display order.
+    pub accounts: Vec<AccountRecord>,
+    pub sessions: Vec<Session>,
+    pub favourites: Vec<FavouriteGame>,
+    pub recent: Vec<RecentGame>,
+    pub settings: Settings,
+    pub secrets: AppSecrets,
+}
+
+#[derive(Clone, Debug)]
+pub enum VaultKey {
+    /// DPAPI, for the current Windows user only.
+    WindowsUser,
+    Password(SecretString),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Backup {
+    /// File name inside the backup folder.
+    pub name: String,
+    pub taken_at: OffsetDateTime,
+    pub bytes: u64,
+}
+
+/// Blocking. Call it from a blocking task, never from the UI thread.
+pub trait Vault: Send + Sync {
+    fn exists(&self) -> bool;
+    /// Whether opening needs [`VaultKey::Password`].
+    fn needs_password(&self) -> Result<bool, VaultError>;
+    fn open(&self, key: &VaultKey) -> Result<VaultData, VaultError>;
+    /// Atomic, verified by reading back, and keeps the previous version as a
+    /// backup. An empty account list is saved like any other.
+    fn save(&self, data: &VaultData, key: &VaultKey) -> Result<(), VaultError>;
+    /// Newest first.
+    fn backups(&self) -> Result<Vec<Backup>, VaultError>;
+    /// Reads a backup without changing the live file.
+    fn open_backup(&self, name: &str, key: &VaultKey) -> Result<VaultData, VaultError>;
+}
+
+/// What an import would bring in. Nothing is saved until the user agrees.
+#[derive(Debug, Default)]
+pub struct ImportPreview {
+    pub data: VaultData,
+    pub problems: Vec<ImportProblem>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportProblem {
+    /// File name and, for accounts, the username. Never a secret.
+    pub item: String,
+    pub detail: String,
+}
+
+/// Reads files of the original app. Never writes to them.
+pub trait LegacyImporter: Send + Sync {
+    fn needs_password(&self, account_file: &Path) -> Result<bool, VaultError>;
+    /// `account_file` is an `AccountData.json` or one of its backups. Settings,
+    /// games and theme are read from the same folder when present.
+    fn preview(
+        &self,
+        account_file: &Path,
+        password: Option<&SecretString>,
+    ) -> Result<ImportPreview, VaultError>;
+}
+
+// ------------------------------------------------------------------ launching
+
+/// One client start. `ticket` is spent by it.
+#[derive(Debug)]
+pub struct LaunchRequest {
+    pub account: AccountId,
+    pub target: JoinTarget,
+    pub ticket: SecretString,
+    pub tracker: BrowserTrackerId,
+    pub fps_cap: Option<u16>,
+    pub priority: ProcessPriority,
+}
+
+#[async_trait]
+pub trait ClientLauncher: Send + Sync {
+    /// Starts a client. `None` when a bootstrapper took over, in which case the
+    /// watcher finds the process by tracker ID.
+    async fn launch(&self, request: LaunchRequest) -> Result<Option<ProcessKey>, LaunchError>;
+}
+
+/// Holds Roblox's singleton names from our own process. Dropping it releases
+/// them. Never touches another process.
+pub trait SingletonGuard: Send + Sync {
+    /// `SingletonHeld` when Roblox or its tray process already has a name.
+    fn hold(&self, mode: SingletonMode) -> Result<(), LaunchError>;
+    fn release(&self);
+    fn is_held(&self) -> bool;
+}
+
+// ------------------------------------------------------------------- watching
+
+/// A client process as the OS sees it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProcessSample {
+    pub key: ProcessKey,
+    pub memory_bytes: u64,
+    pub cpu_percent: f32,
+    pub window_title: Option<String>,
+    /// `--launch-to-tray` helper. Never close it: that breaks later launches.
+    pub is_tray: bool,
+}
+
+/// OS access to client processes. Uses limited query rights only: it never
+/// reads or writes another process's memory.
+pub trait ProcessControl: Send + Sync {
+    fn list(&self) -> Result<Vec<ProcessSample>, WatchError>;
+    /// Asks the window to close, then ends the process if it stays open.
+    fn close(&self, process: ProcessKey) -> Result<(), WatchError>;
+    fn set_priority(
+        &self,
+        process: ProcessKey,
+        priority: ProcessPriority,
+    ) -> Result<(), WatchError>;
+    fn window_rect(&self, process: ProcessKey) -> Result<WindowRect, WatchError>;
+    fn move_window(&self, process: ProcessKey, rect: WindowRect) -> Result<(), WatchError>;
+    fn focus(&self, process: ProcessKey) -> Result<(), WatchError>;
+    fn minimise(&self, process: ProcessKey) -> Result<(), WatchError>;
+    /// Work areas of all monitors, primary first.
+    fn monitors(&self) -> Result<Vec<WindowRect>, WatchError>;
+}
+
+/// What a client's log says so far.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LogState {
+    pub tracker: Option<BrowserTrackerId>,
+    pub connection: ConnectionState,
+    pub place: Option<PlaceId>,
+    pub universe: Option<UniverseId>,
+    pub job: Option<JobId>,
+    pub joined_at: Option<OffsetDateTime>,
+}

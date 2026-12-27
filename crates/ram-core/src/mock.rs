@@ -1,0 +1,586 @@
+//! In-memory implementations of the traits, for tests.
+//!
+//! [`MockApi`] answers from its public state. Push errors onto `failures` to
+//! make the next calls fail, one error per call, and read `calls` to see what
+//! was asked.
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use async_trait::async_trait;
+use time::OffsetDateTime;
+
+use crate::account::{
+    AccountId, Credential, JobId, JoinTarget, PlaceId, PrivateCode, UniverseId, UserId,
+};
+use crate::error::{ApiError, LaunchError, VaultError, WatchError};
+use crate::instance::{ProcessKey, ProcessPriority, WindowRect};
+use crate::quick_login::{DeviceInfo, LoginOffer, OfferStatus, PendingApproval, QuickLoginCode};
+use crate::roblox::{
+    FollowPrivacy, Game, GameServer, JoinProbe, NewLogin, Outfit, Page, PinState, Presence,
+    PrivateServer, ServerOrder, User, WearResult,
+};
+use crate::secret::SecretString;
+use crate::settings::SingletonMode;
+use crate::traits::{
+    AccountActionsApi, AuthApi, Backup, ClientLauncher, CookieSink, GamesApi, LaunchRequest,
+    ProcessControl, ProcessSample, QuickLoginApi, SingletonGuard, UsersApi, Vault, VaultData,
+    VaultKey,
+};
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+type ApiResult<T> = Result<T, ApiError>;
+
+#[derive(Default)]
+pub struct MockApi {
+    /// Users by cookie. A cookie that is not here counts as expired.
+    pub users: Mutex<HashMap<String, User>>,
+    pub games: Mutex<Vec<Game>>,
+    pub servers: Mutex<Vec<GameServer>>,
+    pub presences: Mutex<Vec<Presence>>,
+    pub offer_states: Mutex<VecDeque<OfferStatus>>,
+    pub failures: Mutex<VecDeque<ApiError>>,
+    pub calls: Mutex<Vec<&'static str>>,
+}
+
+impl MockApi {
+    pub fn with_user(self, cookie: &str, id: u64, name: &str) -> Self {
+        let user = User {
+            id: UserId(id),
+            name: name.to_owned(),
+            display_name: name.to_owned(),
+        };
+        lock(&self.users).insert(cookie.to_owned(), user);
+        self
+    }
+
+    pub fn fail_next(&self, error: ApiError) {
+        lock(&self.failures).push_back(error);
+    }
+
+    pub fn calls(&self) -> Vec<&'static str> {
+        lock(&self.calls).clone()
+    }
+
+    fn call(&self, name: &'static str) -> ApiResult<()> {
+        lock(&self.calls).push(name);
+        lock(&self.failures).pop_front().map_or(Ok(()), Err)
+    }
+
+    fn call_as(&self, name: &'static str, cookie: &SecretString) -> ApiResult<User> {
+        self.call(name)?;
+        lock(&self.users)
+            .get(cookie.expose())
+            .cloned()
+            .ok_or(ApiError::SessionExpired)
+    }
+
+    fn find_game(&self, place: PlaceId) -> ApiResult<Game> {
+        lock(&self.games)
+            .iter()
+            .find(|game| game.place == place)
+            .cloned()
+            .ok_or(ApiError::NotFound)
+    }
+}
+
+#[async_trait]
+impl AuthApi for MockApi {
+    async fn validate(&self, cookie: &SecretString) -> ApiResult<User> {
+        self.call_as("validate", cookie)
+    }
+    async fn auth_ticket(&self, who: &Credential) -> ApiResult<SecretString> {
+        self.call_as("auth_ticket", &who.cookie)?;
+        Ok("FAKE-TICKET".into())
+    }
+    async fn sign_out_others(&self, who: &Credential) -> ApiResult<SecretString> {
+        let user = self.call_as("sign_out_others", &who.cookie)?;
+        let fresh = format!("{}-rotated", who.cookie.expose());
+        let mut users = lock(&self.users);
+        users.remove(who.cookie.expose());
+        users.insert(fresh.clone(), user);
+        Ok(fresh.into())
+    }
+}
+
+#[async_trait]
+impl QuickLoginApi for MockApi {
+    async fn look_up(&self, who: &Credential, code: QuickLoginCode) -> ApiResult<PendingApproval> {
+        self.call_as("look_up", &who.cookie)?;
+        let device = DeviceInfo {
+            device: Some("Fake device".to_owned()),
+            location: Some("Nowhere".to_owned()),
+        };
+        Ok(PendingApproval::from_lookup(code, device))
+    }
+    async fn approve(&self, who: &Credential, _approval: PendingApproval) -> ApiResult<()> {
+        self.call_as("approve", &who.cookie).map(drop)
+    }
+    async fn create_offer(&self) -> ApiResult<LoginOffer> {
+        self.call("create_offer")?;
+        Ok(LoginOffer {
+            code: QuickLoginCode::parse("FAKE12")?,
+            private_key: "FAKE-KEY".into(),
+            expires_at: OffsetDateTime::now_utc() + time::Duration::minutes(5),
+        })
+    }
+    /// Pops `offer_states`; `Created` once that is empty.
+    async fn poll_offer(&self, _offer: &LoginOffer) -> ApiResult<OfferStatus> {
+        self.call("poll_offer")?;
+        Ok(lock(&self.offer_states)
+            .pop_front()
+            .unwrap_or(OfferStatus::Created))
+    }
+    async fn cancel_offer(&self, _offer: LoginOffer) -> ApiResult<()> {
+        self.call("cancel_offer")
+    }
+    async fn redeem_offer(&self, _offer: LoginOffer) -> ApiResult<NewLogin> {
+        self.call("redeem_offer")?;
+        let user = User {
+            id: UserId(999),
+            name: "quick_login_user".to_owned(),
+            display_name: "Quick Login User".to_owned(),
+        };
+        lock(&self.users).insert("FAKE-COOKIE-QUICK".to_owned(), user.clone());
+        Ok(NewLogin {
+            user,
+            cookie: "FAKE-COOKIE-QUICK".into(),
+        })
+    }
+}
+
+#[async_trait]
+impl UsersApi for MockApi {
+    async fn find_user(&self, name: &str) -> ApiResult<User> {
+        self.call("find_user")?;
+        lock(&self.users)
+            .values()
+            .find(|user| user.name.eq_ignore_ascii_case(name))
+            .cloned()
+            .ok_or(ApiError::NotFound)
+    }
+    async fn presence(
+        &self,
+        _who: Option<&Credential>,
+        users: &[UserId],
+    ) -> ApiResult<Vec<Presence>> {
+        self.call("presence")?;
+        Ok(lock(&self.presences)
+            .iter()
+            .filter(|presence| users.contains(&presence.user))
+            .cloned()
+            .collect())
+    }
+    async fn headshot_url(&self, _user: UserId) -> ApiResult<Option<String>> {
+        self.call("headshot_url")?;
+        Ok(None)
+    }
+}
+
+#[async_trait]
+impl GamesApi for MockApi {
+    async fn search(&self, query: &str, _cursor: Option<&str>) -> ApiResult<Page<Game>> {
+        self.call("search")?;
+        let query = query.to_lowercase();
+        let items = lock(&self.games)
+            .iter()
+            .filter(|game| game.name.to_lowercase().contains(&query))
+            .cloned()
+            .collect();
+        Ok(Page { items, next: None })
+    }
+    async fn game(&self, _who: Option<&Credential>, place: PlaceId) -> ApiResult<Game> {
+        self.call("game")?;
+        self.find_game(place)
+    }
+    async fn universe_of(&self, place: PlaceId) -> ApiResult<UniverseId> {
+        self.call("universe_of")?;
+        self.find_game(place)?.universe.ok_or(ApiError::NotFound)
+    }
+    async fn places_in(
+        &self,
+        universe: UniverseId,
+        _cursor: Option<&str>,
+    ) -> ApiResult<Page<Game>> {
+        self.call("places_in")?;
+        let items = lock(&self.games)
+            .iter()
+            .filter(|game| game.universe == Some(universe))
+            .cloned()
+            .collect();
+        Ok(Page { items, next: None })
+    }
+    async fn icon_url(&self, _place: PlaceId) -> ApiResult<Option<String>> {
+        self.call("icon_url")?;
+        Ok(None)
+    }
+    async fn servers(
+        &self,
+        _who: Option<&Credential>,
+        _place: PlaceId,
+        order: ServerOrder,
+        _cursor: Option<&str>,
+    ) -> ApiResult<Page<GameServer>> {
+        self.call("servers")?;
+        let mut items = lock(&self.servers).clone();
+        items.sort_by_key(|server| server.playing);
+        if order == ServerOrder::MostPlayersFirst {
+            items.reverse();
+        }
+        Ok(Page { items, next: None })
+    }
+    async fn private_servers(
+        &self,
+        who: &Credential,
+        _place: PlaceId,
+        _cursor: Option<&str>,
+    ) -> ApiResult<Page<PrivateServer>> {
+        self.call_as("private_servers", &who.cookie)?;
+        Ok(Page {
+            items: Vec::new(),
+            next: None,
+        })
+    }
+    async fn probe_server(
+        &self,
+        who: &Credential,
+        _place: PlaceId,
+        job: JobId,
+    ) -> ApiResult<JoinProbe> {
+        self.call_as("probe_server", &who.cookie)?;
+        let known = lock(&self.servers).iter().any(|server| server.job == job);
+        Ok(if known {
+            JoinProbe::Reachable { address: None }
+        } else {
+            JoinProbe::Gone
+        })
+    }
+    async fn resolve_target(&self, who: &Credential, target: JoinTarget) -> ApiResult<JoinTarget> {
+        self.call_as("resolve_target", &who.cookie)?;
+        Ok(match target {
+            JoinTarget::PrivateServer {
+                place,
+                link_code,
+                access_code: None,
+            } => JoinTarget::PrivateServer {
+                place,
+                link_code,
+                access_code: Some(PrivateCode("FAKE-ACCESS".to_owned())),
+            },
+            other => other,
+        })
+    }
+    async fn find_player(
+        &self,
+        _who: Option<&Credential>,
+        _place: PlaceId,
+        user: UserId,
+    ) -> ApiResult<Option<GameServer>> {
+        self.call("find_player")?;
+        let token = user.to_string();
+        Ok(lock(&self.servers)
+            .iter()
+            .find(|server| server.player_tokens.contains(&token))
+            .cloned())
+    }
+}
+
+#[async_trait]
+impl AccountActionsApi for MockApi {
+    async fn pin_state(&self, who: &Credential) -> ApiResult<PinState> {
+        self.call_as("pin_state", &who.cookie)?;
+        Ok(PinState {
+            enabled: false,
+            unlocked: true,
+        })
+    }
+    async fn unlock_pin(&self, who: &Credential, _pin: &SecretString) -> ApiResult<()> {
+        self.call_as("unlock_pin", &who.cookie).map(drop)
+    }
+    async fn change_password(
+        &self,
+        who: &Credential,
+        _current: &SecretString,
+        _new: &SecretString,
+    ) -> ApiResult<Option<SecretString>> {
+        self.call_as("change_password", &who.cookie)?;
+        Ok(None)
+    }
+    async fn change_email(
+        &self,
+        who: &Credential,
+        _password: &SecretString,
+        _email: &str,
+    ) -> ApiResult<()> {
+        self.call_as("change_email", &who.cookie).map(drop)
+    }
+    async fn set_follow_privacy(&self, who: &Credential, _value: FollowPrivacy) -> ApiResult<()> {
+        self.call_as("set_follow_privacy", &who.cookie).map(drop)
+    }
+    async fn set_display_name(
+        &self,
+        who: &Credential,
+        _user: UserId,
+        _display_name: &str,
+    ) -> ApiResult<()> {
+        self.call_as("set_display_name", &who.cookie).map(drop)
+    }
+    async fn send_friend_request(&self, who: &Credential, _to: UserId) -> ApiResult<()> {
+        self.call_as("send_friend_request", &who.cookie).map(drop)
+    }
+    async fn set_blocked(&self, who: &Credential, _user: UserId, _blocked: bool) -> ApiResult<()> {
+        self.call_as("set_blocked", &who.cookie).map(drop)
+    }
+    async fn blocked_users(&self, who: &Credential) -> ApiResult<Vec<User>> {
+        self.call_as("blocked_users", &who.cookie)?;
+        Ok(Vec::new())
+    }
+    async fn outfits(&self, _user: UserId) -> ApiResult<Vec<Outfit>> {
+        self.call("outfits")?;
+        Ok(Vec::new())
+    }
+    async fn wear_outfit(&self, who: &Credential, _outfit: u64) -> ApiResult<WearResult> {
+        self.call_as("wear_outfit", &who.cookie)?;
+        Ok(WearResult::default())
+    }
+}
+
+/// Remembers rotated cookies.
+#[derive(Default)]
+pub struct MockCookieSink {
+    pub rotated: Mutex<Vec<(AccountId, SecretString)>>,
+}
+
+impl CookieSink for MockCookieSink {
+    fn cookie_rotated(&self, account: AccountId, cookie: SecretString) {
+        lock(&self.rotated).push((account, cookie));
+    }
+}
+
+/// Keeps every saved version. The last one is live.
+#[derive(Default)]
+pub struct MemoryVault {
+    versions: Mutex<Vec<(VaultData, Option<String>)>>,
+}
+
+impl MemoryVault {
+    fn read(&self, back: usize, key: &VaultKey) -> Result<VaultData, VaultError> {
+        let versions = lock(&self.versions);
+        let Some((data, password)) = versions.iter().rev().nth(back) else {
+            return Err(std::io::Error::from(std::io::ErrorKind::NotFound).into());
+        };
+        match (password, key) {
+            (None, _) => Ok(data.clone()),
+            (Some(_), VaultKey::WindowsUser) => Err(VaultError::PasswordRequired),
+            (Some(right), VaultKey::Password(given)) if right == given.expose() => Ok(data.clone()),
+            (Some(_), VaultKey::Password(_)) => Err(VaultError::Decrypt),
+        }
+    }
+}
+
+impl Vault for MemoryVault {
+    fn exists(&self) -> bool {
+        !lock(&self.versions).is_empty()
+    }
+    fn needs_password(&self) -> Result<bool, VaultError> {
+        Ok(lock(&self.versions)
+            .last()
+            .is_some_and(|(_, password)| password.is_some()))
+    }
+    fn open(&self, key: &VaultKey) -> Result<VaultData, VaultError> {
+        self.read(0, key)
+    }
+    fn save(&self, data: &VaultData, key: &VaultKey) -> Result<(), VaultError> {
+        let password = match key {
+            VaultKey::WindowsUser => None,
+            VaultKey::Password(password) => Some(password.expose().clone()),
+        };
+        lock(&self.versions).push((data.clone(), password));
+        Ok(())
+    }
+    fn backups(&self) -> Result<Vec<Backup>, VaultError> {
+        let older = lock(&self.versions).len().saturating_sub(1);
+        Ok((1..=older)
+            .map(|back| Backup {
+                name: back.to_string(),
+                taken_at: OffsetDateTime::UNIX_EPOCH,
+                bytes: 0,
+            })
+            .collect())
+    }
+    fn open_backup(&self, name: &str, key: &VaultKey) -> Result<VaultData, VaultError> {
+        let back = name
+            .parse()
+            .map_err(|_| VaultError::Corrupt("unknown backup"))?;
+        self.read(back, key)
+    }
+}
+
+/// Records launches and hands out process keys.
+#[derive(Default)]
+pub struct MockLauncher {
+    pub launched: Mutex<Vec<(AccountId, JoinTarget)>>,
+    pub failures: Mutex<VecDeque<LaunchError>>,
+}
+
+#[async_trait]
+impl ClientLauncher for MockLauncher {
+    async fn launch(&self, request: LaunchRequest) -> Result<Option<ProcessKey>, LaunchError> {
+        if let Some(error) = lock(&self.failures).pop_front() {
+            return Err(error);
+        }
+        let mut launched = lock(&self.launched);
+        launched.push((request.account, request.target));
+        let pid = u32::try_from(launched.len()).unwrap_or(u32::MAX);
+        Ok(Some(ProcessKey { pid, started: 1 }))
+    }
+}
+
+/// Set `held_by_roblox` to simulate a running client.
+#[derive(Default)]
+pub struct MockGuard {
+    pub held_by_roblox: Mutex<bool>,
+    held: Mutex<Option<SingletonMode>>,
+}
+
+impl SingletonGuard for MockGuard {
+    fn hold(&self, mode: SingletonMode) -> Result<(), LaunchError> {
+        if *lock(&self.held_by_roblox) {
+            return Err(LaunchError::SingletonHeld);
+        }
+        *lock(&self.held) = Some(mode);
+        Ok(())
+    }
+    fn release(&self) {
+        *lock(&self.held) = None;
+    }
+    fn is_held(&self) -> bool {
+        lock(&self.held).is_some()
+    }
+}
+
+/// A fake process table.
+#[derive(Default)]
+pub struct MockProcesses {
+    pub running: Mutex<Vec<ProcessSample>>,
+    pub windows: Mutex<HashMap<ProcessKey, WindowRect>>,
+    pub closed: Mutex<Vec<ProcessKey>>,
+}
+
+impl MockProcesses {
+    fn require(&self, process: ProcessKey) -> Result<(), WatchError> {
+        if lock(&self.running).iter().any(|p| p.key == process) {
+            Ok(())
+        } else {
+            Err(WatchError::Gone)
+        }
+    }
+}
+
+impl ProcessControl for MockProcesses {
+    fn list(&self) -> Result<Vec<ProcessSample>, WatchError> {
+        Ok(lock(&self.running).clone())
+    }
+    fn close(&self, process: ProcessKey) -> Result<(), WatchError> {
+        self.require(process)?;
+        lock(&self.running).retain(|p| p.key != process);
+        lock(&self.closed).push(process);
+        Ok(())
+    }
+    fn set_priority(&self, process: ProcessKey, _: ProcessPriority) -> Result<(), WatchError> {
+        self.require(process)
+    }
+    fn window_rect(&self, process: ProcessKey) -> Result<WindowRect, WatchError> {
+        self.require(process)?;
+        lock(&self.windows)
+            .get(&process)
+            .copied()
+            .ok_or(WatchError::NoWindow)
+    }
+    fn move_window(&self, process: ProcessKey, rect: WindowRect) -> Result<(), WatchError> {
+        self.require(process)?;
+        lock(&self.windows).insert(process, rect);
+        Ok(())
+    }
+    fn focus(&self, process: ProcessKey) -> Result<(), WatchError> {
+        self.require(process)
+    }
+    fn minimise(&self, process: ProcessKey) -> Result<(), WatchError> {
+        self.require(process)
+    }
+    fn monitors(&self) -> Result<Vec<WindowRect>, WatchError> {
+        Ok(vec![WindowRect {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1040,
+        }])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::account::AccountRecord;
+    use crate::traits::RobloxApi;
+
+    fn credential(cookie: &str) -> Credential {
+        Credential {
+            account: AccountId::random(),
+            cookie: cookie.into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn api_is_object_safe_and_scripts_failures() {
+        let mock = MockApi::default().with_user("FAKE-COOKIE-1", 1, "fake_one");
+        mock.fail_next(ApiError::CodeInvalidOrExpired);
+        let api: &dyn RobloxApi = &mock;
+        let who = credential("FAKE-COOKIE-1");
+        let code = || QuickLoginCode::parse("FAKE12").unwrap();
+        assert_eq!(
+            api.look_up(&who, code()).await.unwrap_err(),
+            ApiError::CodeInvalidOrExpired
+        );
+        let pending = api.look_up(&who, code()).await.unwrap();
+        api.approve(&who, pending).await.unwrap();
+        assert_eq!(mock.calls(), ["look_up", "look_up", "approve"]);
+    }
+
+    #[tokio::test]
+    async fn rotation_kills_the_old_cookie() {
+        let api = MockApi::default().with_user("FAKE-COOKIE-1", 1, "fake_one");
+        let who = credential("FAKE-COOKIE-1");
+        let fresh = api.sign_out_others(&who).await.unwrap();
+        assert_eq!(
+            api.validate(&who.cookie).await.unwrap_err(),
+            ApiError::SessionExpired
+        );
+        assert_eq!(api.validate(&fresh).await.unwrap().id, UserId(1));
+    }
+
+    #[test]
+    fn vault_keeps_versions_and_passwords() {
+        let vault = MemoryVault::default();
+        let key = VaultKey::Password("FAKE-PASS".into());
+        let mut data = VaultData::default();
+        data.accounts.push(AccountRecord {
+            account: Default::default(),
+            cookie: None,
+            password: None,
+        });
+        vault.save(&data, &key).unwrap();
+        vault.save(&VaultData::default(), &key).unwrap();
+        assert!(vault.open(&key).unwrap().accounts.is_empty());
+        let backup = &vault.backups().unwrap()[0];
+        let restored = vault.open_backup(&backup.name, &key).unwrap();
+        assert_eq!(restored.accounts.len(), 1);
+        assert!(matches!(
+            vault.open(&VaultKey::Password("nope".into())),
+            Err(VaultError::Decrypt)
+        ));
+    }
+}

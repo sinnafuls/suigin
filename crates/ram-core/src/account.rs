@@ -1,0 +1,267 @@
+//! Accounts, identifiers and join targets.
+//!
+//! [`Account`] holds no secrets, so it can be cloned into the UI, events and
+//! API replies. Secrets live beside it in [`AccountRecord`], which only the
+//! vault and the engine handle.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use crate::instance::{ProcessPriority, RelaunchPolicy, WindowRect};
+use crate::secret::SecretString;
+
+macro_rules! number_id {
+    ($(#[$doc:meta])* $name:ident) => {
+        $(#[$doc])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+        #[serde(transparent)]
+        pub struct $name(pub u64);
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                self.0.fmt(f)
+            }
+        }
+    };
+}
+
+number_id!(
+    /// A Roblox user.
+    UserId
+);
+number_id!(
+    /// A place, the thing a client joins.
+    PlaceId
+);
+number_id!(
+    /// A universe (experience), which groups places.
+    UniverseId
+);
+number_id!(
+    /// Ties a client process and its log to the account that launched it.
+    BrowserTrackerId
+);
+
+/// Our own stable key for an account.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct AccountId(pub Uuid);
+
+impl AccountId {
+    pub fn random() -> Self {
+        Self(Uuid::new_v4())
+    }
+}
+
+impl fmt::Display for AccountId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+/// A running game server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct JobId(pub Uuid);
+
+impl fmt::Display for JobId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+/// Grants entry to a private server, so `Debug` hides it. It is stored in the
+/// vault with the account or session that uses it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct PrivateCode(pub String);
+
+impl fmt::Debug for PrivateCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("PrivateCode([redacted])")
+    }
+}
+
+/// Where a client should go.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum JoinTarget {
+    Place {
+        place: PlaceId,
+    },
+    Server {
+        place: PlaceId,
+        job: JobId,
+    },
+    /// A private server. `access_code` is filled in by resolving the link.
+    PrivateServer {
+        place: PlaceId,
+        link_code: PrivateCode,
+        access_code: Option<PrivateCode>,
+    },
+    FollowUser {
+        user: UserId,
+    },
+}
+
+/// Everything about an account that is safe to show.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Account {
+    pub id: AccountId,
+    pub user_id: UserId,
+    pub username: String,
+    pub display_name: Option<String>,
+    pub alias: String,
+    pub description: String,
+    /// Raw group string, which may start with a numeric sort prefix. See
+    /// [`GroupKey`].
+    pub group: String,
+    pub fields: BTreeMap<String, String>,
+    pub saved_target: Option<JoinTarget>,
+    pub window: Option<WindowRect>,
+    pub browser_tracker_id: Option<BrowserTrackerId>,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub last_used: Option<OffsetDateTime>,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub last_refresh_attempt: Option<OffsetDateTime>,
+    pub skip_auto_refresh: bool,
+    pub relaunch: RelaunchPolicy,
+    pub fps_cap: Option<u16>,
+    pub priority: ProcessPriority,
+}
+
+pub const DEFAULT_GROUP: &str = "Default";
+pub const MAX_ALIAS_CHARS: usize = 50;
+pub const MAX_DESCRIPTION_CHARS: usize = 5000;
+
+impl Default for Account {
+    fn default() -> Self {
+        Self {
+            id: AccountId::random(),
+            user_id: UserId(0),
+            username: String::new(),
+            display_name: None,
+            alias: String::new(),
+            description: String::new(),
+            group: DEFAULT_GROUP.to_owned(),
+            fields: BTreeMap::new(),
+            saved_target: None,
+            window: None,
+            browser_tracker_id: None,
+            last_used: None,
+            last_refresh_attempt: None,
+            skip_auto_refresh: false,
+            relaunch: RelaunchPolicy::default(),
+            fps_cap: None,
+            priority: ProcessPriority::Normal,
+        }
+    }
+}
+
+impl Account {
+    /// Alias when set, otherwise the username.
+    pub fn label(&self) -> &str {
+        if self.alias.is_empty() {
+            &self.username
+        } else {
+            &self.alias
+        }
+    }
+}
+
+/// An account with its secrets.
+#[derive(Clone, Debug)]
+pub struct AccountRecord {
+    pub account: Account,
+    /// `.ROBLOSECURITY`. `None` when the import had no usable cookie.
+    pub cookie: Option<SecretString>,
+    pub password: Option<SecretString>,
+}
+
+/// What an API call needs to act as an account.
+#[derive(Clone, Debug)]
+pub struct Credential {
+    pub account: AccountId,
+    pub cookie: SecretString,
+}
+
+/// Sort key and display name of a group.
+///
+/// Up to three leading digits set the order and are hidden. Only a leading
+/// number counts, so `Alts 2` is shown unchanged.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct GroupKey {
+    pub order: Option<u16>,
+    pub name: String,
+}
+
+impl GroupKey {
+    pub fn parse(raw: &str) -> Self {
+        let digits = raw.bytes().take(3).take_while(u8::is_ascii_digit).count();
+        let (number, rest) = raw.split_at(digits);
+        let name = rest.strip_prefix(char::is_whitespace).unwrap_or(rest);
+        match number.parse() {
+            Ok(order) if !name.is_empty() => Self {
+                order: Some(order),
+                name: name.to_owned(),
+            },
+            _ => Self {
+                order: None,
+                name: raw.to_owned(),
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn group_prefix_is_only_a_leading_number() {
+        let key = |raw| {
+            let key = GroupKey::parse(raw);
+            (key.order, key.name)
+        };
+        assert_eq!(key("007 Bank"), (Some(7), "Bank".to_owned()));
+        assert_eq!(key("1Alts"), (Some(1), "Alts".to_owned()));
+        assert_eq!(key("Alts 2"), (None, "Alts 2".to_owned()));
+        assert_eq!(key("42"), (None, "42".to_owned()));
+        assert_eq!(key(""), (None, String::new()));
+        assert_eq!(key("é1"), (None, "é1".to_owned()));
+    }
+
+    #[test]
+    fn record_debug_has_no_secrets() {
+        let record = AccountRecord {
+            account: Account {
+                saved_target: Some(JoinTarget::PrivateServer {
+                    place: PlaceId(1),
+                    link_code: PrivateCode("FAKE-LINK".into()),
+                    access_code: None,
+                }),
+                ..Account::default()
+            },
+            cookie: Some("FAKE-COOKIE-1".into()),
+            password: Some("FAKE-PASS".into()),
+        };
+        assert!(!format!("{record:?}").contains("FAKE"));
+    }
+
+    #[test]
+    fn account_survives_json_and_missing_fields() {
+        let account = Account {
+            last_used: Some(OffsetDateTime::UNIX_EPOCH),
+            ..Account::default()
+        };
+        let json = serde_json::to_string(&account).unwrap();
+        assert_eq!(serde_json::from_str::<Account>(&json).unwrap(), account);
+        let sparse: Account = serde_json::from_str(r#"{"username":"fake"}"#).unwrap();
+        assert_eq!(sparse.group, DEFAULT_GROUP);
+    }
+}

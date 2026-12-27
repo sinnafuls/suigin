@@ -1,0 +1,261 @@
+//! Settings, sessions and saved games. Contains no secrets: the webhook URL and
+//! API token are kept in the vault as [`AppSecrets`].
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use crate::account::{AccountId, JoinTarget, PlaceId};
+use crate::instance::{WatchRules, WindowRect};
+use crate::secret::SecretString;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub general: General,
+    pub launch: LaunchSettings,
+    pub watch: WatchRules,
+    pub api: LocalApiSettings,
+    pub notifications: NotificationSettings,
+    pub theme: Theme,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct General {
+    pub check_for_updates: bool,
+    pub start_with_windows: bool,
+    pub minimise_to_tray: bool,
+    pub hide_usernames: bool,
+    pub show_groups: bool,
+    pub show_presence: bool,
+    pub presence_interval: Duration,
+    pub show_images: bool,
+    pub save_passwords: bool,
+    pub auto_refresh_cookies: bool,
+    pub max_recent_games: usize,
+    /// Accounts unused for this many days are marked. `None` turns it off.
+    pub aging_days: Option<u32>,
+    pub developer_mode: bool,
+}
+
+impl Default for General {
+    fn default() -> Self {
+        Self {
+            check_for_updates: true,
+            start_with_windows: false,
+            minimise_to_tray: false,
+            hide_usernames: false,
+            show_groups: true,
+            show_presence: true,
+            presence_interval: Duration::from_secs(120),
+            show_images: true,
+            save_passwords: false,
+            auto_refresh_cookies: false,
+            max_recent_games: 8,
+            aging_days: Some(20),
+            developer_mode: false,
+        }
+    }
+}
+
+/// Which named objects to hold so that a second client can run.
+/// See `docs/platform.md` section 1.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SingletonMode {
+    #[default]
+    EventName,
+    MutexName,
+    Both,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LaunchSettings {
+    pub delay: Duration,
+    /// Upper bound when rate limits stretch the delay.
+    pub max_delay: Duration,
+    pub multi_instance: bool,
+    pub singleton_mode: SingletonMode,
+    /// Set when the user accepted the risk notice. Required for the above.
+    pub multi_instance_risk_accepted: bool,
+    /// Keep `RobloxCookies.dat` open so clients cannot overwrite it.
+    pub hold_client_cookie_file: bool,
+    pub close_previous_instance: bool,
+    pub fps_cap: Option<u16>,
+    pub custom_client_settings: Option<PathBuf>,
+    pub shuffle_server: bool,
+    pub shuffle_prefers_smallest: bool,
+    pub shuffle_pages: u32,
+    /// Start through the registered `roblox-player` handler, such as a
+    /// bootstrapper, instead of the client itself.
+    pub use_protocol_handler: bool,
+}
+
+impl Default for LaunchSettings {
+    fn default() -> Self {
+        Self {
+            delay: Duration::from_secs(8),
+            max_delay: Duration::from_secs(120),
+            multi_instance: false,
+            singleton_mode: SingletonMode::default(),
+            multi_instance_risk_accepted: false,
+            hold_client_cookie_file: false,
+            close_previous_instance: true,
+            fps_cap: None,
+            custom_client_settings: None,
+            shuffle_server: false,
+            shuffle_prefers_smallest: false,
+            shuffle_pages: 5,
+            use_protocol_handler: false,
+        }
+    }
+}
+
+/// Permission needed by a local API route. A token holds a set of these.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApiScope {
+    ReadAccounts,
+    EditAccounts,
+    Launch,
+    AccountActions,
+    ImportAccounts,
+    /// Returns cookies. Off by default and audited on every use.
+    ReadCookies,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LocalApiSettings {
+    pub enabled: bool,
+    pub port: u16,
+    pub scopes: Vec<ApiScope>,
+    /// Offer the original's `/LaunchAccount`-style routes. The bearer token is
+    /// still required.
+    pub legacy_routes: bool,
+}
+
+impl Default for LocalApiSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            port: 7963,
+            scopes: Vec::new(),
+            legacy_routes: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NotificationSettings {
+    pub toast: bool,
+    pub discord: bool,
+    pub on_disconnect: bool,
+    pub on_session_expired: bool,
+}
+
+impl Default for NotificationSettings {
+    fn default() -> Self {
+        Self {
+            toast: true,
+            discord: false,
+            on_disconnect: true,
+            on_session_expired: true,
+        }
+    }
+}
+
+/// `0xRRGGBB`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Colour(pub u32);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Theme {
+    pub dark: bool,
+    pub background: Colour,
+    pub surface: Colour,
+    pub text: Colour,
+    pub accent: Colour,
+    pub border: Colour,
+}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Self {
+            dark: true,
+            background: Colour(0x16181d),
+            surface: Colour(0x1f2229),
+            text: Colour(0xe8eaed),
+            accent: Colour(0x4c8dff),
+            border: Colour(0x343842),
+        }
+    }
+}
+
+/// Application-level secrets, stored in the vault.
+#[derive(Clone, Debug, Default)]
+pub struct AppSecrets {
+    pub api_token: Option<SecretString>,
+    pub discord_webhook: Option<SecretString>,
+}
+
+/// A named set of accounts to start together.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Session {
+    pub id: Uuid,
+    pub name: String,
+    pub entries: Vec<SessionEntry>,
+    /// For example `Ctrl+Alt+1`.
+    pub hotkey: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SessionEntry {
+    pub account: AccountId,
+    pub target: JoinTarget,
+    pub window: Option<WindowRect>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FavouriteGame {
+    pub name: String,
+    pub target: JoinTarget,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RecentGame {
+    pub place: PlaceId,
+    pub name: String,
+    #[serde(with = "time::serde::rfc3339::option", default)]
+    pub played_at: Option<OffsetDateTime>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn risky_features_start_off() {
+        let settings = Settings::default();
+        assert!(!settings.launch.multi_instance);
+        assert!(!settings.launch.hold_client_cookie_file);
+        assert!(!settings.api.enabled);
+        assert!(settings.api.scopes.is_empty());
+    }
+
+    #[test]
+    fn settings_round_trip_and_tolerate_missing_keys() {
+        let settings = Settings::default();
+        let json = serde_json::to_string(&settings).unwrap();
+        assert_eq!(serde_json::from_str::<Settings>(&json).unwrap(), settings);
+        assert_eq!(serde_json::from_str::<Settings>("{}").unwrap(), settings);
+    }
+}

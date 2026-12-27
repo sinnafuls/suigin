@@ -1,0 +1,17 @@
+[package]
+name = "ram-launch"
+description = "Join links, launching, multi-instance and client settings"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ram-core.workspace = true
+
+[dev-dependencies]
+ram-core = { workspace = true, features = ["mock"] }

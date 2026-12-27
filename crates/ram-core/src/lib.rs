@@ -1,0 +1,25 @@
+//! Domain types, errors, secrets, traits, events and settings. No I/O.
+//!
+//! These are the contracts between crates. Only the lead changes them.
+
+pub mod account;
+pub mod error;
+pub mod event;
+pub mod instance;
+#[cfg(any(test, feature = "mock"))]
+pub mod mock;
+pub mod quick_login;
+pub mod roblox;
+pub mod secret;
+pub mod settings;
+pub mod traits;
+
+pub use account::{
+    Account, AccountId, AccountRecord, BrowserTrackerId, Credential, GroupKey, JobId, JoinTarget,
+    PlaceId, PrivateCode, UniverseId, UserId,
+};
+pub use error::{
+    ApiError, Explain, Explanation, LaunchError, NetworkFailure, VaultError, WatchError,
+};
+pub use event::{Event, LaunchStage, SessionHealth, Severity};
+pub use secret::{RedactedBody, Secret, SecretString};

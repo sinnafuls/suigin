@@ -1,0 +1,52 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-only"
+publish = false
+
+[workspace.dependencies]
+ram-core = { path = "crates/ram-core" }
+ram-vault = { path = "crates/ram-vault" }
+ram-api = { path = "crates/ram-api" }
+ram-launch = { path = "crates/ram-launch" }
+ram-watch = { path = "crates/ram-watch" }
+ram-server = { path = "crates/ram-server" }
+ram-browser = { path = "crates/ram-browser" }
+ram-engine = { path = "crates/ram-engine" }
+
+async-trait = "0.1.95"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.24"
+time = { version = "0.3.55", features = ["serde", "formatting", "parsing", "macros"] }
+tokio = { version = "1.55", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util", "net", "process"] }
+tracing = "0.1.45"
+uuid = { version = "1.30", features = ["v4", "serde"] }
+zeroize = "1.9.2"
+
+insta = "1.49"
+proptest = "1.12"
+tempfile = "3.27"
+wiremock = "0.6.5"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+undocumented_unsafe_blocks = "deny"
+
+[profile.release]
+lto = "thin"
+strip = "symbols"
