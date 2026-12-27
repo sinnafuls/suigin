@@ -230,7 +230,7 @@ async fn several_at_once_need_multi_instance() {
     let jobs = vec![(rig.first, place(1)), (rig.second, place(2))];
     assert!(matches!(
         rig.engine.launch(jobs.clone()),
-        Err(EngineError::Launch(LaunchError::Unsupported(_)))
+        Err(EngineError::Launch(LaunchError::NeedsMultiInstance))
     ));
     assert_eq!(rig.launches(), 0);
     assert!(!rig.guard.is_held());

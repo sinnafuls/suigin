@@ -180,6 +180,8 @@ pub enum LaunchError {
     Cancelled,
     #[error("this is not supported: {0}")]
     Unsupported(&'static str),
+    #[error("only one client can run at a time while multi-instance is off")]
+    NeedsMultiInstance,
 }
 
 impl Explain for LaunchError {
@@ -195,6 +197,9 @@ impl Explain for LaunchError {
             Self::ExitedEarly => "Try again. Roblox may be updating.",
             Self::Cancelled => "Start it again when you are ready.",
             Self::Unsupported(_) => "Change the setting that asked for it.",
+            Self::NeedsMultiInstance => {
+                "Launch one account, or turn on multi-instance in the settings."
+            }
         };
         Explanation::new(sentence(self), next_step)
     }

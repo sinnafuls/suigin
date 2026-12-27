@@ -170,10 +170,7 @@ impl Engine {
     fn launch_goals(self: &Arc<Self>, jobs: Vec<(AccountId, Goal)>) -> Result<usize, EngineError> {
         let clients = self.clients()?;
         if jobs.len() > 1 && !multi_instance(&self.settings()?.launch) {
-            return Err(LaunchError::Unsupported(
-                "starting several accounts at once needs multi-instance, which is off",
-            )
-            .into());
+            return Err(LaunchError::NeedsMultiInstance.into());
         }
         let mut accepted = 0;
         for (account, goal) in jobs {

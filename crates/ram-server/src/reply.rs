@@ -163,6 +163,9 @@ impl From<EngineError> for Refusal {
                 _ => (S::BAD_GATEWAY, "roblox_error"),
             },
             EngineError::Launch(LaunchError::Unsupported(_)) => (S::CONFLICT, "unsupported"),
+            EngineError::Launch(LaunchError::NeedsMultiInstance) => {
+                (S::CONFLICT, "needs_multi_instance")
+            }
             EngineError::Watch(WatchError::Gone) => (S::NOT_FOUND, "client_gone"),
             _ => (S::INTERNAL_SERVER_ERROR, "failed"),
         };

@@ -59,6 +59,9 @@ impl From<EngineError> for Failure {
                 (Exit::Refused, "wrong_password")
             }
             EngineError::Launch(LaunchError::Unsupported(_)) => (Exit::Refused, "unsupported"),
+            EngineError::Launch(LaunchError::NeedsMultiInstance) => {
+                (Exit::Refused, "needs_multi_instance")
+            }
             _ => (Exit::Failed, "failed"),
         };
         let why = error.explain();

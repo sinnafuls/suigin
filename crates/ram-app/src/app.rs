@@ -827,15 +827,12 @@ impl App {
             Err(why) => return self.notice(Severity::Warning, why),
         };
         let count = jobs.len();
-        let several_refused = count > 1
-            && !(self.settings.launch.multi_instance
-                && self.settings.launch.multi_instance_risk_accepted);
         let engine = Arc::clone(&self.engine);
         self.background.write(async move {
             let queued = engine.launch(jobs);
             update(move |app| match queued {
                 Ok(_) => {}
-                Err(EngineError::Launch(LaunchError::Unsupported(_))) if several_refused => {
+                Err(EngineError::Launch(LaunchError::NeedsMultiInstance)) => {
                     let text = explanation(
                         "Only one client can run at a time",
                         &format!(

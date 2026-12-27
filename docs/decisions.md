@@ -123,3 +123,9 @@ Inno Setup builds a per-user installer that needs no administrator rights and
 never deletes the data folder. Updates are signed with minisign; the signed
 manifest binds product, version, file names, sizes and hashes. Release workflows
 run only on a version tag and make a draft. Steps are in `releasing.md`.
+
+## D14. Contract changes for the screens (lead, 2026-12-27)
+
+- `LaunchError::NeedsMultiInstance` replaces a generic `Unsupported`, so front
+  ends can offer the setting instead of guessing the cause.
+- `General::skipped_version` holds the update the user chose to skip.

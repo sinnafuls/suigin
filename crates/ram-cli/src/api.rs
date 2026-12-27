@@ -228,7 +228,7 @@ fn refusal(status: StatusCode, value: &Value) -> Failure {
     let exit = match status {
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Exit::Refused,
         StatusCode::NOT_FOUND => Exit::NotFound,
-        _ if code == "unsupported" => Exit::Refused,
+        _ if matches!(code, "unsupported" | "needs_multi_instance") => Exit::Refused,
         _ => Exit::Failed,
     };
     Failure::new(exit, code, message, next_step)

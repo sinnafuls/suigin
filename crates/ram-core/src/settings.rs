@@ -27,6 +27,8 @@ pub struct Settings {
 #[serde(default)]
 pub struct General {
     pub check_for_updates: bool,
+    /// A version the user does not want to be offered.
+    pub skipped_version: Option<String>,
     pub start_with_windows: bool,
     pub minimise_to_tray: bool,
     pub hide_usernames: bool,
@@ -46,6 +48,7 @@ impl Default for General {
     fn default() -> Self {
         Self {
             check_for_updates: true,
+            skipped_version: None,
             start_with_windows: false,
             minimise_to_tray: false,
             hide_usernames: false,

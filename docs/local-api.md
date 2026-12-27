@@ -35,7 +35,7 @@ need, and make a token. The port is 7963 unless you change it.
 | 404 | `not_found`, `no_such_account`, `no_such_session`, `client_gone` |
 | 405 | `method_not_allowed` |
 | 408 | `timed_out` |
-| 409 | `session_expired`, `moderated`, `pin_locked`, `challenge_required`, `wrong_user`, `unsupported` |
+| 409 | `session_expired`, `moderated`, `pin_locked`, `challenge_required`, `wrong_user`, `unsupported`, `needs_multi_instance` |
 | 413 | `too_large` |
 | 429 | `rate_limited` (with `Retry-After` when Roblox gives one), `too_many_streams` |
 | 500, 502, 503 | `failed`, `audit_failed`, `roblox_error`, `locked` |
