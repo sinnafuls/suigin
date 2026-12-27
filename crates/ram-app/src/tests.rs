@@ -18,7 +18,7 @@ use tokio::runtime::Runtime;
 use crate::account_list::{
     DropTarget, Row, Selection, ViewSort, aged, alphabetical, drop_accounts, rows, shown_name,
 };
-use crate::app::{App, Page, Phase, Platform, Tab};
+use crate::app::{App, Phase, Platform, Tab};
 use crate::dialog::{Dialog, ImportStep, Risk};
 use crate::draft::Draft;
 use crate::quick_login::{AddStep, POLL_EVERY, Step};
@@ -324,13 +324,13 @@ fn a_failed_lookup_keeps_the_dialog_and_a_second_code_works() {
     rig.quick_login("");
     rig.api.fail_next(ApiError::CodeInvalidOrExpired);
     rig.type_code("BADBAD");
-    rig.click("Look up");
+    rig.click("Look up code");
     rig.settle();
     assert!(matches!(rig.step_of_quick_login(), Step::Enter));
     assert!(rig.shows("Get a new code on the other device"));
 
     rig.type_code("GOOD12");
-    rig.click("Look up");
+    rig.click("Look up code");
     rig.settle();
     assert!(rig.shows("Fake device"));
     assert!(rig.shows("Nowhere"));
@@ -344,7 +344,7 @@ fn a_failed_lookup_keeps_the_dialog_and_a_second_code_works() {
 fn declining_never_approves() {
     let mut rig = Rig::new();
     rig.quick_login("FAKE12");
-    rig.click("Look up");
+    rig.click("Look up code");
     rig.settle();
     rig.click("Decline");
     rig.app().approve();
@@ -358,8 +358,8 @@ fn double_clicks_send_one_request() {
     let mut rig = Rig::new();
     rig.quick_login("FAKE12");
     // Two clicks before the next frame.
-    rig.harness.get_by_label("Look up").click();
-    rig.harness.get_by_label("Look up").click();
+    rig.harness.get_by_label("Look up code").click();
+    rig.harness.get_by_label("Look up code").click();
     rig.harness.step();
     rig.app().look_up();
     rig.settle();
@@ -691,11 +691,11 @@ fn a_failed_save_stays_visible_until_a_save_works() {
     rig.vault.broken.store(true, Ordering::SeqCst);
     rig.app().remove(vec![id]);
     rig.settle();
-    assert!(rig.shows("Your changes are not saved."));
+    assert!(rig.shows("Changes not saved"));
     rig.advance(Duration::from_secs(600));
-    rig.app().open_page(Page::Settings(Tab::General));
+    rig.app().open_settings(Tab::General);
     rig.turn();
-    assert!(rig.shows("Your changes are not saved."));
+    assert!(rig.shows("Changes not saved"));
 
     // Closing is refused while the file cannot be written.
     rig.app().start_exit();
@@ -707,7 +707,7 @@ fn a_failed_save_stays_visible_until_a_save_works() {
     rig.vault.broken.store(false, Ordering::SeqCst);
     rig.click("Save again");
     rig.settle();
-    assert!(!rig.shows("Your changes are not saved."));
+    assert!(!rig.shows("Changes not saved"));
     let saved = rig.vault.open(&VaultKey::WindowsUser).unwrap();
     assert_eq!(saved.accounts.len(), 3);
     rig.app().start_exit();
@@ -743,14 +743,14 @@ fn first_run_needs_matching_passwords() {
         gate.confirm.0 = "FAKE-TWO".to_owned();
     }
     rig.turn();
-    rig.click("Create");
+    rig.click("Continue");
     assert!(rig.shows("The two passwords differ."));
     assert!(!rig.vault.exists());
     if let Phase::Create(gate) = &mut rig.app().phase {
         gate.confirm.0 = "FAKE-ONE".to_owned();
     }
     rig.turn();
-    rig.click("Create");
+    rig.click("Continue");
     rig.wait(|app| matches!(app.phase, Phase::Open));
     assert!(rig.vault.needs_password().unwrap());
     assert!(rig.shows("No accounts yet"));
@@ -772,7 +772,7 @@ fn a_backup_with_the_wrong_password_is_not_restored() {
     }
 
     // The newest backup is now protected by the password.
-    rig.app().open_page(Page::Settings(Tab::Backups));
+    rig.app().open_settings(Tab::Backups);
     rig.wait(|app| app.backups.is_some());
     let newest = rig.app().backups.as_ref().unwrap()[0].clone();
     rig.app().ask_restore(newest);
@@ -802,7 +802,7 @@ fn import_previews_first_and_never_turns_on_risky_settings() {
     }
     rig.app().preview_import();
     rig.settle();
-    assert!(rig.shows("Accounts: 1"));
+    assert!(rig.shows("1 ready"));
     assert!(rig.shows("is not changed"));
     assert_eq!(rig.app().accounts.len(), 4);
     if let Some(Dialog::Import(dialog)) = &mut rig.app().dialog {
@@ -823,7 +823,7 @@ fn import_previews_first_and_never_turns_on_risky_settings() {
 #[test]
 fn multi_instance_needs_its_notice_first() {
     let mut rig = Rig::new();
-    rig.app().open_page(Page::Settings(Tab::MultiInstance));
+    rig.app().open_settings(Tab::MultiInstance);
     rig.turn();
     let saved = |rig: &Rig| {
         rig.vault
@@ -833,7 +833,7 @@ fn multi_instance_needs_its_notice_first() {
             .launch
     };
 
-    rig.click("Allow more than one Roblox client");
+    rig.click("Turn on: Allow several Roblox clients at once");
     assert!(matches!(
         rig.app().dialog,
         Some(Dialog::Risk(Risk::MultiInstance))
@@ -843,14 +843,119 @@ fn multi_instance_needs_its_notice_first() {
     rig.settle();
     assert!(!saved(&rig).multi_instance);
 
-    rig.click("Cancel");
+    rig.click("Keep it off");
     rig.settle();
     assert!(!saved(&rig).multi_instance);
     assert!(!saved(&rig).multi_instance_risk_accepted);
 
-    rig.click("Allow more than one Roblox client");
-    rig.click("I accept the risk, turn it on");
+    rig.click("Turn on: Allow several Roblox clients at once");
+    rig.click("I understand, turn it on");
     rig.settle();
     assert!(saved(&rig).multi_instance);
     assert!(saved(&rig).multi_instance_risk_accepted);
+}
+
+// ---------------------------------------------------------------- keyboard
+
+fn press(rig: &mut Rig, modifiers: egui::Modifiers, key: egui::Key) {
+    rig.harness.key_press_modifiers(modifiers, key);
+    rig.harness.step();
+    rig.harness.step();
+}
+
+fn focused(rig: &Rig, label: &str) -> bool {
+    rig.harness
+        .query_all_by_label(label)
+        .any(|node| node.is_focused())
+}
+
+#[test]
+fn the_list_is_worked_with_keys_alone() {
+    use egui::{Key, Modifiers};
+    let mut rig = Rig::new();
+    let first = rig.app().visible()[0];
+    rig.app().selection.set(first);
+    rig.turn();
+
+    // What Windows sends for Ctrl.
+    press(&mut rig, Modifiers::CTRL | Modifiers::COMMAND, Key::A);
+    assert_eq!(rig.app().selection.len(), 4);
+    press(&mut rig, Modifiers::NONE, Key::Delete);
+    assert!(matches!(&rig.app().dialog, Some(Dialog::Remove(ids)) if ids.len() == 4));
+    press(&mut rig, Modifiers::NONE, Key::Escape);
+    assert!(rig.app().dialog.is_none());
+
+    press(&mut rig, Modifiers::NONE, Key::Escape);
+    rig.app().selection.set(first);
+    rig.turn();
+    press(&mut rig, Modifiers::NONE, Key::F2);
+    rig.turn();
+    assert!(rig.harness.ctx.text_edit_focused());
+}
+
+#[test]
+fn alt_and_an_arrow_move_the_selected_account() {
+    use egui::{Key, Modifiers};
+    let mut rig = Rig::new();
+    let before = rig.app().visible();
+    // The first two share a group.
+    rig.app().selection.set(before[0]);
+    rig.turn();
+    press(&mut rig, Modifiers::ALT, Key::ArrowDown);
+    rig.settle();
+    assert_eq!(rig.app().visible()[..2], [before[1], before[0]]);
+    press(&mut rig, Modifiers::ALT, Key::ArrowUp);
+    rig.settle();
+    assert_eq!(rig.app().visible(), before);
+}
+
+#[test]
+fn shift_f10_opens_the_row_menu_with_the_keyboard_in_it() {
+    use egui::{Key, Modifiers};
+    let mut rig = Rig::new();
+    let id = rig.app().visible()[0];
+    rig.app().selection.set(id);
+    rig.turn();
+    press(&mut rig, Modifiers::SHIFT, Key::F10);
+    rig.turn();
+    assert!(focused(&rig, "Launch"), "{}", rig.painted());
+    press(&mut rig, Modifiers::NONE, Key::Escape);
+    assert!(!rig.app().row_menu);
+}
+
+#[test]
+fn tab_goes_through_the_title_bar_from_left_to_right() {
+    use egui::{Key, Modifiers};
+    let mut rig = Rig::new();
+    let order = [
+        "Accounts",
+        "Settings",
+        "Filter accounts",
+        "Sort",
+        "Show faces",
+        "Hide usernames",
+        "Add account",
+    ];
+    for name in order {
+        press(&mut rig, Modifiers::NONE, Key::Tab);
+        assert!(focused(&rig, name), "expected {name}");
+    }
+}
+
+#[test]
+fn decline_has_the_keyboard_and_enter_never_approves() {
+    use egui::{Key, Modifiers};
+    let mut rig = Rig::new();
+    rig.quick_login("");
+    rig.type_code("FAKE12");
+    rig.click("Look up code");
+    rig.settle();
+    rig.turn();
+    assert!(matches!(rig.step_of_quick_login(), Step::Confirm(_)));
+    assert!(focused(&rig, "Decline"));
+    press(&mut rig, Modifiers::NONE, Key::Tab);
+    assert!(focused(&rig, "Approve"));
+    press(&mut rig, Modifiers::NONE, Key::Enter);
+    rig.settle();
+    assert!(matches!(rig.step_of_quick_login(), Step::Confirm(_)));
 }

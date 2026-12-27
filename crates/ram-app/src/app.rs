@@ -7,11 +7,14 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use eframe::egui;
-use ram_core::settings::{ApiScope, Settings, Theme};
+use ram_core::account::JoinTarget;
+use ram_core::instance::{InstanceSnapshot, WindowRect};
+use ram_core::roblox::Presence;
+use ram_core::settings::{ApiScope, FavouriteGame, RecentGame, Settings, Theme};
 use ram_core::traits::{Backup, VaultKey};
 use ram_core::{
-    Account, AccountId, Event, Explain, Explanation, SecretString, SessionHealth, Severity, UserId,
-    VaultError, roblox::PresenceKind,
+    Account, AccountId, Event, Explain, Explanation, LaunchError, LaunchStage, PlaceId,
+    SecretString, SessionHealth, Severity, UserId, VaultError,
 };
 use ram_engine::{Engine, EngineError};
 use tokio::runtime::Handle;
@@ -24,10 +27,13 @@ use crate::account_list::{
 use crate::background::{Background, update};
 use crate::dialog::{CookieEntry, Dialog, Gate, Import, ImportStep, Restore, Risk};
 use crate::draft::Draft;
-use crate::{FrameReport, Probe, Scene, theme};
+use crate::launch::{LaunchForm, Mode, fields_of, game_target, user_target};
+pub(crate) use crate::view::Page;
+use crate::widgets::Face;
+use crate::{FrameReport, Probe, Scene, theme, win};
 
 const MIN_PRESENCE_INTERVAL: Duration = Duration::from_secs(30);
-const MAX_NOTICES: usize = 4;
+const MAX_NOTICES: usize = 8;
 
 /// What the app needs from the desktop, replaced in tests.
 pub(crate) struct Platform {
@@ -73,15 +79,44 @@ pub(crate) enum Tab {
     Password,
 }
 
+impl Tab {
+    pub const ALL: [(Self, &'static str); 6] = [
+        (Self::General, "General"),
+        (Self::MultiInstance, "Multi-instance"),
+        (Self::LocalApi, "Local API"),
+        (Self::Themes, "Themes"),
+        (Self::Backups, "Backups"),
+        (Self::Password, "Password"),
+    ];
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PanelTab {
+    #[default]
+    Details,
+    Rules,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Page {
-    Accounts,
-    Settings(Tab),
+pub(crate) enum NoticeAction {
+    /// Opens the multi-instance settings.
+    MultiInstance,
+    SignIn(AccountId),
 }
 
 pub(crate) struct Notice {
     pub severity: Severity,
     pub text: Explanation,
+    pub action: Option<NoticeAction>,
+}
+
+/// The parts of the accounts page that F6 moves between.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Zone {
+    #[default]
+    List,
+    LaunchBar,
+    Panel,
 }
 
 pub(crate) struct App {
@@ -92,6 +127,16 @@ pub(crate) struct App {
 
     pub phase: Phase,
     pub page: Page,
+    pub settings_tab: Tab,
+    /// The hooked window. `None` in tests.
+    pub frame: Option<win::Frame>,
+    /// Windows animations are on.
+    pub animate: bool,
+    pub narrow: bool,
+    /// The keyboard's menu key was pressed in this frame.
+    pub menu_key: bool,
+    /// Open the import as soon as the new account file is ready.
+    pub import_next: bool,
     pub dialog: Option<Dialog>,
     serial: u64,
 
@@ -104,7 +149,16 @@ pub(crate) struct App {
     pub theme_draft: Option<Theme>,
     pub applied_theme: Option<Theme>,
     pub health: HashMap<AccountId, SessionHealth>,
-    pub presence: HashMap<UserId, PresenceKind>,
+    pub presence: HashMap<UserId, Presence>,
+    /// Pictures, once something loads them.
+    pub faces: HashMap<UserId, Face>,
+    pub stages: HashMap<AccountId, LaunchStage>,
+    pub instances: HashMap<AccountId, InstanceSnapshot>,
+    pub favourites: Vec<FavouriteGame>,
+    pub recent: Vec<RecentGame>,
+    /// Work areas, for saved window places.
+    pub monitors: Vec<WindowRect>,
+    pub launch: LaunchForm,
 
     pub search: String,
     pub collapsed: HashSet<String>,
@@ -116,7 +170,20 @@ pub(crate) struct App {
     pub scroll_to_cursor: bool,
     pub scroll_to: Option<f32>,
     pub rows_shown: usize,
-    pub open_menu: bool,
+    /// The menu of the cursor row is open.
+    pub row_menu: bool,
+    /// Its first item still has to take the keyboard.
+    pub menu_focus: bool,
+    pub grid: bool,
+    /// The side panel of a narrow window.
+    pub panel_open: bool,
+    pub panel_tab: PanelTab,
+    /// The group is being typed rather than chosen.
+    pub new_group: bool,
+    pub zone: Zone,
+    pub focus_zone: bool,
+    /// A list row had the keyboard in the last frame.
+    pub row_focused: bool,
 
     pub backups: Option<Vec<Backup>>,
     pub new_key: Gate,
@@ -162,6 +229,12 @@ impl App {
             probe: None,
             phase: Phase::Checking,
             page: Page::Accounts,
+            settings_tab: Tab::General,
+            frame: None,
+            animate: true,
+            narrow: false,
+            menu_key: false,
+            import_next: false,
             dialog: None,
             serial: 0,
             accounts: Vec::new(),
@@ -171,6 +244,13 @@ impl App {
             applied_theme: None,
             health: HashMap::new(),
             presence: HashMap::new(),
+            faces: HashMap::new(),
+            stages: HashMap::new(),
+            instances: HashMap::new(),
+            favourites: Vec::new(),
+            recent: Vec::new(),
+            monitors: Vec::new(),
+            launch: LaunchForm::default(),
             search: String::new(),
             collapsed: HashSet::new(),
             sort: ViewSort::Manual,
@@ -181,7 +261,15 @@ impl App {
             scroll_to_cursor: false,
             scroll_to: None,
             rows_shown: 0,
-            open_menu: false,
+            row_menu: false,
+            menu_focus: false,
+            grid: false,
+            panel_open: false,
+            panel_tab: PanelTab::Details,
+            new_group: false,
+            zone: Zone::List,
+            focus_zone: false,
+            row_focused: false,
             backups: None,
             new_key: Gate::default(),
             notices: Vec::new(),
@@ -214,8 +302,16 @@ impl App {
     // ------------------------------------------------------------- messages
 
     fn notice(&mut self, severity: Severity, text: Explanation) {
+        self.act_notice(severity, text, None);
+    }
+
+    fn act_notice(&mut self, severity: Severity, text: Explanation, action: Option<NoticeAction>) {
         self.notices.retain(|n| n.text != text);
-        self.notices.push(Notice { severity, text });
+        self.notices.push(Notice {
+            severity,
+            text,
+            action,
+        });
         if self.notices.len() > MAX_NOTICES {
             self.notices.remove(0);
         }
@@ -287,7 +383,7 @@ impl App {
             }
             Event::Presence { presences } => {
                 self.presence
-                    .extend(presences.into_iter().map(|p| (p.user, p.kind)));
+                    .extend(presences.into_iter().map(|p| (p.user, p)));
             }
             Event::Notice {
                 severity,
@@ -302,12 +398,24 @@ impl App {
                     self.save_again();
                 }
             }
-            // Launching and watching are not part of this window yet.
-            Event::Launch { .. }
-            | Event::QueuePaused { .. }
-            | Event::Relaunch { .. }
-            | Event::Instance { .. }
-            | Event::InstanceGone { .. } => {}
+            Event::Launch { account, stage } => self.on_launch(account, stage),
+            Event::Instance { instance } => {
+                if let Some(account) = instance.account {
+                    self.instances.insert(account, instance);
+                }
+            }
+            Event::InstanceGone { process, account } => {
+                if let Some(account) = account
+                    && self
+                        .instances
+                        .get(&account)
+                        .is_some_and(|i| i.process == process)
+                {
+                    self.instances.remove(&account);
+                }
+            }
+            // There is no queue or relaunch view yet.
+            Event::QueuePaused { .. } | Event::Relaunch { .. } => {}
         }
     }
 
@@ -324,6 +432,8 @@ impl App {
             self.settings = settings;
         }
         self.selection.retain(&self.accounts);
+        self.favourites = self.engine.favourites().unwrap_or_default();
+        self.recent = self.engine.recent().unwrap_or_default();
         if let Some(draft) = &self.draft {
             match self.accounts.iter().find(|a| a.id == draft.id) {
                 Some(account) if !draft.is_changed() => self.draft = Some(Draft::new(account)),
@@ -396,6 +506,10 @@ impl App {
                 Ok(()) => {
                     app.phase = Phase::Open;
                     app.refetch();
+                    app.load_monitors();
+                    if std::mem::take(&mut app.import_next) {
+                        app.open_import();
+                    }
                 }
                 Err(error) => {
                     if let Phase::Create(gate) | Phase::Unlock(gate) = &mut app.phase {
@@ -555,10 +669,15 @@ impl App {
         self.selection.in_order(&self.accounts)
     }
 
+    /// The account the side panel shows.
+    pub fn shown_in_panel(&self) -> Option<AccountId> {
+        self.selected().first().copied()
+    }
+
     /// Keeps the side panel on the single selected account. Changes to the one
     /// left behind are saved, not dropped.
     pub fn follow_selection(&mut self) {
-        let wanted = self.selection.only();
+        let wanted = self.shown_in_panel();
         if wanted == self.draft.as_ref().map(|d| d.id) {
             return;
         }
@@ -569,6 +688,7 @@ impl App {
             return;
         }
         self.save_draft();
+        self.new_group = false;
         self.draft = wanted.and_then(|id| self.account(id)).map(Draft::new);
     }
 
@@ -636,6 +756,155 @@ impl App {
         self.draft = None;
         let engine = Arc::clone(&self.engine);
         self.change(async move { engine.remove_accounts(&ids).await });
+    }
+
+    // ------------------------------------------------------------ launching
+
+    pub fn load_monitors(&mut self) {
+        let engine = Arc::clone(&self.engine);
+        self.background.read(async move {
+            let found = engine.monitors().await;
+            // Without them a window place can only be kept or cleared.
+            update(move |app| app.monitors = found.unwrap_or_default())
+        });
+    }
+
+    /// The name of a game the app has seen.
+    pub fn game_name(&self, place: PlaceId) -> Option<&str> {
+        self.recent
+            .iter()
+            .find(|g| g.place == place && !g.name.is_empty())
+            .map(|g| g.name.as_str())
+    }
+
+    /// Fills the launch bar from a favourite or a recent game.
+    pub fn pick_game(&mut self, target: &JoinTarget) {
+        match target {
+            JoinTarget::FollowUser { user } => {
+                self.launch.mode = Mode::Follow;
+                self.launch.user = user.to_string();
+            }
+            target => {
+                self.launch.mode = Mode::Game;
+                (self.launch.game, self.launch.server) = fields_of(target);
+            }
+        }
+    }
+
+    /// Where each selected account would go.
+    fn launch_jobs(&self) -> Result<Vec<(AccountId, JoinTarget)>, Explanation> {
+        let ids = self.selected();
+        let shared = match self.launch.mode {
+            Mode::Follow => Some(user_target(&self.launch.user)),
+            Mode::Game => game_target(&self.launch.game, &self.launch.server).transpose(),
+        };
+        if let Some(target) = shared {
+            let target = target.map_err(|why| explanation("Nothing was launched.", why))?;
+            return Ok(ids.into_iter().map(|id| (id, target.clone())).collect());
+        }
+        // Nothing typed: each account goes to its own saved game.
+        ids.into_iter()
+            .map(|id| {
+                let target = self.account(id).and_then(|a| a.saved_target.clone());
+                target.map(|t| (id, t)).ok_or_else(|| {
+                    explanation(
+                        &format!("{} has no saved game.", self.name_of(id)),
+                        "Enter a game in the launch bar.",
+                    )
+                })
+            })
+            .collect()
+    }
+
+    pub fn launch_selected(&mut self) {
+        if self.selection.len() == 0 {
+            return;
+        }
+        // The saved game may have just been typed.
+        self.save_draft();
+        let jobs = match self.launch_jobs() {
+            Ok(jobs) => jobs,
+            Err(why) => return self.notice(Severity::Warning, why),
+        };
+        let count = jobs.len();
+        let several_refused = count > 1
+            && !(self.settings.launch.multi_instance
+                && self.settings.launch.multi_instance_risk_accepted);
+        let engine = Arc::clone(&self.engine);
+        self.background.write(async move {
+            let queued = engine.launch(jobs);
+            update(move |app| match queued {
+                Ok(_) => {}
+                Err(EngineError::Launch(LaunchError::Unsupported(_))) if several_refused => {
+                    let text = explanation(
+                        "Only one client can run at a time",
+                        &format!(
+                            "You selected {count} accounts. Turn on multi-instance to launch them together."
+                        ),
+                    );
+                    app.act_notice(Severity::Warning, text, Some(NoticeAction::MultiInstance));
+                }
+                Err(error) => app.report(&error),
+            })
+        });
+    }
+
+    pub fn cancel_launch(&mut self, id: AccountId) {
+        let engine = Arc::clone(&self.engine);
+        self.background.read(async move {
+            let done = engine.cancel_launch(id);
+            update(move |app| {
+                if let Err(error) = done {
+                    app.report(&error);
+                }
+            })
+        });
+    }
+
+    fn on_launch(&mut self, account: AccountId, stage: LaunchStage) {
+        match stage {
+            LaunchStage::Failed { message, next_step } => {
+                self.stages.remove(&account);
+                let message = format!("{}: {message}", self.name_of(account));
+                let action = (self.health.get(&account) == Some(&SessionHealth::Expired))
+                    .then_some(NoticeAction::SignIn(account));
+                let text = Explanation { message, next_step };
+                self.act_notice(Severity::Error, text, action);
+            }
+            LaunchStage::Started { .. } | LaunchStage::Cancelled => {
+                self.stages.remove(&account);
+            }
+            stage => {
+                self.stages.insert(account, stage);
+            }
+        }
+    }
+
+    // ------------------------------------------------------- moving by keys
+
+    /// Alt+Up and Alt+Down: past the neighbouring account.
+    pub fn move_selected(&mut self, down: bool) {
+        if self.sort != ViewSort::Manual {
+            return;
+        }
+        let (visible, chosen) = (self.visible(), self.selected());
+        let edge = if down {
+            visible.iter().rposition(|id| chosen.contains(id))
+        } else {
+            visible.iter().position(|id| chosen.contains(id))
+        };
+        let next = edge.and_then(|at| {
+            let at = if down {
+                Some(at + 1)
+            } else {
+                at.checked_sub(1)
+            };
+            visible.get(at?).copied()
+        });
+        if let Some(id) = next {
+            self.drop_on(&chosen, &DropTarget::Beside { id, after: down });
+            self.scroll_to_cursor = true;
+        }
     }
 
     pub fn check_health(&mut self, ids: Vec<AccountId>) {
@@ -816,13 +1085,19 @@ impl App {
         // A value still being typed counts.
         self.commit_settings();
         self.page = page;
+        self.row_menu = false;
         self.theme_draft = None;
         self.new_key = Gate::default();
         self.editing = self.settings.clone();
-        if page == Page::Settings(Tab::Backups) {
+        if page == Page::Settings && self.settings_tab == Tab::Backups {
             self.backups = None;
             self.load_backups();
         }
+    }
+
+    pub fn open_settings(&mut self, tab: Tab) {
+        self.settings_tab = tab;
+        self.open_page(Page::Settings);
     }
 
     /// Saves what the settings pages changed.
@@ -936,6 +1211,13 @@ impl App {
             });
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(callback));
         }
+        if let Some(zoom) = request.zoom {
+            ctx.set_zoom_factor(zoom);
+        }
+        if let Some([width, height]) = request.size {
+            let size = egui::vec2(width, height);
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+        }
         if request.close {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
@@ -944,10 +1226,13 @@ impl App {
 
     fn open_scene(&mut self, scene: Scene) {
         self.dialog = None;
-        self.open_menu = false;
+        self.row_menu = false;
+        self.grid = false;
+        self.panel_open = false;
         self.search.clear();
         self.selection.clear();
         self.theme_draft = None;
+        self.notices.clear();
         let first = self.accounts.first().map(|a| a.id);
         let second = self.accounts.get(2).map(|a| a.id);
         if self.settings.general.hide_usernames && scene != Scene::HideNames {
@@ -960,6 +1245,13 @@ impl App {
             Scene::Details => {
                 if let Some(id) = second {
                     self.selection.set(id);
+                    self.panel_open = true;
+                }
+            }
+            Scene::Faces => {
+                self.grid = true;
+                if let Some(id) = second {
+                    self.selection.set(id);
                 }
             }
             Scene::Search => self.search = "no such account".to_owned(),
@@ -968,12 +1260,30 @@ impl App {
                 if let Some(&id) = self.visible().get(1) {
                     self.selection.set(id);
                 }
-                self.open_menu = true;
+                self.row_menu = true;
             }
             Scene::HideNames => self.settings.general.hide_usernames = true,
+            Scene::Refused => {
+                let visible = self.visible();
+                for &id in visible.iter().take(3) {
+                    self.selection.click(id, true, false, &visible);
+                }
+                "1818".clone_into(&mut self.launch.game);
+                self.launch_selected();
+            }
+            Scene::Cookie => self.open_cookie(None),
             Scene::QuickLogin => {
                 if let Some(id) = first {
                     self.open_quick_login(id);
+                }
+            }
+            Scene::QuickLoginConfirm => {
+                if let Some(id) = first {
+                    self.open_quick_login(id);
+                    if let Some(Dialog::QuickLogin(dialog)) = &mut self.dialog {
+                        "FAKE12".clone_into(&mut dialog.code.0);
+                    }
+                    self.look_up();
                 }
             }
             Scene::AddAccount => self.open_add_account(),
@@ -984,20 +1294,20 @@ impl App {
                     self.ask_remove();
                 }
             }
-            Scene::General => self.open_page(Page::Settings(Tab::General)),
-            Scene::MultiInstance => self.open_page(Page::Settings(Tab::MultiInstance)),
+            Scene::General => self.open_settings(Tab::General),
+            Scene::MultiInstance => self.open_settings(Tab::MultiInstance),
             Scene::MultiInstanceRisk => {
-                self.open_page(Page::Settings(Tab::MultiInstance));
+                self.open_settings(Tab::MultiInstance);
                 self.toggle_risky(Risk::MultiInstance, true);
             }
-            Scene::LocalApi => self.open_page(Page::Settings(Tab::LocalApi)),
-            Scene::Themes => self.open_page(Page::Settings(Tab::Themes)),
+            Scene::LocalApi => self.open_settings(Tab::LocalApi),
+            Scene::Themes => self.open_settings(Tab::Themes),
             Scene::LightTheme => {
-                self.open_page(Page::Settings(Tab::Themes));
+                self.open_settings(Tab::Themes);
                 self.theme_draft = Some(theme::light());
             }
-            Scene::Backups => self.open_page(Page::Settings(Tab::Backups)),
-            Scene::Password => self.open_page(Page::Settings(Tab::Password)),
+            Scene::Backups => self.open_settings(Tab::Backups),
+            Scene::Password => self.open_settings(Tab::Password),
         }
     }
 }

@@ -116,36 +116,49 @@ impl Risk {
         }
     }
 
-    pub fn notice(self) -> &'static [&'static str] {
+    /// What it does, and what can go wrong.
+    pub fn notice(self) -> (&'static str, &'static [&'static str]) {
         match self {
-            Self::MultiInstance => &[
-                "DevForum posts of 2025-07-30 say: \u{201c}Multi-instance is considered an \
-                 exploit, but we don\u{2019}t ban for it (this doesn\u{2019}t mean that won\u{2019}t \
-                 change in the future).\u{201d}",
-                "We have not confirmed that the poster is Roblox staff.",
-                "It may stop working with any Roblox update, and your accounts are at your \
-                 own risk. It has not yet been confirmed to work on current builds.",
-                "The app only holds a named Windows object from its own process. It never \
-                 changes, reads or closes Roblox. If Roblox is already running, including \
-                 its tray icon, you have to close it yourself first.",
-            ],
-            Self::CookieFile => &[
-                "While held, Roblox clients cannot write their RobloxCookies.dat file. This \
-                 is meant to avoid error 773 when several accounts teleport.",
-                "Its side effects are not known. Roblox may behave differently or forget \
-                 sign-ins made in the client.",
-                "The app never reads, moves or edits the file.",
-            ],
-            Self::LocalApi => &[
-                "Other programs on this PC that have the API token will be able to act on \
-                 your accounts, within the permissions you give below.",
-                "Only turn this on if you run a tool that needs it.",
-            ],
-            Self::ReadCookies => &[
-                "A cookie is a full sign-in. Any program with the API token could take over \
-                 your accounts, and no password or two-step code would stop it.",
-                "Every use is recorded in the log. Leave this off unless you are certain.",
-            ],
+            Self::MultiInstance => (
+                "Lets you keep more than one account in a game at the same time on this PC. \
+                 The app only holds a named Windows object from its own process. It never \
+                 changes, reads or closes Roblox. If Roblox is already running, including its \
+                 tray icon, you have to close it yourself first.",
+                &[
+                    "DevForum posts of 2025-07-30 say: \u{201c}Multi-instance is considered an \
+                     exploit, but we don\u{2019}t ban for it (this doesn\u{2019}t mean that \
+                     won\u{2019}t change in the future).\u{201d}",
+                    "We have not confirmed that the poster is Roblox staff.",
+                    "It may stop working with any Roblox update, and your accounts are at your \
+                     own risk. It has not yet been confirmed to work on current builds.",
+                ],
+            ),
+            Self::CookieFile => (
+                "While held, Roblox clients cannot write their RobloxCookies.dat file. This is \
+                 meant to avoid error 773 when several accounts teleport. The app never reads, \
+                 moves or edits the file.",
+                &[
+                    "Its side effects are not known. Roblox may behave differently or forget \
+                     sign-ins made in the client.",
+                ],
+            ),
+            Self::LocalApi => (
+                "Lets a tool on this PC that has the API token act on your accounts, within \
+                 the permissions you give.",
+                &[
+                    "Any other program on this PC that gets hold of the token can do the same.",
+                    "Only turn this on if you run a tool that needs it.",
+                ],
+            ),
+            Self::ReadCookies => (
+                "Lets a tool with the API token read the cookie of an account. Every use is \
+                 recorded in the log.",
+                &[
+                    "A cookie is a full sign-in. Any program with the API token could take over \
+                     your accounts, and no password or two-step code would stop it.",
+                    "Leave this off unless you are certain.",
+                ],
+            ),
         }
     }
 }

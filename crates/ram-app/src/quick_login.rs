@@ -35,7 +35,7 @@ pub(crate) struct QuickLogin {
     pub from_clipboard: bool,
     pub step: Step,
     pub error: Option<Explanation>,
-    /// The code field was given the keyboard once.
+    /// The code field or Decline was given the keyboard once.
     pub focused: bool,
 }
 
@@ -99,7 +99,11 @@ impl App {
                     return;
                 };
                 match found {
-                    Ok(approval) => dialog.step = Step::Confirm(Box::new(approval)),
+                    Ok(approval) => {
+                        dialog.step = Step::Confirm(Box::new(approval));
+                        // Decline takes the keyboard.
+                        dialog.focused = false;
+                    }
                     Err(error) => {
                         dialog.step = Step::Enter;
                         dialog.error = Some(error.explain());
@@ -178,6 +182,8 @@ pub(crate) struct AddAccount {
     pub step: AddStep,
     /// Why the last check failed. Checking goes on.
     pub problem: Option<Explanation>,
+    /// Seconds the code had when it was first shown, for the expiry bar.
+    pub lifetime: Option<i64>,
     /// Dropping this cancels the offer.
     stop: oneshot::Sender<()>,
     task: JoinHandle<()>,
@@ -205,6 +211,7 @@ impl App {
             serial,
             step: AddStep::Creating,
             problem: None,
+            lifetime: None,
             stop,
             task,
         }));

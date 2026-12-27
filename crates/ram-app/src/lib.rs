@@ -5,11 +5,15 @@ mod app;
 mod background;
 mod dialog;
 mod draft;
+mod icons;
+mod launch;
 mod quick_login;
 #[cfg(test)]
 mod tests;
 mod theme;
 mod view;
+mod widgets;
+mod win;
 
 use std::sync::Arc;
 
@@ -36,6 +40,10 @@ pub struct FrameRequest {
     pub open: Option<Scene>,
     /// Hand a picture of the window to [`Probe::screenshot`].
     pub screenshot: bool,
+    /// Resize the window, in points.
+    pub size: Option<[f32; 2]>,
+    /// Scale the interface, to look at it as Windows scaling would draw it.
+    pub zoom: Option<f32>,
     pub close: bool,
 }
 
@@ -44,11 +52,17 @@ pub struct FrameRequest {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scene {
     Accounts,
+    Faces,
     Details,
     Search,
     Menu,
     HideNames,
+    /// A launch that is refused because multi-instance is off.
+    Refused,
+    Cookie,
     QuickLogin,
+    /// Quick Log In after a code was looked up.
+    QuickLoginConfirm,
     AddAccount,
     Import,
     Remove,
@@ -80,20 +94,28 @@ pub fn run_with(
     runtime: Handle,
     probe: Option<Box<dyn Probe>>,
 ) -> eframe::Result {
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("Suigin")
+        .with_app_id("suigin")
+        .with_decorations(false)
+        .with_inner_size([1180.0, 720.0])
+        .with_min_inner_size([820.0, 480.0]);
+    if let Some(icon) = icons::app_icon() {
+        viewport = viewport.with_icon(icon);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("Roblox Account Manager")
-            .with_inner_size([1180.0, 720.0])
-            .with_min_inner_size([820.0, 480.0]),
+        viewport,
         centered: true,
         ..Default::default()
     };
     eframe::run_native(
-        "rbx-account-manager",
+        "suigin",
         options,
         Box::new(move |creation| {
             theme::install_fonts(&creation.egui_ctx);
             let mut app = App::new(engine, runtime, Platform::system());
+            app.animate = win::animations_enabled();
+            app.frame = win::Frame::install(creation, &creation.egui_ctx);
             app.attach(&creation.egui_ctx);
             app.probe = probe;
             Ok(Box::new(app))

@@ -8,6 +8,9 @@
 //!     --first-run        start without an account file
 //!     --locked           protect the file with the password `demo`
 //!     --no-checks        leave the sign-in column unknown, for measuring
+//!     --light            start with the white theme
+//!     --size <w>x<h>     the window size for --shots
+//!     --zoom <factor>    scale the interface for --shots
 //! ```
 
 use std::path::{Path, PathBuf};
@@ -17,6 +20,7 @@ use std::time::{Duration, Instant};
 use ram_app::{FrameReport, FrameRequest, Probe, Scene};
 use ram_core::mock::{MemoryVault, MockApi};
 use ram_core::roblox::{Presence, PresenceKind};
+use ram_core::settings::{Colour, Theme};
 use ram_core::traits::{ImportPreview, LegacyImporter, Vault, VaultData, VaultKey};
 use ram_core::{Account, AccountRecord, SecretString, UserId, VaultError};
 use ram_engine::{Engine, Store};
@@ -58,12 +62,28 @@ fn fake_account(number: usize, now: OffsetDateTime) -> AccountRecord {
     }
 }
 
-fn fakes(count: usize) -> Result<(MemoryVault, MockApi), VaultError> {
+/// The white preset.
+fn white() -> Theme {
+    Theme {
+        dark: false,
+        background: Colour(0x00ff_ffff),
+        surface: Colour(0x00f7_f7f8),
+        text: Colour(0x0018_181b),
+        accent: Colour(0x0018_181b),
+        border: Colour(0x00dc_dce0),
+    }
+}
+
+fn fakes(count: usize, light: bool) -> Result<(MemoryVault, MockApi), VaultError> {
     let now = OffsetDateTime::now_utc();
-    let data = VaultData {
+    let mut data = VaultData {
         accounts: (1..=count).map(|n| fake_account(n, now)).collect(),
         ..VaultData::default()
     };
+    data.settings.general.show_presence = true;
+    if light {
+        data.settings.theme = white();
+    }
     let vault = MemoryVault::default();
     // Twice, so that there is a backup to show.
     vault.save(&data, &VaultKey::WindowsUser)?;
@@ -122,15 +142,21 @@ struct Demo {
     task: Task,
     /// The screen to open on the next frame.
     opening: Option<Scene>,
+    size: Option<[f32; 2]>,
+    zoom: Option<f32>,
 }
 
-const SCENES: [(Scene, &str); 17] = [
+const SCENES: [(Scene, &str); 21] = [
     (Scene::Accounts, "accounts"),
     (Scene::Details, "details"),
     (Scene::Menu, "menu"),
     (Scene::Search, "search-empty"),
     (Scene::HideNames, "hide-names"),
+    (Scene::Faces, "faces"),
+    (Scene::Refused, "refused"),
+    (Scene::Cookie, "add-cookie"),
     (Scene::QuickLogin, "quick-login"),
+    (Scene::QuickLoginConfirm, "quick-login-confirm"),
     (Scene::AddAccount, "add-account"),
     (Scene::Import, "import"),
     (Scene::Remove, "remove"),
@@ -231,6 +257,11 @@ impl Probe for Demo {
             }
         }
         request.open = self.opening.take();
+        // The zoom first: the size is given in zoomed points.
+        request.zoom = self.zoom.take();
+        if request.zoom.is_none() {
+            request.size = self.size.take();
+        }
         request
     }
 
@@ -268,6 +299,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut count = 100;
     let mut task = Task::Watch;
     let (mut first_run, mut locked, mut checks) = (false, false, true);
+    let (mut light, mut size, mut zoom) = (false, None, None);
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -295,6 +327,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--first-run" => first_run = true,
             "--locked" => locked = true,
             "--no-checks" => checks = false,
+            "--light" => light = true,
+            "--zoom" => zoom = Some(args.next().ok_or("--zoom needs a factor")?.parse()?),
+            "--size" => {
+                let text = args.next().ok_or("--size needs <w>x<h>")?;
+                let (w, h) = text.split_once('x').ok_or("--size needs <w>x<h>")?;
+                size = Some([w.parse()?, h.parse()?]);
+            }
             number => count = number.parse()?,
         }
     }
@@ -309,7 +348,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             *screens = vec![(Scene::Accounts, name)];
         }
     }
-    let (mut vault, api) = fakes(count)?;
+    let (mut vault, api) = fakes(count, light)?;
     if first_run {
         vault = MemoryVault::default();
     } else if locked {
@@ -341,6 +380,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         started,
         task,
         opening: None,
+        size,
+        zoom,
     };
     ram_app::run_with(engine, runtime.handle().clone(), Some(Box::new(demo)))?;
     Ok(())

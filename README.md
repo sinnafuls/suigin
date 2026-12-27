@@ -57,8 +57,9 @@ Never enter a Quick Log In code that someone else gave you. It signs them in to 
 ### Several clients at once
 
 This is off by default. Suigin holds a named Windows object in its own process and does not touch the Roblox client.
-Roblox staff have called running several clients an exploit, though not one they ban for, and that can change. The
-evidence is in [platform notes](docs/platform.md).
+A 2025 DevForum post calls running several clients an exploit, though not one Roblox bans for, and says that can
+change. We have not confirmed that its author is Roblox staff, or that this works on current Roblox builds. The evidence
+is in [platform notes](docs/platform.md).
 
 ### What it will not do
 
