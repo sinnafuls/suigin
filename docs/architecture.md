@@ -28,6 +28,8 @@ Constructors the engine and front ends rely on. Errors are the `ram-core` types.
 | `ram-watch` | `WindowsProcesses::new()` implements `ProcessControl`; `logs::LogTracker`; `rules` (close rules), `relaunch::RelaunchTracker`, `layout` |
 | `ram-browser` | `BrowserHost` starts the WebView2 helper process |
 | `ram-engine` | `Engine`, the only object front ends talk to |
+| `ram-server` | `start(Arc<Engine>, Options) -> Result<Handle, StartError>`, see `local-api.md` |
+| `ram-update` | `Updater`, `recover(exe)`, `updates_enabled()`, see `releasing.md` |
 
 ## Rules
 

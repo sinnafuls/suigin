@@ -1,0 +1,29 @@
+[package]
+name = "ram-update"
+description = "Signed updates from the release repository"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ram-core.workspace = true
+
+minisign-verify = "0.3"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "system-proxy"] }
+semver = { version = "1.0", features = ["serde"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+tempfile.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[dev-dependencies]
+minisign = "0.11"
+wiremock.workspace = true

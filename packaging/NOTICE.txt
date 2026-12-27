@@ -1,0 +1,14 @@
+Suigin
+
+A Rust rebuild of Roblox Account Manager by ic3w0lf22:
+https://github.com/ic3w0lf22/Roblox-Account-Manager
+
+Suigin is free software under the GNU General Public License, version 3 only.
+It comes with no warranty. The licence is in LICENSE.txt. The source code of
+each release is at https://github.com/sinnafuls/suigin, under the tag with the
+same version number.
+
+Suigin is not made by, endorsed by or connected to Roblox.
+
+Your accounts are kept in %LOCALAPPDATA%\suigin, not in the program's folder.
+Removing Suigin leaves that folder alone.

@@ -116,3 +116,10 @@ The owner supplied https://github.com/sinnafuls/suigin, which replaces the
 "no remote" part of D1. The lead pushes `master` (the owner's choice of branch name) after the gates pass. Agent
 branches stay local. Tags, releases, repository settings and secrets still need
 the owner's approval.
+
+## D13. Packaging and update signing (release agent, 2026-12-27)
+
+Inno Setup builds a per-user installer that needs no administrator rights and
+never deletes the data folder. Updates are signed with minisign; the signed
+manifest binds product, version, file names, sizes and hashes. Release workflows
+run only on a version tag and make a draft. Steps are in `releasing.md`.

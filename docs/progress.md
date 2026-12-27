@@ -7,14 +7,15 @@ Resume from here. Order of work: the brief's phases 0 to 3.
 | 0 Recon | Done. `parity.md`, `legacy-formats.md`, `defects.md`, `roblox-api.md`, `platform.md` |
 | 0.5 Contracts | Done. `ram-core` frozen; only the lead changes it |
 | 1 Foundations | Done. `ram-app/src/main.rs` joins the real parts; the gate is `ram-app/tests/end_to_end.rs` (mock server, stub client) |
-| 2 Features | In progress. In worktrees: `ram-browser`, `ram-update` with CI and packaging. Lead: engine methods. Then `ram-server`, `ram-cli`, plain UI screens |
+| 2 Features | In progress. Merged: engine methods, `ram-server`, `ram-cli`, `ram-update` with CI and packaging. In worktrees: `ram-browser`, UI foundation. Then the remaining screens and the app wiring |
 | 3 Adversarial review | Not started |
 
 Gates for every merge: `cargo fmt --all --check`,
 `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`,
 `cargo deny check`.
 
-Nothing has been tested against live Roblox. Nothing has been pushed.
+Nothing has been tested against live Roblox. `master` is pushed to
+https://github.com/sinnafuls/suigin after the gates pass.
 
 ## Open items
 
@@ -26,10 +27,11 @@ Nothing has been tested against live Roblox. Nothing has been pushed.
 - `AccountControlData.json` and the `AccountControl` settings are not imported.
 - Changing the vault password leaves older backups under the old password, and
   removed accounts stay in backups until rotated out. The UI must say so.
-- `ram-engine` launches, watches, closes by rule and relaunches
-  (`Engine::with_clients`). Not wired yet: window layouts, remembered window
-  positions, starting a saved session, server shuffle, notifications.
-- UI design comes from a separate design agent, working from `ui-features.md`.
-  Until it arrives, keep screens plain and functional; do not polish them.
-- UI needs from the engine: one atomic bulk edit plus reorder (moving N accounts
-  now saves N times), and setters for the API token and Discord webhook.
+- `ram-app` does not use `ram-server`, `ram-update`, `ram-browser` or the
+  engine's `Notifier` yet. `ram-update` also needs a skipped-version setting.
+- Screens follow the owner's design (`ref/ui`, `ref/brand`, not in git). The
+  foundation comes first, then the remaining screens in parallel.
+- Releases need the owner's signing key (`releasing.md`). The release workflow
+  has never run.
+- A power cut between the two renames of a portable update leaves the program
+  only as `.ram-old`. (`ram-update/src/portable.rs`)

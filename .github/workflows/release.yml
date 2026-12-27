@@ -1,0 +1,110 @@
+# Runs only for a version tag, and only makes a draft. The owner publishes it.
+# docs/releasing.md says which variable and secrets it needs.
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    environment: release
+    env:
+      RAM_UPDATE_REPO: ${{ github.repository }}
+      RAM_UPDATE_PUBLIC_KEY: ${{ vars.MINISIGN_PUBLIC_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check that a release can be signed
+        shell: pwsh
+        env:
+          KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+        run: |
+          if (-not $env:RAM_UPDATE_PUBLIC_KEY -or -not $env:KEY) {
+              throw 'Set the MINISIGN_PUBLIC_KEY variable and the MINISIGN_SECRET_KEY secret (docs/releasing.md).'
+          }
+
+      - name: Check that the tag matches the version
+        shell: pwsh
+        run: |
+          $metadata = cargo metadata --no-deps --format-version 1 | ConvertFrom-Json
+          $version = ($metadata.packages | Where-Object name -eq 'ram-app').version
+          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "the tag is $env:GITHUB_REF_NAME, the version is $version" }
+
+      - name: Toolchain
+        run: rustup toolchain install
+
+      - name: minisign
+        shell: pwsh
+        run: ./.github/scripts/get-tool.ps1 minisign
+
+      - name: Test
+        run: cargo test --workspace --locked
+
+      - name: Build and package
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: ./packaging/package.ps1
+
+      - name: Sign the manifest
+        shell: pwsh
+        env:
+          KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+        run: |
+          $key = Join-Path $env:RUNNER_TEMP 'minisign.key'
+          [IO.File]::WriteAllText($key, $env:KEY.Replace("`r", '').TrimEnd() + "`n")
+          try {
+              $manifest = 'target/package/update.json'
+              $signature = "$manifest.minisig"
+              $env:PASSWORD | minisign -S -s $key -m $manifest -x $signature -t "Suigin $env:GITHUB_REF_NAME"
+              if ($LASTEXITCODE -ne 0) { throw 'signing failed' }
+              # The app must accept it with the key it was built with.
+              minisign -V -P $env:RAM_UPDATE_PUBLIC_KEY -m $manifest -x $signature
+              if ($LASTEXITCODE -ne 0) { throw 'the signature does not match MINISIGN_PUBLIC_KEY' }
+          }
+          finally { Remove-Item -LiteralPath $key -Force }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: |
+            target/package/*.zip
+            target/package/*.exe
+            target/package/update.json
+            target/package/update.json.minisig
+            target/package/SHA256SUMS.txt
+          if-no-files-found: error
+
+  # The only job that can write, and it runs no code from the repository.
+  draft:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+
+      - name: Create a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: >-
+          gh release create "$GITHUB_REF_NAME" release/* --draft --verify-tag
+          --title "Suigin ${GITHUB_REF_NAME#v}" --generate-notes
