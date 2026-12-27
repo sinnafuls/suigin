@@ -51,5 +51,5 @@ Constructors the engine and front ends rely on. Errors are the `ram-core` types.
 
 ## Data
 
-`%LOCALAPPDATA%\rbx-account-manager\` holds `vault.ram`, `backups\`, `logs\` and
+`%LOCALAPPDATA%\suigin\` holds `vault.ram`, `backups\`, `logs\` and
 `browser\<account id>\`. Files of the original app are only ever read.

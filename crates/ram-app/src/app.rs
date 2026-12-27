@@ -305,6 +305,7 @@ impl App {
             // Launching and watching are not part of this window yet.
             Event::Launch { .. }
             | Event::QueuePaused { .. }
+            | Event::Relaunch { .. }
             | Event::Instance { .. }
             | Event::InstanceGone { .. } => {}
         }

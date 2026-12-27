@@ -16,6 +16,9 @@ use serde_json::Value;
 use crate::endpoints::{Endpoints, Host, Route};
 
 const TIMEOUT: Duration = Duration::from_secs(30);
+/// Where thumbnail addresses point (assumed).
+const PICTURE_HOSTS: &str = ".rbxcdn.com";
+const LARGEST_PICTURE: usize = 2 * 1024 * 1024;
 const COOKIE_PREFIX: &str = ".ROBLOSECURITY=";
 const CSRF_HEADER: &str = "x-csrf-token";
 const CHALLENGE_ID: &str = "rblx-challenge-id";
@@ -193,7 +196,7 @@ impl RobloxClient {
         // No cookie jar, no automatic redirects and no automatic retries: each
         // of those could send a cookie or repeat a write behind our back.
         let mut builder = reqwest::Client::builder()
-            .user_agent(concat!("rbx-account-manager/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("suigin/", env!("CARGO_PKG_VERSION")))
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .referer(false)
@@ -373,6 +376,56 @@ impl RobloxClient {
         }
         actor.replaced.extend(actor.cookie.replace(fresh));
         actor.rotated = true;
+    }
+
+    /// Fetches a picture. No cookie is involved, and only Roblox's picture
+    /// servers are asked: the address came out of a reply.
+    pub(crate) async fn download(&self, url: &str) -> Result<Vec<u8>, ApiError> {
+        let refused = ApiError::InvalidInput("That is not the address of a Roblox picture.");
+        let url = Url::parse(url).map_err(|_| refused.clone())?;
+        let allowed = match self.endpoints.test_server() {
+            Some(_) => self.trusts(&url),
+            None => {
+                url.scheme() == "https"
+                    && url.host_str().is_some_and(|h| h.ends_with(PICTURE_HOSTS))
+            }
+        };
+        if !allowed {
+            return Err(refused);
+        }
+        let failed = |error: reqwest::Error| {
+            ApiError::Network(if error.is_timeout() {
+                NetworkFailure::Timeout
+            } else if error.is_connect() {
+                NetworkFailure::Connect
+            } else {
+                NetworkFailure::Interrupted
+            })
+        };
+        let mut response = self.http.get(url).send().await.map_err(failed)?;
+        match response.status().as_u16() {
+            200 => {}
+            404 => return Err(ApiError::NotFound),
+            429 => {
+                return Err(ApiError::RateLimited {
+                    retry_after: seconds(response.headers(), "retry-after"),
+                });
+            }
+            status => {
+                return Err(ApiError::Unexpected {
+                    status,
+                    body: RedactedBody::new("", &[]),
+                });
+            }
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(failed)? {
+            if bytes.len() + chunk.len() > LARGEST_PICTURE {
+                return Err(ApiError::Malformed { what: "picture" });
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok(bytes)
     }
 
     /// The error a non-success reply stands for.

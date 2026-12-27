@@ -13,6 +13,7 @@ use wiremock::matchers::{any, path};
 use wiremock::{Mock, ResponseTemplate};
 
 use super::common::*;
+use crate::{Endpoints, RobloxClient};
 
 fn job() -> JobId {
     JobId(Uuid::parse_str(JOB).unwrap())
@@ -217,7 +218,6 @@ async fn game_values() {
     assert_eq!(client.universe_of(place).await.unwrap(), UniverseId(3));
     let places = client.places_in(UniverseId(3), None).await.unwrap();
     assert_eq!(places.items[0].place, place);
-    assert!(client.icon_url(place).await.unwrap().is_some());
 
     let servers = client
         .servers(None, place, ServerOrder::FewestPlayersFirst, None)
@@ -458,4 +458,57 @@ async fn a_pin_that_stays_locked_and_an_outfit_step_that_fails() {
     // The steps after the failed one are not sent.
     let last = requests(&server).await.pop().unwrap();
     assert_eq!(last.url.path(), "/v1/avatar/set-scales");
+}
+
+#[tokio::test]
+async fn pictures_are_batched_and_matched_by_id() {
+    use ram_core::roblox::Picture;
+    let (server, client, _) = start().await;
+    let image = |id: u64, state: &str| json!({ "targetId": id, "state": state, "imageUrl": format!("https://img/{id}") });
+    let faces =
+        ok(json!({ "data": [image(2, "Completed"), image(1, "Completed"), image(3, "Pending")] }));
+    on(&server, "GET", "/v1/users/avatar-headshot", faces).await;
+    on(
+        &server,
+        "GET",
+        "/v1/assets",
+        ok(json!({ "data": [image(1, "Completed")] })),
+    )
+    .await;
+    let mut wanted: Vec<_> = (1..=101).map(|id| Picture::User(UserId(id))).collect();
+    wanted.push(Picture::Place(PlaceId(1)));
+    let urls = client.picture_urls(&wanted).await.unwrap();
+    assert_eq!(requests(&server).await.len(), 3);
+    let first = (Picture::User(UserId(2)), "https://img/2".to_owned());
+    assert_eq!(urls[0], first);
+    assert!(urls.contains(&(Picture::Place(PlaceId(1)), "https://img/1".to_owned())));
+    assert!(!urls.iter().any(|(of, _)| *of == Picture::User(UserId(3))));
+}
+
+#[tokio::test]
+async fn pictures_come_only_from_the_picture_servers_and_have_a_size_limit() {
+    let (server, client, _) = start().await;
+    let bytes = |size| ResponseTemplate::new(200).set_body_bytes(vec![7u8; size]);
+    on(&server, "GET", "/small", bytes(10)).await;
+    on(&server, "GET", "/large", bytes(3 << 20)).await;
+    let at = |path: &str| format!("{}{path}", server.uri());
+    assert_eq!(client.picture(&at("/small")).await.unwrap(), [7; 10]);
+    assert!(matches!(
+        client.picture(&at("/large")).await,
+        Err(ApiError::Malformed { .. })
+    ));
+
+    let live =
+        RobloxClient::new(Endpoints::default(), std::sync::Arc::new(Sink::default())).unwrap();
+    for url in [
+        "http://tr.rbxcdn.com/1",
+        "https://rbxcdn.com.example.invalid/1",
+        "https://evilrbxcdn.com/1",
+        "https://127.0.0.1/1",
+        "file:///C:/1",
+        "nonsense",
+    ] {
+        let answer = live.picture(url).await;
+        assert!(matches!(answer, Err(ApiError::InvalidInput(_))), "{url}");
+    }
 }

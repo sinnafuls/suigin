@@ -9,7 +9,7 @@ use ram_core::account::{
 };
 use ram_core::error::ApiError;
 use ram_core::quick_login::{DeviceInfo, LoginOffer, PendingApproval, QuickLoginCode};
-use ram_core::roblox::{FollowPrivacy, ServerOrder};
+use ram_core::roblox::{FollowPrivacy, Picture, ServerOrder};
 use ram_core::secret::SecretString;
 use ram_core::traits::{AccountActionsApi, AuthApi, CookieSink, GamesApi, QuickLoginApi, UsersApi};
 use serde_json::{Value, json};
@@ -308,7 +308,7 @@ pub async fn call_everything(client: &RobloxClient) -> Vec<(&'static str, Option
         game(Some(&me), place);
         universe_of(place);
         places_in(UniverseId(3), None);
-        icon_url(place);
+        picture_urls(&[Picture::User(user), Picture::Place(place)]);
         servers(Some(&me), place, ServerOrder::MostPlayersFirst, Some("c"));
         private_servers(&me, place, None);
         probe_server(&me, place, job);

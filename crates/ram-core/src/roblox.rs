@@ -121,3 +121,12 @@ pub struct Outfit {
 pub struct WearResult {
     pub missing_assets: Vec<u64>,
 }
+
+/// Something Roblox has a square picture of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Picture {
+    /// A user's face.
+    User(UserId),
+    /// A game's icon.
+    Place(PlaceId),
+}

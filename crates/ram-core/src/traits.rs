@@ -14,8 +14,8 @@ use crate::error::{ApiError, LaunchError, VaultError, WatchError};
 use crate::instance::{ConnectionState, ProcessKey, ProcessPriority, WindowRect};
 use crate::quick_login::{LoginOffer, OfferStatus, PendingApproval, QuickLoginCode};
 use crate::roblox::{
-    FollowPrivacy, Game, GameServer, JoinProbe, NewLogin, Outfit, Page, PinState, Presence,
-    PrivateServer, ServerOrder, User, WearResult,
+    FollowPrivacy, Game, GameServer, JoinProbe, NewLogin, Outfit, Page, Picture, PinState,
+    Presence, PrivateServer, ServerOrder, User, WearResult,
 };
 use crate::secret::SecretString;
 use crate::settings::{
@@ -64,6 +64,12 @@ pub trait UsersApi: Send + Sync {
         users: &[UserId],
     ) -> ApiResult<Vec<Presence>>;
     async fn headshot_url(&self, user: UserId) -> ApiResult<Option<String>>;
+    /// Addresses of pictures, for any number of them. One that is missing from
+    /// the answer is not ready yet or does not exist.
+    async fn picture_urls(&self, wanted: &[Picture]) -> ApiResult<Vec<(Picture, String)>>;
+    /// Downloads a picture from an address `picture_urls` gave. The bytes come
+    /// from the network: decode them with limits.
+    async fn picture(&self, url: &str) -> ApiResult<Vec<u8>>;
 }
 
 #[async_trait]
@@ -72,7 +78,6 @@ pub trait GamesApi: Send + Sync {
     async fn game(&self, who: Option<&Credential>, place: PlaceId) -> ApiResult<Game>;
     async fn universe_of(&self, place: PlaceId) -> ApiResult<UniverseId>;
     async fn places_in(&self, universe: UniverseId, cursor: Option<&str>) -> ApiResult<Page<Game>>;
-    async fn icon_url(&self, place: PlaceId) -> ApiResult<Option<String>>;
     async fn servers(
         &self,
         who: Option<&Credential>,

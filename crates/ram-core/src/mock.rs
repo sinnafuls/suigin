@@ -17,8 +17,8 @@ use crate::error::{ApiError, LaunchError, VaultError, WatchError};
 use crate::instance::{ProcessKey, ProcessPriority, WindowRect};
 use crate::quick_login::{DeviceInfo, LoginOffer, OfferStatus, PendingApproval, QuickLoginCode};
 use crate::roblox::{
-    FollowPrivacy, Game, GameServer, JoinProbe, NewLogin, Outfit, Page, PinState, Presence,
-    PrivateServer, ServerOrder, User, WearResult,
+    FollowPrivacy, Game, GameServer, JoinProbe, NewLogin, Outfit, Page, Picture, PinState,
+    Presence, PrivateServer, ServerOrder, User, WearResult,
 };
 use crate::secret::SecretString;
 use crate::settings::SingletonMode;
@@ -41,6 +41,8 @@ pub struct MockApi {
     pub games: Mutex<Vec<Game>>,
     pub servers: Mutex<Vec<GameServer>>,
     pub presences: Mutex<Vec<Presence>>,
+    /// The bytes of every picture.
+    pub picture: Mutex<Option<Vec<u8>>>,
     pub offer_states: Mutex<VecDeque<OfferStatus>>,
     pub failures: Mutex<VecDeque<ApiError>>,
     /// Replaces the cookie of the next successful `validate`.
@@ -185,6 +187,16 @@ impl UsersApi for MockApi {
         self.call("headshot_url")?;
         Ok(None)
     }
+    /// Every picture has the address `fake:picture`.
+    async fn picture_urls(&self, wanted: &[Picture]) -> ApiResult<Vec<(Picture, String)>> {
+        self.call("picture_urls")?;
+        let urls = wanted.iter().map(|of| (*of, "fake:picture".to_owned()));
+        Ok(urls.collect())
+    }
+    async fn picture(&self, _url: &str) -> ApiResult<Vec<u8>> {
+        self.call("picture")?;
+        lock(&self.picture).clone().ok_or(ApiError::NotFound)
+    }
 }
 
 #[async_trait]
@@ -219,10 +231,6 @@ impl GamesApi for MockApi {
             .cloned()
             .collect();
         Ok(Page { items, next: None })
-    }
-    async fn icon_url(&self, _place: PlaceId) -> ApiResult<Option<String>> {
-        self.call("icon_url")?;
-        Ok(None)
     }
     async fn servers(
         &self,

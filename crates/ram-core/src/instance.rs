@@ -94,6 +94,23 @@ impl Default for RelaunchPolicy {
     }
 }
 
+/// Why a lost client has not been relaunched yet.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum RelaunchStatus {
+    /// Cooling down before attempt `attempt` of `limit`.
+    Waiting {
+        attempt: u32,
+        limit: u32,
+        #[serde(with = "time::serde::rfc3339")]
+        until: OffsetDateTime,
+    },
+    QuietHours,
+    GaveUp {
+        attempts: u32,
+    },
+}
+
 /// Local-time window with no relaunches. May cross midnight.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuietHours {

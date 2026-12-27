@@ -24,7 +24,7 @@ fn main() -> ExitCode {
             tracing::error!(problem, "the app could not start");
             rfd::MessageDialog::new()
                 .set_level(rfd::MessageLevel::Error)
-                .set_title("Roblox Account Manager")
+                .set_title("Suigin")
                 .set_description(problem)
                 .show();
             ExitCode::FAILURE
@@ -36,7 +36,7 @@ fn start() -> Result<(), String> {
     let local = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .ok_or("Windows did not say where app data is kept (LOCALAPPDATA is not set).")?;
-    let folder = local.join("rbx-account-manager");
+    let folder = local.join("suigin");
     // Without a log the app still works.
     let _ = log_to(&folder.join("logs"));
 

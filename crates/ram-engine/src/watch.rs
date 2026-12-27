@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use ram_core::instance::{
-    ConnectionState, InstanceSnapshot, ProcessKey, RelaunchPolicy, WindowRect,
+    ConnectionState, InstanceSnapshot, ProcessKey, RelaunchPolicy, RelaunchStatus, WindowRect,
 };
 use ram_core::settings::Settings;
 use ram_core::traits::ProcessSample;
@@ -69,8 +69,8 @@ pub(crate) struct Watch {
     /// Expected to end, so their exit is not a crash.
     closing: HashSet<ProcessKey>,
     relaunch: RelaunchTracker,
-    /// Accounts the user has been told about.
-    gave_up: HashSet<AccountId>,
+    /// Accounts with a lost client, as last announced.
+    waiting: HashMap<AccountId, RelaunchStatus>,
 }
 
 impl Watch {
@@ -84,7 +84,7 @@ impl Watch {
             positions: HashMap::new(),
             closing: HashSet::new(),
             relaunch: RelaunchTracker::new(),
-            gave_up: HashSet::new(),
+            waiting: HashMap::new(),
         }
     }
 
@@ -118,7 +118,10 @@ impl Watch {
     /// The user launched or closed the account by hand: old failures are void.
     pub fn forget_failures(&mut self, account: AccountId) {
         self.relaunch.forget(account);
-        self.gave_up.remove(&account);
+    }
+
+    pub fn relaunches(&self) -> &HashMap<AccountId, RelaunchStatus> {
+        &self.waiting
     }
 
     pub fn expect_exit(&mut self, process: ProcessKey) {
@@ -397,6 +400,7 @@ impl Watch {
         now: OffsetDateTime,
         plan: &mut Plan,
     ) {
+        let before = std::mem::take(&mut self.waiting);
         for Watched { id, policy, .. } in accounts {
             // Without multi-instance a relaunch would close whatever else runs.
             let in_the_way = !multi_instance(&settings.launch)
@@ -407,23 +411,50 @@ impl Watch {
             if in_the_way {
                 continue;
             }
-            let decision = self.relaunch.decide(*id, policy, now);
-            if let Decision::GaveUp { reason } = decision {
-                if self.gave_up.insert(*id) {
-                    plan.events.push(Event::Notice {
-                        severity: Severity::Warning,
-                        message: reason,
-                        next_step: Some("Launch the account by hand to try again.".to_owned()),
-                    });
+            let attempts = self.relaunch.attempts(*id);
+            let status = match self.relaunch.decide(*id, policy, now) {
+                Decision::Idle => continue,
+                Decision::Relaunch { .. } => {
+                    match self.goal_of(*id) {
+                        Some(goal) => plan.relaunch.push((*id, goal)),
+                        None => tracing::warn!(account = %id, "nowhere to relaunch to"),
+                    }
+                    continue;
                 }
-                continue;
+                Decision::Wait { until } => RelaunchStatus::Waiting {
+                    attempt: attempts + 1,
+                    limit: policy.max_attempts,
+                    until,
+                },
+                Decision::QuietHours => RelaunchStatus::QuietHours,
+                Decision::GaveUp { reason } => {
+                    let status = RelaunchStatus::GaveUp { attempts };
+                    if before.get(id) != Some(&status) {
+                        plan.events.push(Event::Notice {
+                            severity: Severity::Warning,
+                            message: reason,
+                            next_step: Some("Launch the account by hand to try again.".to_owned()),
+                        });
+                    }
+                    status
+                }
+            };
+            self.waiting.insert(*id, status);
+        }
+        for (&account, status) in &self.waiting {
+            if before.get(&account) != Some(status) {
+                plan.events.push(Event::Relaunch {
+                    account,
+                    status: Some(status.clone()),
+                });
             }
-            self.gave_up.remove(id);
-            if let Decision::Relaunch { .. } = decision {
-                match self.goal_of(*id) {
-                    Some(goal) => plan.relaunch.push((*id, goal)),
-                    None => tracing::warn!(account = %id, "nowhere to relaunch to"),
-                }
+        }
+        for &account in before.keys() {
+            if !self.waiting.contains_key(&account) {
+                plan.events.push(Event::Relaunch {
+                    account,
+                    status: None,
+                });
             }
         }
     }

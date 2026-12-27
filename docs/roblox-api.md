@@ -93,6 +93,7 @@ Password and email failures can carry challenge headers (MA auth.rs:818-888).
 | `GET thumbnails.roblox.com/v1/users/avatar-headshot?userIds=&size=&format=` | `data[{targetId,state,imageUrl}]` | confirmed (RA, VE) | ServerList.cs:322-341 |
 | `POST thumbnails.roblox.com/v1/batch` | array of `{requestId,type,targetId,size,format,token?}`; `data[{errorCode,targetId,imageUrl,state}]`; C# batches 100 | assumed | Batch.cs:110-139; Avatar.cs:17-35; ServerList.cs:364-372 |
 | `GET thumbnails.roblox.com/v1/assets?assetIds=…` | asset images | confirmed (RA) | Batch.cs:185-207 |
+| `GET *.rbxcdn.com/…` | the picture itself, from `imageUrl`; sent without a cookie, https only, at most 2 MB | assumed (host) | Batch.cs |
 
 ## 5. Games and servers
 

@@ -88,3 +88,24 @@ The brief puts the updater in `ram-app`. A separate crate lets it be built and
 attacked in tests without the GUI. The release repository and the public signing
 key are build-time values. A build without them has updates switched off, because
 no repository or key exists yet and only the owner can create them.
+
+## D10. The app is called Suigin (owner, 2026-12-27)
+
+Name, logo and wording follow the owner's brand sheet. What the lead decided on
+top of it:
+
+- The command-line tool is `suigin.exe`, as the brand sheet asks, instead of the
+  brief's `ram`. The window is `suigin-app.exe`, because Windows file names
+  ignore case and both cannot be `suigin.exe`. Shortcuts say "Suigin".
+- Data lives in `%LOCALAPPDATA%\suigin`. Nothing was released under the old
+  folder name, so there is no migration.
+- The crates keep their `ram-` prefix. It is internal, and the brief names them.
+- Strings of the original's file formats still say "Roblox Account Manager":
+  they are needed to read its files.
+
+## D11. More contract changes (lead, 2026-12-27)
+
+- `UsersApi::picture_urls` and `picture` replace `GamesApi::icon_url`. Pictures
+  come from `*.rbxcdn.com` without a cookie, https only, at most 2 MB.
+- `Event::Relaunch` and `Engine::relaunches` tell the dashboard why a lost client
+  is not back yet.

@@ -381,17 +381,6 @@ impl GamesApi for RobloxClient {
         }))
     }
 
-    async fn icon_url(&self, place: PlaceId) -> Result<Option<String>, ApiError> {
-        let call = Call::new(at::ASSET_THUMBNAILS)
-            .query("assetIds", place.to_string())
-            .query("returnPolicy", "PlaceHolder")
-            .query("size", "150x150")
-            .query("format", "Png")
-            .query("isCircular", "false");
-        let found: Data<Thumbnail> = self.fetch(&mut Actor::anonymous(), call, "icon").await?;
-        Ok(found.data.into_iter().next().and_then(Thumbnail::url))
-    }
-
     async fn servers(
         &self,
         who: Option<&Credential>,

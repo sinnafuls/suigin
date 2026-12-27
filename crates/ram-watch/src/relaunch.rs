@@ -145,6 +145,11 @@ impl RelaunchTracker {
         self.accounts.remove(&account);
     }
 
+    /// Relaunches so far without a stable connection.
+    pub fn attempts(&self, account: AccountId) -> u32 {
+        self.accounts.get(&account).map_or(0, |t| t.attempts)
+    }
+
     pub fn decide(
         &mut self,
         account: AccountId,

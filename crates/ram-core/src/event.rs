@@ -6,7 +6,7 @@ use time::OffsetDateTime;
 
 use crate::account::AccountId;
 use crate::error::Explanation;
-use crate::instance::{InstanceSnapshot, ProcessKey};
+use crate::instance::{InstanceSnapshot, ProcessKey, RelaunchStatus};
 use crate::roblox::Presence;
 
 /// Whether an account can still sign in.
@@ -88,6 +88,11 @@ pub enum Event {
     InstanceGone {
         process: ProcessKey,
         account: Option<AccountId>,
+    },
+    /// `None` when there is nothing to wait for any more.
+    Relaunch {
+        account: AccountId,
+        status: Option<RelaunchStatus>,
     },
     Presence {
         presences: Vec<Presence>,

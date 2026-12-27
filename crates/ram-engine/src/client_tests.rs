@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use async_trait::async_trait;
-use ram_core::instance::{ConnectionState, ProcessKey, RelaunchPolicy, WindowRect};
+use ram_core::instance::{ConnectionState, ProcessKey, RelaunchPolicy, RelaunchStatus, WindowRect};
 use ram_core::mock::{MemoryVault, MockApi, MockGuard, MockProcesses};
 use ram_core::roblox::{Game, GameServer};
 use ram_core::settings::SessionEntry;
@@ -327,6 +327,17 @@ async fn a_crashing_game_is_relaunched_until_the_limit() {
         rig.kill(process);
         rig.engine.scan(minutes(attempt * 10)).await.unwrap();
         assert_eq!(rig.launches(), 1 + attempt as usize, "cooldown ignored");
+        assert_eq!(
+            rig.engine.relaunches().unwrap(),
+            [(
+                rig.first,
+                RelaunchStatus::Waiting {
+                    attempt: attempt as u32 + 1,
+                    limit: 2,
+                    until: minutes(attempt * 10 + 1),
+                }
+            )]
+        );
         rig.engine.scan(minutes(attempt * 10 + 5)).await.unwrap();
         let LaunchStage::Started {
             process: Some(next),
@@ -341,6 +352,8 @@ async fn a_crashing_game_is_relaunched_until_the_limit() {
         rig.engine.scan(minutes(minute)).await.unwrap();
     }
     assert_eq!(rig.launches(), 3);
+    let gave_up = (rig.first, RelaunchStatus::GaveUp { attempts: 2 });
+    assert_eq!(rig.engine.relaunches().unwrap(), [gave_up]);
     let told = rig.notices();
     let told = told.iter().filter(|m| m.contains("Relaunching stopped"));
     assert_eq!(told.count(), 1);

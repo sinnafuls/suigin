@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
-use ram_core::instance::{InstanceSnapshot, ProcessKey, WatchRules, WindowRect};
+use ram_core::instance::{InstanceSnapshot, ProcessKey, RelaunchStatus, WatchRules, WindowRect};
 use ram_core::roblox::ServerOrder;
 use ram_core::settings::{LaunchSettings, RecentGame, Session, SessionEntry};
 use ram_core::traits::{
@@ -440,6 +440,13 @@ impl Engine {
     /// Clients as of the last scan, oldest first.
     pub fn instances(&self) -> Result<Vec<InstanceSnapshot>, EngineError> {
         Ok(lock(&self.clients()?.watch).snapshots())
+    }
+
+    /// Accounts whose client was lost and is not back yet.
+    pub fn relaunches(&self) -> Result<Vec<(AccountId, RelaunchStatus)>, EngineError> {
+        let watch = lock(&self.clients()?.watch);
+        let all = watch.relaunches().iter();
+        Ok(all.map(|(id, status)| (*id, status.clone())).collect())
     }
 
     /// Closes a client because the user asked. It is not relaunched.

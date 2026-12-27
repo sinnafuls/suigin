@@ -27,7 +27,7 @@ impl Paths {
     pub(crate) fn under(local_app_data: &Path) -> Self {
         Self {
             settings: local_app_data.join(r"Roblox\GlobalBasicSettings_13.xml"),
-            journal: local_app_data.join(r"rbx-account-manager\fps-restore"),
+            journal: local_app_data.join(r"suigin\fps-restore"),
         }
     }
 }
