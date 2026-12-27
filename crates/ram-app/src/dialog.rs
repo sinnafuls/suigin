@@ -8,6 +8,7 @@ use ram_engine::ImportSummary;
 use zeroize::Zeroize;
 
 use crate::quick_login::{AddAccount, QuickLogin};
+use crate::view::{GameDialog, ToolDialog};
 
 /// The text of a password or cookie field. Wiped when dropped.
 #[derive(Default)]
@@ -174,4 +175,6 @@ pub(crate) enum Dialog {
     Restore(Restore),
     Risk(Risk),
     ExitFailed(Explanation),
+    Game(GameDialog),
+    Tool(ToolDialog),
 }

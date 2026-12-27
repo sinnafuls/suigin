@@ -7,10 +7,15 @@ mod accounts;
 mod detail;
 mod dialogs;
 mod frame;
+mod games;
 mod gate;
 mod launch_bar;
 mod list;
 mod settings;
+mod tools;
+
+pub(crate) use games::{GameDialog, GameTab, Games};
+pub(crate) use tools::{ToolDialog, Tools};
 
 use eframe::egui::{self, Key, Modifiers, Ui};
 
@@ -24,6 +29,7 @@ use crate::win;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Page {
     Accounts,
+    Games,
     Settings,
 }
 
@@ -44,11 +50,12 @@ pub(crate) struct PageDef {
 
 impl Page {
     /// In sidebar order. Ctrl+1 to Ctrl+4 pick the ones not at the foot.
-    pub const ALL: [Self; 2] = [Self::Accounts, Self::Settings];
+    pub const ALL: [Self; 3] = [Self::Accounts, Self::Games, Self::Settings];
 
     pub fn def(self) -> &'static PageDef {
         match self {
             Self::Accounts => &accounts::PAGE,
+            Self::Games => &games::PAGE,
             Self::Settings => &settings::PAGE,
         }
     }

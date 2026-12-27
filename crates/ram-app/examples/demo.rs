@@ -18,11 +18,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ram_app::{FrameReport, FrameRequest, Probe, Scene};
+use ram_core::account::{JobId, JoinTarget};
 use ram_core::mock::{MemoryVault, MockApi};
-use ram_core::roblox::{Presence, PresenceKind};
-use ram_core::settings::{Colour, Theme};
+use ram_core::roblox::{Game, GameServer, Presence, PresenceKind};
+use ram_core::settings::{Colour, FavouriteGame, Theme};
 use ram_core::traits::{ImportPreview, LegacyImporter, Vault, VaultData, VaultKey};
-use ram_core::{Account, AccountRecord, SecretString, UserId, VaultError};
+use ram_core::{Account, AccountRecord, PlaceId, SecretString, UniverseId, UserId, VaultError};
 use ram_engine::{Engine, Store};
 use time::OffsetDateTime;
 
@@ -84,6 +85,24 @@ fn fakes(count: usize, light: bool) -> Result<(MemoryVault, MockApi), VaultError
     if light {
         data.settings.theme = white();
     }
+    let games: Vec<Game> = ["Example Harbour", "Sample Tycoon", "Made-up Obby"]
+        .iter()
+        .zip(1_u32..)
+        .map(|(name, n)| Game {
+            place: PlaceId(7_000 + u64::from(n)),
+            universe: Some(UniverseId(8_000)),
+            name: (*name).to_owned(),
+            creator: Some("Fake Studio".to_owned()),
+            playing: Some(u64::from(n) * 6_071),
+        })
+        .collect();
+    data.favourites = games
+        .iter()
+        .map(|g| FavouriteGame {
+            name: g.name.clone(),
+            target: JoinTarget::Place { place: g.place },
+        })
+        .collect();
     let vault = MemoryVault::default();
     // Twice, so that there is a backup to show.
     vault.save(&data, &VaultKey::WindowsUser)?;
@@ -114,6 +133,21 @@ fn fakes(count: usize, light: bool) -> Result<(MemoryVault, MockApi), VaultError
     }
     if let Ok(mut known) = api.presences.lock() {
         *known = presences;
+    }
+    if let Ok(mut known) = api.games.lock() {
+        *known = games;
+    }
+    if let Ok(mut known) = api.servers.lock() {
+        *known = (0..24_u32)
+            .map(|n| GameServer {
+                job: JobId(uuid::Uuid::from_u128(u128::from(n + 1) << 96)),
+                playing: (n * 5) % 21,
+                max_players: 20,
+                ping_ms: Some(30 + n * 3),
+                fps: None,
+                player_tokens: vec![(9_000_002 + u64::from(n)).to_string()],
+            })
+            .collect();
     }
     Ok((vault, api))
 }
@@ -146,7 +180,7 @@ struct Demo {
     zoom: Option<f32>,
 }
 
-const SCENES: [(Scene, &str); 21] = [
+const SCENES: [(Scene, &str); 26] = [
     (Scene::Accounts, "accounts"),
     (Scene::Details, "details"),
     (Scene::Menu, "menu"),
@@ -168,6 +202,11 @@ const SCENES: [(Scene, &str); 21] = [
     (Scene::LightTheme, "theme-light"),
     (Scene::Backups, "backups"),
     (Scene::Password, "password"),
+    (Scene::Games, "games"),
+    (Scene::GameServers, "games-servers"),
+    (Scene::GameFind, "games-find"),
+    (Scene::Tools, "tools"),
+    (Scene::ToolsPassword, "tools-password"),
 ];
 
 /// Frames measured while scrolling.

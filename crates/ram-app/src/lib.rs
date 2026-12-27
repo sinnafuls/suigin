@@ -74,6 +74,12 @@ pub enum Scene {
     LightTheme,
     Backups,
     Password,
+    Games,
+    /// A game with its servers.
+    GameServers,
+    GameFind,
+    Tools,
+    ToolsPassword,
 }
 
 /// Lets a measuring tool watch and drive the window. See `examples/demo.rs`.

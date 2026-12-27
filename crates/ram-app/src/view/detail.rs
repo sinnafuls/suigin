@@ -116,6 +116,12 @@ impl App {
         {
             self.dialog = Some(Dialog::SignOutOthers(id));
         }
+        let tools = item("Account tools", Icon::Shield, one.is_some());
+        if widgets::menu_item(ui, tools).clicked()
+            && let Some(id) = one
+        {
+            self.open_tools(id);
+        }
         ui.separator();
         let group = widgets::menu_item(ui, item("Move to group", Icon::Folder, some).submenu());
         SubMenu::new().show(ui, &group, |ui| {
