@@ -3,17 +3,21 @@
 //! Front ends talk only to [`Engine`]. Its methods return errors to the caller
 //! and announce changes as [`Event`]s.
 
+#[cfg(test)]
+mod client_tests;
+mod clients;
 mod error;
 mod store;
 #[cfg(test)]
 mod tests;
+mod watch;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Weak};
 
 use ram_core::quick_login::{DeviceInfo, LoginOffer, OfferStatus, PendingApproval, QuickLoginCode};
 use ram_core::roblox::{NewLogin, User};
-use ram_core::settings::{FavouriteGame, Session, Settings};
+use ram_core::settings::{FavouriteGame, RecentGame, Session, Settings};
 use ram_core::traits::{Backup, ImportPreview, LegacyImporter, RobloxApi, VaultData, VaultKey};
 use ram_core::{
     Account, AccountId, AccountRecord, ApiError, Event, Explain, SecretString, SessionHealth,
@@ -22,6 +26,8 @@ use ram_core::{
 use time::{Duration, OffsetDateTime};
 use tokio::sync::broadcast;
 
+pub use clients::ClientParts;
+use clients::Clients;
 pub use error::EngineError;
 pub use store::Store;
 use store::find_mut;
@@ -62,21 +68,44 @@ pub struct Engine {
     api: Arc<dyn RobloxApi>,
     importer: Arc<dyn LegacyImporter>,
     events: broadcast::Sender<Event>,
+    clients: Option<Clients>,
 }
 
 impl Engine {
-    /// `store` must be the cookie sink that `api` was built with. Call inside a
-    /// tokio runtime.
+    /// An engine that cannot start or watch clients. `store` must be the cookie
+    /// sink that `api` was built with. Call inside a tokio runtime.
     pub fn new(
         store: Arc<Store>,
         api: Arc<dyn RobloxApi>,
         importer: Arc<dyn LegacyImporter>,
+    ) -> Arc<Self> {
+        Self::build(store, api, importer, None)
+    }
+
+    /// Like [`Self::new`], with clients on this PC.
+    pub fn with_clients(
+        store: Arc<Store>,
+        api: Arc<dyn RobloxApi>,
+        importer: Arc<dyn LegacyImporter>,
+        parts: ClientParts,
+    ) -> Arc<Self> {
+        let engine = Self::build(store, api, importer, Some(parts));
+        tokio::spawn(clients::watch_clients(Arc::downgrade(&engine)));
+        engine
+    }
+
+    fn build(
+        store: Arc<Store>,
+        api: Arc<dyn RobloxApi>,
+        importer: Arc<dyn LegacyImporter>,
+        parts: Option<ClientParts>,
     ) -> Arc<Self> {
         let (events, _) = broadcast::channel(EVENT_BUFFER);
         let engine = Arc::new(Self {
             store,
             api,
             importer,
+            clients: parts.map(|parts| Clients::new(parts, events.clone())),
             events,
         });
         tokio::spawn(save_rotated_cookies(
@@ -100,10 +129,31 @@ impl Engine {
         let _ = self.events.send(event);
     }
 
+    fn warn(&self, severity: Severity, error: &impl Explain) {
+        let why = error.explain();
+        self.emit(Event::Notice {
+            severity,
+            message: why.message,
+            next_step: Some(why.next_step),
+        });
+    }
+
     async fn change<T>(&self, change: impl FnOnce(&mut VaultData) -> T) -> Result<T, EngineError> {
         let result = self.store.update(change).await;
+        self.apply_settings();
         self.emit(Event::DataChanged);
         result
+    }
+
+    /// Any change to the data can bring new settings: an edit, an import or a
+    /// restored backup.
+    fn apply_settings(&self) {
+        if let Some(clients) = &self.clients
+            && let Ok(settings) = self.settings()
+            && let Err(error) = clients.apply(&settings.launch)
+        {
+            self.warn(Severity::Warning, &error);
+        }
     }
 
     // ---------------------------------------------------------------- vault
@@ -123,6 +173,7 @@ impl Engine {
     /// Opens the vault, or creates it on first run.
     pub async fn unlock(&self, key: VaultKey) -> Result<(), EngineError> {
         self.store.unlock(key).await?;
+        self.apply_settings();
         self.emit(Event::DataChanged);
         Ok(())
     }
@@ -467,6 +518,11 @@ impl Engine {
             },
         )
         .await
+    }
+
+    /// Newest first.
+    pub fn recent(&self) -> Result<Vec<RecentGame>, EngineError> {
+        self.store.read(|data| data.recent.clone())
     }
 
     pub fn favourites(&self) -> Result<Vec<FavouriteGame>, EngineError> {

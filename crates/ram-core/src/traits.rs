@@ -18,7 +18,9 @@ use crate::roblox::{
     PrivateServer, ServerOrder, User, WearResult,
 };
 use crate::secret::SecretString;
-use crate::settings::{AppSecrets, FavouriteGame, RecentGame, Session, Settings, SingletonMode};
+use crate::settings::{
+    AppSecrets, FavouriteGame, LaunchSettings, RecentGame, Session, Settings, SingletonMode,
+};
 
 type ApiResult<T> = Result<T, ApiError>;
 
@@ -226,6 +228,8 @@ pub trait ClientLauncher: Send + Sync {
     /// Starts a client. `None` when a bootstrapper took over, in which case the
     /// watcher finds the process by tracker ID.
     async fn launch(&self, request: LaunchRequest) -> Result<Option<ProcessKey>, LaunchError>;
+    /// Called with the current settings at start and after every change.
+    fn configure(&self, _settings: &LaunchSettings) {}
 }
 
 /// Holds Roblox's singleton names from our own process. Dropping it releases

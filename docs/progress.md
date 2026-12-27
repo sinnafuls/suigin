@@ -21,12 +21,11 @@ Nothing has been tested against live Roblox. Nothing has been pushed.
 - FPS cap can stick: a client reportedly writes its settings back on close, so a
   capped client can overwrite the restored value. Needs a client-exited signal
   from the engine to the launcher. (`ram-launch/src/fps.rs`)
-- `ram-engine` does not launch, watch or relaunch yet.
 - Old account dates without an offset are imported as UTC, though the original
   wrote local time. (`ram-vault/src/legacy.rs`, `date`)
 - `AccountControlData.json` and the `AccountControl` settings are not imported.
 - Changing the vault password leaves older backups under the old password, and
   removed accounts stay in backups until rotated out. The UI must say so.
-- Wiring `ram-watch` into the engine: follow the "Engine must" list in the
-  comments of `logs.rs` and `relaunch.rs` (poll window, close before relaunch,
-  local-offset time for quiet hours, `close` on a blocking task).
+- `ram-engine` launches, watches, closes by rule and relaunches
+  (`Engine::with_clients`). Not wired yet: window layouts, remembered window
+  positions, starting a saved session, server shuffle, notifications.

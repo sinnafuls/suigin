@@ -241,6 +241,10 @@ async fn settings_read(folder: PathBuf, before: HashSet<OsString>, tracker: Brow
 
 #[async_trait]
 impl ClientLauncher for WindowsLauncher {
+    fn configure(&self, settings: &LaunchSettings) {
+        self.set_settings(settings.clone());
+    }
+
     /// Returns once the program has started. The frame-rate cap is restored in
     /// the background, and later launches wait for that where they must.
     async fn launch(&self, request: LaunchRequest) -> Result<Option<ProcessKey>, LaunchError> {

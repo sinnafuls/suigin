@@ -1,0 +1,369 @@
+//! What the engine knows about running clients, and what each scan means.
+//! Nothing here does I/O.
+
+use std::collections::{HashMap, HashSet};
+
+use ram_core::instance::{ConnectionState, InstanceSnapshot, ProcessKey, RelaunchPolicy};
+use ram_core::settings::Settings;
+use ram_core::traits::ProcessSample;
+use ram_core::{AccountId, BrowserTrackerId, Event, JoinTarget, Severity};
+use ram_watch::logs::{LogSnapshot, exit_state, match_logs};
+use ram_watch::relaunch::{Decision, RelaunchTracker};
+use ram_watch::rules::{self, Observed};
+use time::OffsetDateTime;
+
+use crate::clients::multi_instance;
+
+struct Client {
+    account: Option<AccountId>,
+    tracker: Option<BrowserTrackerId>,
+    tray: bool,
+    /// `None` until a scan has seen it.
+    last: Option<InstanceSnapshot>,
+}
+
+/// The facts one scan collected.
+pub(crate) struct Scan {
+    /// Clients known when the scan began. Only these can have ended: one that
+    /// started during the scan may be missing from `samples`.
+    pub known: Vec<ProcessKey>,
+    pub samples: Vec<ProcessSample>,
+    pub logs: Vec<LogSnapshot>,
+}
+
+/// What the vault says about an account.
+pub(crate) struct Watched {
+    pub id: AccountId,
+    pub policy: RelaunchPolicy,
+    /// Of its last launch, so clients are recognised after a restart.
+    pub tracker: Option<BrowserTrackerId>,
+}
+
+#[derive(Default)]
+pub(crate) struct Plan {
+    pub events: Vec<Event>,
+    pub close: Vec<ProcessKey>,
+    pub relaunch: Vec<(AccountId, JoinTarget)>,
+}
+
+pub(crate) struct Watch {
+    since: OffsetDateTime,
+    clients: HashMap<ProcessKey, Client>,
+    launches: HashMap<BrowserTrackerId, AccountId>,
+    targets: HashMap<AccountId, JoinTarget>,
+    /// Expected to end, so their exit is not a crash.
+    closing: HashSet<ProcessKey>,
+    relaunch: RelaunchTracker,
+    /// Accounts the user has been told about.
+    gave_up: HashSet<AccountId>,
+}
+
+impl Watch {
+    pub fn new(since: OffsetDateTime) -> Self {
+        Self {
+            since,
+            clients: HashMap::new(),
+            launches: HashMap::new(),
+            targets: HashMap::new(),
+            closing: HashSet::new(),
+            relaunch: RelaunchTracker::new(),
+            gave_up: HashSet::new(),
+        }
+    }
+
+    pub fn known(&self) -> Vec<ProcessKey> {
+        self.clients.keys().copied().collect()
+    }
+
+    pub fn snapshots(&self) -> Vec<InstanceSnapshot> {
+        let mut all: Vec<_> = self
+            .clients
+            .values()
+            .filter_map(|c| c.last.clone())
+            .collect();
+        all.sort_by_key(|s| (s.process.started, s.process.pid));
+        all
+    }
+
+    pub fn account_of(&self, process: ProcessKey) -> Option<AccountId> {
+        self.clients.get(&process)?.account
+    }
+
+    /// The account's clients that may be closed to make room for a new one.
+    pub fn replaceable(&self, account: AccountId) -> Vec<ProcessKey> {
+        self.clients
+            .iter()
+            .filter(|(_, c)| c.account == Some(account) && !c.tray)
+            .map(|(key, _)| *key)
+            .collect()
+    }
+
+    /// The user launched or closed the account by hand: old failures are void.
+    pub fn forget_failures(&mut self, account: AccountId) {
+        self.relaunch.forget(account);
+        self.gave_up.remove(&account);
+    }
+
+    pub fn expect_exit(&mut self, process: ProcessKey) {
+        self.closing.insert(process);
+    }
+
+    pub fn still_running(&mut self, process: ProcessKey) {
+        self.closing.remove(&process);
+    }
+
+    /// Before the start, so that a scan during it recognises the client.
+    pub fn starting(&mut self, account: AccountId, tracker: BrowserTrackerId, target: JoinTarget) {
+        self.launches.insert(tracker, account);
+        self.targets.insert(account, target);
+    }
+
+    /// `replaces_others`: without multi-instance, Roblox closes the client that
+    /// was running. That is not a crash, and relaunching it would close this
+    /// one in turn.
+    pub fn started(
+        &mut self,
+        account: AccountId,
+        tracker: BrowserTrackerId,
+        process: Option<ProcessKey>,
+        replaces_others: bool,
+    ) {
+        if replaces_others {
+            self.closing.extend(self.clients.keys().copied());
+        }
+        if let Some(process) = process {
+            self.closing.remove(&process);
+            self.clients.insert(
+                process,
+                Client {
+                    account: Some(account),
+                    tracker: Some(tracker),
+                    tray: false,
+                    last: None,
+                },
+            );
+        }
+    }
+
+    pub fn relaunch_failed(&mut self, account: AccountId, now: OffsetDateTime) {
+        self.relaunch.launch_failed(account, now);
+    }
+
+    /// `now` must carry the local offset, for quiet hours.
+    pub fn apply(
+        &mut self,
+        scan: &Scan,
+        settings: &Settings,
+        accounts: &[Watched],
+        now: OffsetDateTime,
+    ) -> Plan {
+        let mut plan = Plan::default();
+        for account in accounts {
+            if let Some(tracker) = account.tracker {
+                self.launches.entry(tracker).or_insert(account.id);
+            }
+        }
+        let policies: HashMap<_, _> = accounts.iter().map(|a| (a.id, &a.policy)).collect();
+
+        let mut trackers: HashMap<_, _> = scan.samples.iter().map(|s| (s.key, None)).collect();
+        trackers.extend(self.clients.iter().map(|(key, c)| (*key, c.tracker)));
+        let processes: Vec<_> = trackers.into_iter().collect();
+        let matched = match_logs(&processes, &scan.logs);
+        let log_of = |key: ProcessKey| matched.get(&key).map(|&index| &scan.logs[index]);
+
+        self.ended(scan, &policies, log_of, now, &mut plan);
+        self.running(scan, &policies, log_of, now, &mut plan);
+        self.enforce(scan, settings, &policies, log_of, now, &mut plan);
+        self.decide(settings, accounts, now, &mut plan);
+        plan
+    }
+
+    fn ended<'a>(
+        &mut self,
+        scan: &'a Scan,
+        policies: &HashMap<AccountId, &RelaunchPolicy>,
+        log_of: impl Fn(ProcessKey) -> Option<&'a LogSnapshot>,
+        now: OffsetDateTime,
+        plan: &mut Plan,
+    ) {
+        let alive: HashSet<_> = scan.samples.iter().map(|s| s.key).collect();
+        for &key in scan.known.iter().filter(|key| !alive.contains(key)) {
+            let Some(client) = self.clients.remove(&key) else {
+                continue;
+            };
+            let expected = self.closing.remove(&key);
+            let state = exit_state(log_of(key).map(|log| &log.state));
+            if let Some(mut last) = client.last {
+                last.connection = state.clone();
+                plan.events.push(Event::Instance { instance: last });
+            }
+            plan.events.push(Event::InstanceGone {
+                process: key,
+                account: client.account,
+            });
+            let Some(account) = client.account else {
+                continue;
+            };
+            // Roblox can hand a launch to its tray process and end ours.
+            let handed_over = client.tracker.is_some()
+                && scan.samples.iter().any(|sample| {
+                    log_of(sample.key).is_some_and(|log| log.state.tracker == client.tracker)
+                });
+            if handed_over {
+                // The tray process is older, and the relaunch tracker ignores
+                // reports about older clients.
+                self.relaunch.forget(account);
+            } else if let Some(policy) = policies.get(&account)
+                && !expected
+            {
+                self.relaunch.observe(account, key, &state, policy, now);
+            }
+        }
+    }
+
+    fn running<'a>(
+        &mut self,
+        scan: &'a Scan,
+        policies: &HashMap<AccountId, &RelaunchPolicy>,
+        log_of: impl Fn(ProcessKey) -> Option<&'a LogSnapshot>,
+        now: OffsetDateTime,
+        plan: &mut Plan,
+    ) {
+        for sample in &scan.samples {
+            let key = sample.key;
+            let log = log_of(key).map(|log| &log.state);
+            let tracker = log.and_then(|log| log.tracker);
+            let by_log = tracker.and_then(|t| self.launches.get(&t)).copied();
+            if sample.is_tray && by_log.is_none() {
+                continue;
+            }
+            let client = self.clients.entry(key).or_insert(Client {
+                account: None,
+                tracker: None,
+                tray: false,
+                last: None,
+            });
+            client.account = by_log.or(client.account);
+            client.tracker = tracker.or(client.tracker);
+            client.tray = sample.is_tray;
+
+            let connection = log.map_or(ConnectionState::Starting, |log| log.connection.clone());
+            let last_error = match &connection {
+                ConnectionState::Disconnected { reason, .. } => Some(reason.clone()),
+                ConnectionState::InGame => None,
+                _ => client.last.as_ref().and_then(|l| l.last_error.clone()),
+            };
+            let snapshot = InstanceSnapshot {
+                process: key,
+                account: client.account,
+                connection,
+                place: log.and_then(|log| log.place),
+                universe: log.and_then(|log| log.universe),
+                job: log.and_then(|log| log.job),
+                joined_at: log.and_then(|log| log.joined_at),
+                memory_bytes: sample.memory_bytes,
+                cpu_percent: sample.cpu_percent,
+                last_error,
+            };
+            if let Some(account) = client.account
+                && let Some(policy) = policies.get(&account)
+                && !self.closing.contains(&key)
+            {
+                self.relaunch
+                    .observe(account, key, &snapshot.connection, policy, now);
+            }
+            if client.last.as_ref() != Some(&snapshot) {
+                client.last = Some(snapshot.clone());
+                plan.events.push(Event::Instance { instance: snapshot });
+            }
+        }
+    }
+
+    fn enforce<'a>(
+        &mut self,
+        scan: &'a Scan,
+        settings: &Settings,
+        policies: &HashMap<AccountId, &RelaunchPolicy>,
+        log_of: impl Fn(ProcessKey) -> Option<&'a LogSnapshot>,
+        now: OffsetDateTime,
+        plan: &mut Plan,
+    ) {
+        let observed: Vec<_> = scan
+            .samples
+            .iter()
+            .filter(|sample| !self.closing.contains(&sample.key))
+            .map(|sample| Observed {
+                sample,
+                connection: log_of(sample.key).map(|log| &log.state.connection),
+                since: log_of(sample.key).and_then(|log| log.since),
+            })
+            .collect();
+        for close in rules::evaluate(&settings.watch, &observed, self.since, now) {
+            let account = self.account_of(close.process);
+            if let Some(account) = account
+                && let Some(policy) = policies.get(&account)
+            {
+                self.relaunch
+                    .closed_by_rule(account, close.process, close.reason, policy, now);
+            }
+            plan.events.push(Event::Notice {
+                severity: Severity::Info,
+                message: format!("A client was closed. {}.", close.reason),
+                next_step: None,
+            });
+            plan.close.push(close.process);
+        }
+    }
+
+    fn decide(
+        &mut self,
+        settings: &Settings,
+        accounts: &[Watched],
+        now: OffsetDateTime,
+        plan: &mut Plan,
+    ) {
+        for Watched { id, policy, .. } in accounts {
+            // Without multi-instance a relaunch would close whatever else runs.
+            let in_the_way = !multi_instance(&settings.launch)
+                && self
+                    .clients
+                    .values()
+                    .any(|c| c.account != Some(*id) && !c.tray);
+            if in_the_way {
+                continue;
+            }
+            let decision = self.relaunch.decide(*id, policy, now);
+            if let Decision::GaveUp { reason } = decision {
+                if self.gave_up.insert(*id) {
+                    plan.events.push(Event::Notice {
+                        severity: Severity::Warning,
+                        message: reason,
+                        next_step: Some("Launch the account by hand to try again.".to_owned()),
+                    });
+                }
+                continue;
+            }
+            self.gave_up.remove(id);
+            if let Decision::Relaunch { .. } = decision {
+                match self.target_of(*id) {
+                    Some(target) => plan.relaunch.push((*id, target)),
+                    None => tracing::warn!(account = %id, "nowhere to relaunch to"),
+                }
+            }
+        }
+    }
+
+    /// Where the account was sent, or after a restart of this app, where its
+    /// client says it is.
+    fn target_of(&self, account: AccountId) -> Option<JoinTarget> {
+        self.targets.get(&account).cloned().or_else(|| {
+            let mut clients = self.clients.values();
+            let place = clients
+                .find(|c| c.account == Some(account))?
+                .last
+                .as_ref()?
+                .place?;
+            Some(JoinTarget::Place { place })
+        })
+    }
+}

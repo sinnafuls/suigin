@@ -138,9 +138,14 @@ impl LaunchQueue {
     /// Takes effect from the next launch that finishes.
     pub fn set_delays(&self, delay: Duration, max_delay: Duration) {
         let mut state = self.shared.state();
+        let stretched = state.current > state.delay;
         state.delay = delay;
         state.max_delay = max_delay;
-        state.current = state.current.min(max_delay).max(delay);
+        state.current = if stretched {
+            state.current.min(max_delay).max(delay)
+        } else {
+            delay
+        };
     }
 
     /// `false` when the account is already waiting or being launched.
@@ -474,6 +479,34 @@ mod tests {
         // ceiling), then down from the ceiling of 60: 30, 15, 8.
         assert_eq!(h.times(), [0, 16, 61, 661, 691, 706, 714]);
         assert!(h.stages().iter().any(|(_, stage)| matches!(
+            stage,
+            LaunchStage::Waiting {
+                rate_limited: true,
+                ..
+            }
+        )));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_shorter_delay_applies_at_once_but_keeps_a_rate_limit() {
+        let h = Harness::new(8, 60);
+        h.queue.set_delays(SECOND, SECOND * 60);
+        h.job(0, vec![rate_limited(Some(20))]);
+        h.job(0, vec![LaunchError::ClientNotFound]);
+        tokio::time::sleep(SECOND).await;
+        // Still 20 seconds after a change made while rate limited.
+        h.queue.set_delays(SECOND * 2, SECOND * 60);
+        h.job(0, vec![]);
+        h.settle().await;
+        assert_eq!(h.times(), [0, 20, 40]);
+
+        let mut h = Harness::new(8, 60);
+        h.queue.set_delays(SECOND, SECOND * 60);
+        h.job(0, vec![LaunchError::ClientNotFound]);
+        h.job(0, vec![]);
+        h.settle().await;
+        assert_eq!(h.times(), [0, 1]);
+        assert!(!h.stages().iter().any(|(_, stage)| matches!(
             stage,
             LaunchStage::Waiting {
                 rate_limited: true,

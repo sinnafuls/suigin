@@ -74,3 +74,10 @@ lives in `ram-engine`, owned by the lead.
 - `LaunchQueue` waits as long as `Retry-After` asks, up to 24 hours, even past
   `max_delay`. The first version cut it to `max_delay`, and its test expected
   that; the expectation was changed with the behaviour.
+- `ClientLauncher::configure` passes changed settings to the launcher.
+
+## D8. Launching without multi-instance (lead, 2026-12-27)
+
+With multi-instance off, Roblox closes the running client when another starts.
+So the engine refuses to queue several accounts at once, treats that exit as
+expected, and does not relaunch an account while another account's client runs.

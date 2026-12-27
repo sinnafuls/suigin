@@ -1,4 +1,4 @@
-use ram_core::{ApiError, Explain, Explanation, LaunchError, VaultError};
+use ram_core::{ApiError, Explain, Explanation, LaunchError, VaultError, WatchError};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -16,6 +16,8 @@ pub enum EngineError {
     Vault(#[from] VaultError),
     #[error(transparent)]
     Launch(#[from] LaunchError),
+    #[error(transparent)]
+    Watch(#[from] WatchError),
     #[error("a background task stopped unexpectedly")]
     TaskFailed,
 }
@@ -26,6 +28,7 @@ impl Explain for EngineError {
             Self::Api(error) => return error.explain(),
             Self::Vault(error) => return error.explain(),
             Self::Launch(error) => return error.explain(),
+            Self::Watch(error) => return error.explain(),
             Self::Locked => (
                 "Your accounts are locked.",
                 "Unlock the account file first.",
