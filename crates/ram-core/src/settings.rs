@@ -191,11 +191,11 @@ impl Default for Theme {
     fn default() -> Self {
         Self {
             dark: true,
-            background: Colour(0x16181d),
-            surface: Colour(0x1f2229),
-            text: Colour(0xe8eaed),
-            accent: Colour(0x4c8dff),
-            border: Colour(0x343842),
+            background: Colour(0x000000),
+            surface: Colour(0x0b0b0c),
+            text: Colour(0xf3f3f4),
+            accent: Colour(0xf3f3f4),
+            border: Colour(0x28282b),
         }
     }
 }
