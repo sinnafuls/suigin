@@ -97,16 +97,18 @@ impl Rig {
         });
         let guard = Arc::new(MockGuard::default());
         let logs = tempfile::tempdir().unwrap();
-        let engine = Engine::with_clients(
+        // Not `with_clients`: its background scan would run between the steps of
+        // a slow test. The tests scan by hand.
+        let engine = Engine::build(
             Store::new(Arc::new(MemoryVault::default())),
             api.clone(),
             Arc::new(NoImporter),
-            ClientParts {
+            Some(ClientParts {
                 launcher: launcher.clone(),
                 guard: guard.clone(),
                 processes: processes.clone(),
                 log_folder: logs.path().to_owned(),
-            },
+            }),
         );
         engine.unlock(VaultKey::WindowsUser).await.unwrap();
         let first = engine.add_by_cookie("FAKE-COOKIE-1".into()).await.unwrap();
@@ -115,8 +117,6 @@ impl Rig {
         settings.launch.delay = std::time::Duration::ZERO;
         settings.launch.multi_instance = multi;
         settings.launch.multi_instance_risk_accepted = multi;
-        // The tests scan by hand.
-        settings.watch.scan_interval = std::time::Duration::from_secs(3600);
         settings.watch.ignore_existing = false;
         engine.set_settings(settings).await.unwrap();
         let events = engine.events();

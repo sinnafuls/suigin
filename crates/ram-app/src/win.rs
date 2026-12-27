@@ -13,7 +13,8 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent, VK_APPS,
+    GetKeyState, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent, VK_APPS, VK_LWIN,
+    VK_RWIN,
 };
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -23,6 +24,16 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_MOUSEMOVE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
     WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_SYSCHAR, WM_SYSCOMMAND,
 };
+
+/// Whether a Windows key is held. egui does not report it.
+pub(crate) fn windows_key_down() -> bool {
+    [VK_LWIN, VK_RWIN].into_iter().any(|key| {
+        // SAFETY: GetKeyState reads this thread's key table and takes no
+        // pointers.
+        let state = unsafe { GetKeyState(i32::from(key)) };
+        state < 0
+    })
+}
 
 /// False when the user turned Windows animations off.
 pub(crate) fn animations_enabled() -> bool {

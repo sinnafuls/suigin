@@ -29,6 +29,7 @@ use crate::dialog::{CookieEntry, Dialog, Gate, Import, ImportStep, Restore, Risk
 use crate::draft::Draft;
 use crate::launch::{LaunchForm, Mode, fields_of, game_target, user_target};
 pub(crate) use crate::view::Page;
+use crate::view::{Running, Sessions};
 use crate::widgets::Face;
 use crate::{FrameReport, Probe, Scene, theme, win};
 
@@ -159,6 +160,8 @@ pub(crate) struct App {
     /// Work areas, for saved window places.
     pub monitors: Vec<WindowRect>,
     pub launch: LaunchForm,
+    pub running: Running,
+    pub sessions: Sessions,
 
     pub search: String,
     pub collapsed: HashSet<String>,
@@ -251,6 +254,8 @@ impl App {
             recent: Vec::new(),
             monitors: Vec::new(),
             launch: LaunchForm::default(),
+            running: Running::default(),
+            sessions: Sessions::default(),
             search: String::new(),
             collapsed: HashSet::new(),
             sort: ViewSort::Manual,
@@ -376,6 +381,7 @@ impl App {
     }
 
     fn on_event(&mut self, event: Event) {
+        self.running.on_event(&event);
         match event {
             Event::DataChanged => self.refetch(),
             Event::Health { account, health } => {
@@ -414,7 +420,7 @@ impl App {
                     self.instances.remove(&account);
                 }
             }
-            // There is no queue or relaunch view yet.
+            // Only the Running page shows these.
             Event::QueuePaused { .. } | Event::Relaunch { .. } => {}
         }
     }
@@ -441,6 +447,8 @@ impl App {
                 None => self.draft = None,
             }
         }
+        self.load_running();
+        self.load_sessions();
         self.time_presence();
     }
 
@@ -827,23 +835,29 @@ impl App {
             Err(why) => return self.notice(Severity::Warning, why),
         };
         let count = jobs.len();
+        self.running.will_launch(&jobs);
         let engine = Arc::clone(&self.engine);
         self.background.write(async move {
             let queued = engine.launch(jobs);
             update(move |app| match queued {
                 Ok(_) => {}
                 Err(EngineError::Launch(LaunchError::NeedsMultiInstance)) => {
-                    let text = explanation(
-                        "Only one client can run at a time",
-                        &format!(
-                            "You selected {count} accounts. Turn on multi-instance to launch them together."
-                        ),
-                    );
-                    app.act_notice(Severity::Warning, text, Some(NoticeAction::MultiInstance));
+                    app.needs_multi_instance(count);
                 }
                 Err(error) => app.report(&error),
             })
         });
+    }
+
+    /// Several accounts were asked for while only one client can run.
+    pub fn needs_multi_instance(&mut self, count: usize) {
+        let text = explanation(
+            "Only one client can run at a time",
+            &format!(
+                "You selected {count} accounts. Turn on multi-instance to launch them together."
+            ),
+        );
+        self.act_notice(Severity::Warning, text, Some(NoticeAction::MultiInstance));
     }
 
     pub fn cancel_launch(&mut self, id: AccountId) {
@@ -1081,6 +1095,7 @@ impl App {
     pub fn open_page(&mut self, page: Page) {
         // A value still being typed counts.
         self.commit_settings();
+        self.commit_session();
         self.page = page;
         self.row_menu = false;
         self.theme_draft = None;
@@ -1154,6 +1169,7 @@ impl App {
         self.exiting = true;
         self.save_draft();
         self.commit_settings();
+        self.commit_session();
         let offer = match self.dialog.take() {
             Some(Dialog::AddAccount(dialog)) => Some(dialog.close()),
             _ => None,
@@ -1305,6 +1321,19 @@ impl App {
             }
             Scene::Backups => self.open_settings(Tab::Backups),
             Scene::Password => self.open_settings(Tab::Password),
+            Scene::Running => self.open_page(Page::Running),
+            Scene::CloseAll => {
+                self.open_page(Page::Running);
+                self.dialog = Some(Dialog::CloseAll);
+            }
+            Scene::Sessions => self.open_page(Page::Sessions),
+            Scene::SessionStarting => {
+                self.open_page(Page::Sessions);
+                if let Some(id) = self.sessions.list.last().map(|s| s.id) {
+                    self.select_session(id);
+                    self.start_session(id);
+                }
+            }
         }
     }
 }

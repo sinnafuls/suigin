@@ -9,21 +9,30 @@
 //!     --locked           protect the file with the password `demo`
 //!     --no-checks        leave the sign-in column unknown, for measuring
 //!     --light            start with the white theme
+//!     --clients          fake running clients and sessions; --shots takes those pages
 //!     --size <w>x<h>     the window size for --shots
 //!     --zoom <factor>    scale the interface for --shots
 //! ```
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
+use async_trait::async_trait;
 use ram_app::{FrameReport, FrameRequest, Probe, Scene};
-use ram_core::mock::{MemoryVault, MockApi};
+use ram_core::account::JoinTarget;
+use ram_core::instance::{ProcessKey, RelaunchPolicy, WindowRect};
+use ram_core::mock::{MemoryVault, MockApi, MockGuard, MockProcesses};
+use ram_core::roblox::Game;
 use ram_core::roblox::{Presence, PresenceKind};
-use ram_core::settings::{Colour, Theme};
-use ram_core::traits::{ImportPreview, LegacyImporter, Vault, VaultData, VaultKey};
-use ram_core::{Account, AccountRecord, SecretString, UserId, VaultError};
-use ram_engine::{Engine, Store};
+use ram_core::settings::{Colour, Session, SessionEntry, Theme};
+use ram_core::traits::{
+    ClientLauncher, ImportPreview, LaunchRequest, LegacyImporter, ProcessSample, Vault, VaultData,
+    VaultKey,
+};
+use ram_core::{Account, AccountRecord, LaunchError, PlaceId, SecretString, UserId, VaultError};
+use ram_engine::{ClientParts, Engine, Store};
 use time::OffsetDateTime;
 
 struct NoImport;
@@ -74,7 +83,7 @@ fn white() -> Theme {
     }
 }
 
-fn fakes(count: usize, light: bool) -> Result<(MemoryVault, MockApi), VaultError> {
+fn fakes(count: usize, light: bool, clients: bool) -> Result<(MemoryVault, MockApi), VaultError> {
     let now = OffsetDateTime::now_utc();
     let mut data = VaultData {
         accounts: (1..=count).map(|n| fake_account(n, now)).collect(),
@@ -84,11 +93,23 @@ fn fakes(count: usize, light: bool) -> Result<(MemoryVault, MockApi), VaultError
     if light {
         data.settings.theme = white();
     }
+    if clients {
+        client_data(&mut data);
+    }
     let vault = MemoryVault::default();
     // Twice, so that there is a backup to show.
     vault.save(&data, &VaultKey::WindowsUser)?;
     vault.save(&data, &VaultKey::WindowsUser)?;
     let mut api = MockApi::default();
+    if let Ok(mut games) = api.games.lock() {
+        games.push(Game {
+            place: PLACE,
+            universe: None,
+            name: "Fake Tycoon".to_owned(),
+            creator: None,
+            playing: None,
+        });
+    }
     let mut presences = Vec::new();
     for (at, record) in data.accounts.iter().enumerate() {
         let user = record.account.user_id;
@@ -118,6 +139,145 @@ fn fakes(count: usize, light: bool) -> Result<(MemoryVault, MockApi), VaultError
     Ok((vault, api))
 }
 
+/// The place of every fake client.
+const PLACE: PlaceId = PlaceId(1234);
+
+/// Starts fake processes and writes the logs a client would.
+struct FakeClients {
+    processes: Arc<MockProcesses>,
+    logs: PathBuf,
+    count: AtomicU32,
+}
+
+/// A process that started now, as Windows would number it.
+fn fake_process(processes: &MockProcesses, number: u32) -> ProcessKey {
+    const UNIX_FILETIME: i128 = 11_644_473_600 * 10_000_000;
+    let now = OffsetDateTime::now_utc().unix_timestamp_nanos() / 100 + UNIX_FILETIME;
+    let key = ProcessKey {
+        pid: number,
+        started: now as u64,
+    };
+    if let Ok(mut running) = processes.running.lock() {
+        running.push(ProcessSample {
+            key,
+            memory_bytes: u64::from(900 + number * 7) << 20,
+            cpu_percent: (number * 3 % 17) as f32,
+            window_title: Some("Roblox".into()),
+            is_tray: false,
+        });
+    }
+    key
+}
+
+#[async_trait]
+impl ClientLauncher for FakeClients {
+    async fn launch(&self, request: LaunchRequest) -> Result<Option<ProcessKey>, LaunchError> {
+        let number = 1 + self.count.fetch_add(1, Ordering::SeqCst);
+        // So that the queue has a failure to show.
+        if number == 4 {
+            return Err(LaunchError::ClientNotFound);
+        }
+        let key = fake_process(&self.processes, number);
+        let now = OffsetDateTime::now_utc();
+        let joined = now - time::Duration::minutes(i64::from(number) * 23);
+        let at = |t: OffsetDateTime| {
+            format!(
+                "{}T{:02}:{:02}:{:02}.000Z,1.000000,1a2b,6",
+                t.date(),
+                t.hour(),
+                t.minute(),
+                t.second()
+            )
+        };
+        let mut text = format!(
+            "{} [FLog::LogWin32BTId] websiteBTId is {}\n\
+             {} [FLog::Output] ! Joining game '00000000-0000-4000-8000-000000000001' \
+             place {PLACE} at 192.0.2.1\n\
+             {} [FLog::Network] Replicator created: fake\n",
+            at(now),
+            request.tracker,
+            at(joined),
+            at(joined),
+        );
+        if number == 3 {
+            text.push_str(&format!(
+                "{} [FLog::Network] Disconnection Notification. Reason: 277\n",
+                at(now)
+            ));
+        }
+        let name = format!(
+            "0.700.0.7000000_{}{:02}{:02}T{:02}{:02}{:02}Z_Player_{number:05X}_last.log",
+            now.year(),
+            u8::from(now.month()),
+            now.day(),
+            now.hour(),
+            now.minute(),
+            now.second()
+        );
+        if let Err(error) = std::fs::write(self.logs.join(name), text) {
+            eprintln!("could not write a fake log: {error}");
+        }
+        Ok(Some(key))
+    }
+}
+
+/// Two sessions and settings that allow several clients.
+fn client_data(data: &mut VaultData) {
+    let launch = &mut data.settings.launch;
+    launch.multi_instance = true;
+    launch.multi_instance_risk_accepted = true;
+    launch.delay = Duration::from_millis(400);
+    data.settings.watch.scan_interval = Duration::from_millis(500);
+    data.settings.watch.ignore_existing = false;
+    data.settings.general.show_presence = false;
+    if let Some(third) = data.accounts.get_mut(2) {
+        third.account.relaunch = RelaunchPolicy {
+            enabled: true,
+            max_attempts: 5,
+            cooldown: Duration::from_secs(300),
+            ..RelaunchPolicy::default()
+        };
+    }
+    let entries = |from: usize, count: usize| {
+        let accounts = data.accounts.iter().skip(from).take(count);
+        accounts
+            .enumerate()
+            .map(|(at, record)| SessionEntry {
+                account: record.account.id,
+                target: JoinTarget::Place { place: PLACE },
+                window: Some(WindowRect {
+                    x: (at % 3) as i32 * 640,
+                    y: (at / 3) as i32 * 520,
+                    width: 640,
+                    height: 520,
+                }),
+            })
+            .collect()
+    };
+    data.sessions = vec![
+        Session {
+            id: uuid::Uuid::from_u128(1),
+            name: "Sample evening".to_owned(),
+            entries: entries(0, 4),
+            hotkey: Some("Ctrl+Alt+1".to_owned()),
+        },
+        Session {
+            id: uuid::Uuid::from_u128(2),
+            name: "Sample second batch".to_owned(),
+            entries: entries(6, 5),
+            hotkey: None,
+        },
+    ];
+}
+
+const CLIENT_SCENES: [(Scene, &str); 5] = [
+    (Scene::Accounts, "accounts-running"),
+    (Scene::Running, "running"),
+    (Scene::CloseAll, "close-all"),
+    (Scene::Sessions, "sessions"),
+    (Scene::SessionStarting, "session-starting"),
+];
+
 enum Task {
     Watch,
     Measure {
@@ -146,7 +306,7 @@ struct Demo {
     zoom: Option<f32>,
 }
 
-const SCENES: [(Scene, &str); 21] = [
+const SCENES: [(Scene, &str); 25] = [
     (Scene::Accounts, "accounts"),
     (Scene::Details, "details"),
     (Scene::Menu, "menu"),
@@ -168,6 +328,10 @@ const SCENES: [(Scene, &str); 21] = [
     (Scene::LightTheme, "theme-light"),
     (Scene::Backups, "backups"),
     (Scene::Password, "password"),
+    (Scene::Running, "running"),
+    (Scene::CloseAll, "close-all"),
+    (Scene::Sessions, "sessions"),
+    (Scene::SessionStarting, "session-starting"),
 ];
 
 /// Frames measured while scrolling.
@@ -300,6 +464,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut task = Task::Watch;
     let (mut first_run, mut locked, mut checks) = (false, false, true);
     let (mut light, mut size, mut zoom) = (false, None, None);
+    let mut clients = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -328,6 +493,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--locked" => locked = true,
             "--no-checks" => checks = false,
             "--light" => light = true,
+            "--clients" => clients = true,
             "--zoom" => zoom = Some(args.next().ok_or("--zoom needs a factor")?.parse()?),
             "--size" => {
                 let text = args.next().ok_or("--size needs <w>x<h>")?;
@@ -344,21 +510,61 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             (locked, "unlock"),
             (count == 0, "empty"),
         ];
+        if clients {
+            *screens = CLIENT_SCENES.to_vec();
+        }
         if let Some((_, name)) = only.into_iter().find(|(on, _)| *on) {
             *screens = vec![(Scene::Accounts, name)];
         }
     }
-    let (mut vault, api) = fakes(count, light)?;
+    let (mut vault, api) = fakes(count, light, clients)?;
     if first_run {
         vault = MemoryVault::default();
     } else if locked {
         vault.save(&VaultData::default(), &VaultKey::Password("demo".into()))?;
     }
+    let logs = std::env::temp_dir().join(format!("suigin-demo-{}", std::process::id()));
     let engine = {
         let _inside = runtime.enter();
         let store = Store::new(Arc::new(vault));
-        Engine::new(store, Arc::new(api), Arc::new(NoImport))
+        if clients {
+            std::fs::create_dir_all(&logs)?;
+            let processes = Arc::new(MockProcesses::default());
+            // One that nothing here started.
+            fake_process(&processes, 90);
+            let parts = ClientParts {
+                launcher: Arc::new(FakeClients {
+                    processes: Arc::clone(&processes),
+                    logs: logs.clone(),
+                    count: AtomicU32::new(0),
+                }),
+                guard: Arc::new(MockGuard::default()),
+                processes,
+                log_folder: logs.clone(),
+            };
+            Engine::with_clients(store, Arc::new(api), Arc::new(NoImport), parts)
+        } else {
+            Engine::new(store, Arc::new(api), Arc::new(NoImport))
+        }
     };
+    if clients {
+        let engine = Arc::clone(&engine);
+        runtime.spawn(async move {
+            // Until the window has unlocked the accounts.
+            loop {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                if let Ok(accounts) = engine.accounts() {
+                    let target = JoinTarget::Place { place: PLACE };
+                    let jobs = accounts.iter().take(4);
+                    let jobs = jobs.map(|a| (a.id, target.clone())).collect();
+                    if let Err(error) = engine.launch(jobs) {
+                        eprintln!("could not launch: {error}");
+                    }
+                    return;
+                }
+            }
+        });
+    }
     // Fills the sign-in column once the window has unlocked.
     let checking = Arc::clone(&engine);
     runtime.spawn(async move {
@@ -384,5 +590,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         zoom,
     };
     ram_app::run_with(engine, runtime.handle().clone(), Some(Box::new(demo)))?;
+    if clients {
+        std::fs::remove_dir_all(&logs)?;
+    }
     Ok(())
 }

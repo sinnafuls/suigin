@@ -9,6 +9,8 @@ mod icons;
 mod launch;
 mod quick_login;
 #[cfg(test)]
+mod screen_tests;
+#[cfg(test)]
 mod tests;
 mod theme;
 mod view;
@@ -74,6 +76,12 @@ pub enum Scene {
     LightTheme,
     Backups,
     Password,
+    Running,
+    /// The question before all clients are closed.
+    CloseAll,
+    Sessions,
+    /// A session just started, with its queue.
+    SessionStarting,
 }
 
 /// Lets a measuring tool watch and drive the window. See `examples/demo.rs`.
