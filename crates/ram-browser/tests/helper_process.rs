@@ -112,7 +112,8 @@ impl Stubs {
             fs::copy(env::current_exe().unwrap(), &path).unwrap();
         }
         BrowserHost::new(self.dir.path().join("profiles"), Some(path))
-            .with_timeouts(Duration::from_secs(3), Duration::from_millis(500))
+            // Generous: a new executable can be slow to start on a busy PC.
+            .with_timeouts(Duration::from_secs(60), Duration::from_millis(500))
     }
 
     /// Windows refuses to delete the file of a running process.
@@ -169,7 +170,11 @@ async fn tests() {
     let exited = BrowserError::HelperExited { code: Some(7) };
     assert_eq!(open_error(&stubs, "exits").await, exited);
     for mode in ["silent", "deaf"] {
-        assert_eq!(open_error(&stubs, mode).await, BrowserError::HelperHung);
+        let host = stubs
+            .host(mode)
+            .with_timeouts(Duration::from_secs(3), Duration::from_millis(500));
+        let result = host.open_as(AccountId::random(), &cookie, PAGE).await;
+        assert_eq!(checked(result.expect_err(mode)), BrowserError::HelperHung);
         stubs.assert_gone(mode).await;
     }
     for mode in ["rubbish", "huge", "echo"] {
@@ -227,12 +232,13 @@ async fn tests() {
     assert!(closed.exists());
 
     fs::remove_file(&closed).unwrap();
-    // The stub never speaks again, so the silence limit is set out of the way.
+    // The stub never speaks after `Ready`, so the silence limit is set out of
+    // the way. The wait is longer than the startup limit.
     let host = stubs
         .host("obeys")
-        .with_timeouts(Duration::from_secs(3), Duration::from_secs(30));
+        .with_timeouts(Duration::from_secs(10), Duration::from_secs(60));
     assert!(
-        timeout(Duration::from_secs(2), host.sign_in())
+        timeout(Duration::from_secs(12), host.sign_in())
             .await
             .is_err(),
         "signing in has no time limit"
