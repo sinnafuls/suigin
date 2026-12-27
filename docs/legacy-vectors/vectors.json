@@ -1,0 +1,30 @@
+{
+  "algorithm": "argon2i13",
+  "opslimit": 6,
+  "memlimit_bytes": 134217728,
+  "libsodium": "1.0.11",
+  "vectors": [
+    {
+      "file": "password1.AccountData.json",
+      "password": "test1234",
+      "sha512_prehash_hex": "2bbe0c48b91a7d1b8a6753a8b9cbe1db16b84379f3f91fe115621284df7a48f1cd71e9beb90ea614c7bd924250aa9e446a866725e685a65df5d139a5cd180dc9",
+      "salt_hex": "dabf8ecc889b2f8b47b4d1e613cf726f",
+      "nonce_hex": "88a5fb2463ada49e1cd71547674202921c3d6d0b966c42a0",
+      "argon2i13_key_hex": "921a2a0481c2bb89c6a2923f626b17ec48a943d8ce107e6a37cd7aa3bf1e5903",
+      "plaintext_file": "plain.AccountData.json",
+      "file_length": 757,
+      "plaintext_length": 637
+    },
+    {
+      "file": "password2.AccountData.json",
+      "password": "pässwörd-✓ 密码",
+      "sha512_prehash_hex": "12f89b2842ac9cfe1d51fc15b5e151f89868bc1235c31a8898679b92c12e226534b8e34c93f3e012c51c41bc75eee09554dfbce17581f48fd27ee75990e5884f",
+      "salt_hex": "443ba99f7322c822239f161a16ed7576",
+      "nonce_hex": "8640c1ce49302467f35fd15c39731c649d696d80b315a10b",
+      "argon2i13_key_hex": "37a792c0b080f9e0f6e898c6abb8ff66f79e0f67ec5bdf6aa816e17a1312483a",
+      "plaintext_file": "plain.AccountData.json",
+      "file_length": 757,
+      "plaintext_length": 637
+    }
+  ]
+}

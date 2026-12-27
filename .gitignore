@@ -1,0 +1,7 @@
+/target
+/ref/
+/tmp/
+/.azazel/
+*.log
+AccountData.json
+RAMSettings.ini

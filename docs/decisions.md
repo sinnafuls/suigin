@@ -1,0 +1,67 @@
+# Decisions
+
+Newest last. Each entry says who decided and why.
+
+## D1. Local git repository, no remote (lead, 2026-12-27)
+
+`git init` on `main`, with local commits and one worktree per writing agent, as
+the brief requires. Nothing is pushed without the owner's approval. `ref/` holds
+the original source, is read-only and is git-ignored.
+
+## D2. Multi-instance is built, opt-in (owner, 2026-12-27)
+
+The owner chose this after seeing the evidence in `docs/platform.md` section 1.
+
+- Off by default.
+- Hold the named object from our own process only. Never close handles inside
+  Roblox, patch the client, inject code or read its memory.
+- If Roblox (including its tray process) already holds the name, tell the user
+  to close it. Do not kill it or take it over.
+- Turning it on shows a risk notice that quotes the DevForum posts of
+  2025-07-30: "Multi-instance is considered an exploit, but we don't ban for it
+  (this doesn't mean that won't change in the future)." The notice says we have
+  not confirmed that the poster is Roblox staff.
+- `UNVERIFIED LIVE` until the owner reports the manual test. Sources disagree on
+  whether it works on current builds. If it fails, it is marked unsupported.
+
+- Working tools disagree on which name to hold (mutex only, event only, or
+  both), so the choice is a setting with three values. The app records, per
+  Roblox build, whether two clients stayed up. Default: event name only, until
+  the manual test says otherwise.
+- The error 773 workaround (keeping `RobloxCookies.dat` open so clients cannot
+  overwrite it) is a separate option, off by default. We never read, move or
+  edit that file.
+- The two multi-instance repos in `ref/` have no licence file: facts only, no
+  copied code.
+
+## D3. Old FPS flag is not ported (lead, 2026-12-27)
+
+`DFIntTaskSchedulerTargetFps` is reported dead by RoALT, a third-party source.
+The FPS cap uses `FramerateCap` in `GlobalBasicSettings_13.xml`. All clients
+share that file, so launches with different caps must be serialised.
+
+## D4. Further features not ported (lead, 2026-12-27)
+
+Proposed by the recon pass, on top of the brief's exclusions. Easy to reverse.
+
+- V15 account dump: writes cookies and passwords in clear text.
+- J10 "old join method": never worked in the repo source (defect 9). Direct
+  start of the client replaces it.
+- B05 Chromium/CefSharp choice: WebView2 replaces both.
+- P10 help, Discord and donate links: they belong to the original project. The
+  README and About page credit and link it instead.
+
+## D5. Legacy import details (lead, 2026-12-27)
+
+- Password files use Argon2i v1.3 (t=6, m=128 MiB, p=1) over SHA-512 of the
+  UTF-8 password. The new vault uses Argon2id; the two must not share code paths.
+- 3.7.2 may store data outside its exe folder, so import always offers a file
+  picker as well as the known locations.
+- Remembered `Prompts` answers are never imported.
+
+## D6. Extra crate `ram-engine` (lead, 2026-12-27)
+
+The brief lists nine crates. The GUI, CLI and local API all need the same
+orchestration (launch queue wiring, sessions, health checks, saving rotated
+cookies). Putting that in `ram-app` would make the CLI depend on the GUI, so it
+lives in `ram-engine`, owned by the lead.
