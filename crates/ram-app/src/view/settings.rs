@@ -439,7 +439,7 @@ fn backups(app: &mut App, ui: &mut Ui) {
 fn password(app: &mut App, ui: &mut Ui) {
     widgets::hint(
         ui,
-        "Backups made before the change keep their old protection.",
+        "Your backups change with it. You are told if one could not be changed.",
     );
     ui.add_space(8.0);
     ui.set_max_width(420.0);

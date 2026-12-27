@@ -7,21 +7,26 @@
 //! source 1 (DPAPI):    blob length u32 | DPAPI blob of the data key
 //! source 2 (password): salt [16] | Argon2id m KiB u32 | t u32 | p u32
 //! nonce [24] | XChaCha20-Poly1305 ciphertext and tag
+//! SHA-256 of everything above [32]      (since version 2)
 //! ```
 //!
-//! Everything before the ciphertext is authenticated as associated data.
+//! Everything before the ciphertext is authenticated as associated data. The
+//! checksum only tells damage apart from a wrong key: version 1 has none, so
+//! there a changed or cut file can look like the wrong password or user.
 
 use argon2::{Algorithm, Argon2, Block, Params, Version};
 use chacha20poly1305::aead::{Aead, AeadInPlace, KeyInit, Payload};
 use chacha20poly1305::{Key, XChaCha20Poly1305, XNonce};
 use ram_core::VaultError;
 use ram_core::traits::VaultKey;
+use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::win;
 
 const MAGIC: &[u8; 8] = b"RAMVAULT";
-const VERSION: u16 = 1;
+const VERSION: u16 = 2;
+const CHECKSUM: usize = 32;
 const SOURCE_DPAPI: u8 = 1;
 const SOURCE_PASSWORD: u8 = 2;
 const MAX_BLOB: usize = 64 * 1024;
@@ -80,7 +85,15 @@ fn parse(file: &[u8]) -> Result<Header<'_>, VaultError> {
         return Err(VaultError::Corrupt("not an account file"));
     }
     match u16::from_le_bytes(array(&mut rest)?) {
-        VERSION => {}
+        1 => {}
+        VERSION => {
+            let (checked, sum) = file.split_last_chunk::<CHECKSUM>().ok_or_else(truncated)?;
+            if Sha256::digest(checked).as_slice() != sum {
+                return Err(VaultError::Corrupt("the file is damaged or cut short"));
+            }
+            let end = rest.len().checked_sub(CHECKSUM).ok_or_else(truncated)?;
+            rest = &rest[..end];
+        }
         0 => return Err(VaultError::Corrupt("unknown version")),
         found => return Err(VaultError::TooNew { found }),
     }
@@ -109,10 +122,12 @@ fn parse(file: &[u8]) -> Result<Header<'_>, VaultError> {
         _ => return Err(VaultError::Corrupt("unknown key source")),
     };
     let nonce = array(&mut rest)?;
+    // `rest` stops before the checksum, so its end is not the end of `file`.
+    let start = rest.as_ptr() as usize - file.as_ptr() as usize;
     Ok(Header {
         source,
         nonce,
-        aad: &file[..file.len() - rest.len()],
+        aad: &file[..start],
         body: rest,
     })
 }
@@ -188,6 +203,8 @@ pub(crate) fn seal(
         .map_err(|_| VaultError::Corrupt("too much data to encrypt"))?;
     file.extend_from_slice(&plain);
     file.extend_from_slice(&tag);
+    let sum = Sha256::digest(&file);
+    file.extend_from_slice(&sum);
     Ok((file, data_key))
 }
 

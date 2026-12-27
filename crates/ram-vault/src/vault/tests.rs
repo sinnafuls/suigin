@@ -5,8 +5,11 @@ use std::time::Instant;
 use proptest::prelude::*;
 use ram_core::settings::{FavouriteGame, RecentGame, Session, SessionEntry};
 use ram_core::{Account, AccountRecord, JoinTarget, PlaceId, PrivateCode};
+use sha2::Digest;
 
 use super::*;
+
+mod recovery;
 
 fn vault(dir: &Path) -> FileVault {
     FileVault {
@@ -111,7 +114,8 @@ fn every_save_uses_a_fresh_nonce() {
             vault.save(&data, &key).unwrap();
             let file = fs::read(dir.path().join(LIVE)).unwrap();
             let body = disk::encode(&data).unwrap().len() + 16;
-            file[file.len() - body - 24..file.len() - body].to_vec()
+            let end = file.len() - 32;
+            file[end - body - 24..end - body].to_vec()
         };
         assert_ne!(nonce(), nonce());
     }
@@ -183,6 +187,10 @@ fn hostile_key_settings_are_refused_before_any_work() {
     for offset in [27, 31, 35] {
         let mut bad = good.clone();
         bad[offset..offset + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        // A hostile file can carry a checksum that matches.
+        let end = bad.len() - 32;
+        let sum = sha2::Sha256::digest(&bad[..end]);
+        bad[end..].copy_from_slice(&sum);
         fs::write(&path, &bad).unwrap();
         assert!(matches!(
             vault.open(&key),
@@ -199,10 +207,10 @@ fn a_newer_file_is_neither_read_nor_overwritten() {
     vault.save(&sample("one"), &key).unwrap();
     let path = dir.path().join(LIVE);
     let mut newer = fs::read(&path).unwrap();
-    newer[8] = 2;
+    newer[8] = 3;
     fs::write(&path, &newer).unwrap();
     for result in [vault.open(&key).map(drop), vault.save(&sample("two"), &key)] {
-        assert!(matches!(result, Err(VaultError::TooNew { found: 2 })));
+        assert!(matches!(result, Err(VaultError::TooNew { found: 3 })));
     }
     assert_eq!(fs::read(&path).unwrap(), newer);
 }

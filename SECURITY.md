@@ -44,8 +44,9 @@ Neither choice protects against:
 - your own copies of a cookie, for example on the clipboard;
 - the one-time ticket in the command line or launch link that starts a Roblox client, which other programs you run
   can see;
-- old data: the last 10 versions are kept in `backups`. A removed account stays in them until they are rotated out,
-  and changing the vault password leaves older backups under the old one.
+- old data: the last 10 versions are kept in `backups`. A removed account stays in them until they are rotated out.
+  Changing the vault password changes the backups too, and Suigin names any it could not change. Files set aside
+  when recovering from a damaged vault keep their old protection until you delete them.
 
 A file imported from the original Roblox Account Manager is never changed. It stays on disk with whatever protection
 it had; delete it yourself when you no longer need it.

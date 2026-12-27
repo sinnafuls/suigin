@@ -29,7 +29,9 @@ type ApiResult<T> = Result<T, ApiError>;
 /// Told when Roblox replaces an account's cookie on any response. The new value
 /// must be saved at once, because the old one may already be dead.
 pub trait CookieSink: Send + Sync {
-    fn cookie_rotated(&self, account: AccountId, cookie: SecretString);
+    /// `sent` is the cookie of the request whose reply brought the new one. A
+    /// reply that arrives after a newer sign-in must not replace it.
+    fn cookie_rotated(&self, account: AccountId, sent: &SecretString, cookie: SecretString);
 }
 
 #[async_trait]
@@ -187,6 +189,21 @@ pub trait Vault: Send + Sync {
     fn backups(&self) -> Result<Vec<Backup>, VaultError>;
     /// Reads a backup without changing the live file.
     fn open_backup(&self, name: &str, key: &VaultKey) -> Result<VaultData, VaultError>;
+    /// Makes a backup the live file. A live file that is there is moved aside
+    /// under a new name, never deleted, and no backup is pushed out.
+    fn recover(&self, _name: &str, _key: &VaultKey) -> Result<(), VaultError> {
+        Err(std::io::Error::from(std::io::ErrorKind::Unsupported).into())
+    }
+    /// Moves the live file and all backups out of the way, deleting nothing, so
+    /// that the next start is a first run.
+    fn set_aside(&self) -> Result<(), VaultError> {
+        Err(std::io::Error::from(std::io::ErrorKind::Unsupported).into())
+    }
+    /// Seals every backup under `new`, keeping names and order. Returns the
+    /// names of those left as they were.
+    fn reseal_backups(&self, _old: &VaultKey, _new: &VaultKey) -> Result<Vec<String>, VaultError> {
+        Ok(self.backups()?.into_iter().map(|b| b.name).collect())
+    }
 }
 
 /// What an import would bring in. Nothing is saved until the user agrees.
