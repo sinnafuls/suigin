@@ -1316,7 +1316,13 @@ dependencies = [
 name = "ram-watch"
 version = "0.1.0"
 dependencies = [
+ "proptest",
  "ram-core",
+ "regex",
+ "tempfile",
+ "time",
+ "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
