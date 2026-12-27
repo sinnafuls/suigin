@@ -28,6 +28,7 @@ use crate::background::{Background, update};
 use crate::dialog::{CookieEntry, Dialog, Gate, Import, ImportStep, Restore, Risk};
 use crate::draft::Draft;
 use crate::launch::{LaunchForm, Mode, fields_of, game_target, user_target};
+use crate::services::Services;
 pub(crate) use crate::view::Page;
 use crate::view::{GameTab, Games, Running, Sessions, Tools};
 use crate::widgets::Face;
@@ -73,21 +74,29 @@ pub(crate) enum Phase {
 pub(crate) enum Tab {
     #[default]
     General,
+    Launching,
     MultiInstance,
+    Watcher,
+    Notifications,
     LocalApi,
     Themes,
     Backups,
     Password,
+    About,
 }
 
 impl Tab {
-    pub const ALL: [(Self, &'static str); 6] = [
+    pub const ALL: [(Self, &'static str); 10] = [
         (Self::General, "General"),
+        (Self::Launching, "Launching"),
         (Self::MultiInstance, "Multi-instance"),
+        (Self::Watcher, "Watcher"),
+        (Self::Notifications, "Notifications"),
         (Self::LocalApi, "Local API"),
         (Self::Themes, "Themes"),
         (Self::Backups, "Backups"),
         (Self::Password, "Password"),
+        (Self::About, "About"),
     ];
 }
 
@@ -103,6 +112,8 @@ pub(crate) enum NoticeAction {
     /// Opens the multi-instance settings.
     MultiInstance,
     SignIn(AccountId),
+    /// Opens About, where an update is offered.
+    Update,
 }
 
 pub(crate) struct Notice {
@@ -125,6 +136,7 @@ pub(crate) struct App {
     pub background: Background,
     pub platform: Platform,
     pub probe: Option<Box<dyn Probe>>,
+    pub services: Services,
 
     pub phase: Phase,
     pub page: Page,
@@ -234,6 +246,7 @@ impl App {
             background,
             platform,
             probe: None,
+            services: Services::default(),
             phase: Phase::Checking,
             page: Page::Accounts,
             settings_tab: Tab::General,
@@ -316,7 +329,12 @@ impl App {
         self.act_notice(severity, text, None);
     }
 
-    fn act_notice(&mut self, severity: Severity, text: Explanation, action: Option<NoticeAction>) {
+    pub(crate) fn act_notice(
+        &mut self,
+        severity: Severity,
+        text: Explanation,
+        action: Option<NoticeAction>,
+    ) {
         self.notices.retain(|n| n.text != text);
         self.notices.push(Notice {
             severity,
@@ -456,6 +474,7 @@ impl App {
         self.load_running();
         self.load_sessions();
         self.time_presence();
+        self.sync_services();
     }
 
     fn time_presence(&mut self) {
@@ -1113,6 +1132,7 @@ impl App {
         self.theme_draft = None;
         self.new_key = Gate::default();
         self.editing = self.settings.clone();
+        self.reset_service_page();
         if page == Page::Settings && self.settings_tab == Tab::Backups {
             self.backups = None;
             self.load_backups();
@@ -1126,6 +1146,9 @@ impl App {
 
     /// Saves what the settings pages changed.
     pub fn commit_settings(&mut self) {
+        // An empty title would match no window and so close every client.
+        let title = &mut self.editing.watch.close_unless_title;
+        title.take_if(|title| title.trim().is_empty());
         if self.editing == self.settings {
             return;
         }
@@ -1377,6 +1400,10 @@ impl App {
                     }
                 }
             }
+            Scene::Launching => self.open_settings(Tab::Launching),
+            Scene::Watcher => self.open_settings(Tab::Watcher),
+            Scene::Notifications => self.open_settings(Tab::Notifications),
+            Scene::About => self.open_settings(Tab::About),
         }
     }
 }

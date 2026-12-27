@@ -340,7 +340,7 @@ struct Demo {
     zoom: Option<f32>,
 }
 
-const SCENES: [(Scene, &str); 30] = [
+const SCENES: [(Scene, &str); 34] = [
     (Scene::Accounts, "accounts"),
     (Scene::Details, "details"),
     (Scene::Menu, "menu"),
@@ -371,6 +371,10 @@ const SCENES: [(Scene, &str); 30] = [
     (Scene::GameFind, "games-find"),
     (Scene::Tools, "tools"),
     (Scene::ToolsPassword, "tools-password"),
+    (Scene::Launching, "settings-launching"),
+    (Scene::Watcher, "settings-watcher"),
+    (Scene::Notifications, "settings-notifications"),
+    (Scene::About, "settings-about"),
 ];
 
 /// Frames measured while scrolling.

@@ -8,6 +8,7 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 
 use ram_api::{Endpoints, RobloxClient};
+use ram_app::{Exit, Host};
 use ram_core::Explain;
 use ram_core::settings::LaunchSettings;
 use ram_engine::{ClientParts, Engine, Store};
@@ -33,16 +34,26 @@ fn main() -> ExitCode {
 }
 
 fn start() -> Result<(), String> {
+    let exe = std::env::current_exe()
+        .map_err(|error| format!("Windows did not say where the app is: {error}"))?;
+    // A second start shows the window that is already open.
+    let Some(instance) = ram_app::claim() else {
+        return Ok(());
+    };
     let local = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .ok_or("Windows did not say where app data is kept (LOCALAPPDATA is not set).")?;
     let folder = local.join("suigin");
     // Without a log the app still works.
     let _ = log_to(&folder.join("logs"));
+    // Finishes or undoes an update that was interrupted.
+    if let Err(error) = ram_update::recover(&exe) {
+        tracing::warn!(%error, "an earlier update could not be tidied up");
+    }
 
     let runtime = tokio::runtime::Runtime::new()
         .map_err(|error| format!("Windows could not start the background threads: {error}"))?;
-    let store = Store::new(Arc::new(FileVault::new(folder)));
+    let store = Store::new(Arc::new(FileVault::new(folder.clone())));
     let api = RobloxClient::new(Endpoints::default(), store.clone())
         .map_err(|error| error.explain().message)?;
     let parts = ClientParts {
@@ -55,8 +66,21 @@ fn start() -> Result<(), String> {
         let _inside = runtime.enter();
         Engine::with_clients(store, Arc::new(api), Arc::new(LegacyFiles::new()), parts)
     };
-    ram_app::run(engine, runtime.handle().clone())
-        .map_err(|error| format!("The window could not be opened: {error}"))
+    let host = Host {
+        data_folder: folder,
+        exe: exe.clone(),
+    };
+    let exit = ram_app::run(engine, runtime.handle().clone(), host)
+        .map_err(|error| format!("The window could not be opened: {error}"))?;
+    if exit == Exit::Restart {
+        // Ends the background tasks, which lets go of the account file.
+        drop(runtime);
+        drop(instance);
+        std::process::Command::new(&exe).spawn().map_err(|error| {
+            format!("The update is installed, but Suigin could not restart: {error}")
+        })?;
+    }
+    Ok(())
 }
 
 /// Logs to `app.log`, keeping the log of the previous run beside it.

@@ -10,6 +10,7 @@ mod launch;
 mod quick_login;
 #[cfg(test)]
 mod screen_tests;
+mod services;
 #[cfg(test)]
 mod tests;
 mod theme;
@@ -18,12 +19,16 @@ mod widgets;
 mod win;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use eframe::egui;
 use ram_engine::Engine;
 use tokio::runtime::Handle;
 
 use crate::app::{App, Platform};
+
+pub use crate::services::Host;
+pub use crate::services::instance::{Instance, claim};
 
 /// One drawn frame, for measuring.
 #[derive(Clone, Copy, Debug)]
@@ -88,6 +93,10 @@ pub enum Scene {
     GameFind,
     Tools,
     ToolsPassword,
+    Launching,
+    Watcher,
+    Notifications,
+    About,
 }
 
 /// Lets a measuring tool watch and drive the window. See `examples/demo.rs`.
@@ -96,16 +105,41 @@ pub trait Probe {
     fn screenshot(&mut self, size: [usize; 2], rgba: &[u8]);
 }
 
-/// Opens the window and returns when the user closes it. Call on the main
-/// thread. `engine` must have been created on `runtime`.
-pub fn run(engine: Arc<Engine>, runtime: Handle) -> eframe::Result {
-    run_with(engine, runtime, None)
+/// What the caller has to do after the window closed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Exit {
+    Quit,
+    /// An update replaced the program: start it again.
+    Restart,
 }
 
-/// [`run`] with a [`Probe`] attached.
+/// Opens the window, with the tray, notifications, local API and updates of the
+/// real app, and returns when the user closes it. Call on the main thread.
+/// `engine` must have been created on `runtime`.
+pub fn run(engine: Arc<Engine>, runtime: Handle, host: Host) -> eframe::Result<Exit> {
+    let restart = Arc::new(AtomicBool::new(false));
+    open(engine, runtime, Some((host, Arc::clone(&restart))), None)?;
+    Ok(if restart.load(Ordering::SeqCst) {
+        Exit::Restart
+    } else {
+        Exit::Quit
+    })
+}
+
+/// The window alone, without services that reach outside it, and with a
+/// [`Probe`] attached. For measuring tools.
 pub fn run_with(
     engine: Arc<Engine>,
     runtime: Handle,
+    probe: Option<Box<dyn Probe>>,
+) -> eframe::Result {
+    open(engine, runtime, None, probe)
+}
+
+fn open(
+    engine: Arc<Engine>,
+    runtime: Handle,
+    real: Option<(Host, Arc<AtomicBool>)>,
     probe: Option<Box<dyn Probe>>,
 ) -> eframe::Result {
     let mut viewport = egui::ViewportBuilder::default()
@@ -132,6 +166,10 @@ pub fn run_with(
             app.frame = win::Frame::install(creation, &creation.egui_ctx);
             app.attach(&creation.egui_ctx);
             app.probe = probe;
+            if let Some((host, restart)) = real {
+                app.services.restart = restart;
+                app.start_services(host);
+            }
             Ok(Box::new(app))
         }),
     )
