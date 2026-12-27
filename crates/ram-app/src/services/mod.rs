@@ -1,0 +1,638 @@
+//! What runs behind the window: the local API, updates, notifications, the
+//! tray icon, hotkeys and starting with Windows. Each follows the settings.
+//!
+//! A [`Services`] without parts, as tests and the demo have it, does nothing.
+
+mod api;
+mod autostart;
+mod hotkeys;
+pub(crate) mod instance;
+mod notify;
+pub(crate) mod shell;
+mod update;
+
+#[cfg(test)]
+mod tests;
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use eframe::egui;
+use ram_core::{Explain, Explanation, SecretString, Severity};
+use ram_engine::Notifier;
+use ram_update::Installed;
+use time::OffsetDateTime;
+use tokio::task::JoinHandle;
+use uuid::Uuid;
+
+pub(crate) use api::{ApiServer, ApiStatus, CookieRead};
+pub(crate) use update::{Found, Source};
+
+use self::autostart::Autostart;
+use self::shell::{Desktop, DesktopEvent, Tray};
+use crate::app::{App, NoticeAction, Phase, Tab};
+use crate::background::update as apply;
+use crate::dialog::SecretInput;
+
+/// Where the real app lives, which the services need.
+#[derive(Clone, Debug)]
+pub struct Host {
+    /// Suigin's data folder.
+    pub data_folder: PathBuf,
+    /// The running program.
+    pub exe: PathBuf,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum UpdateState {
+    #[default]
+    Idle,
+    Checking,
+    UpToDate,
+    Available {
+        version: String,
+        notes: String,
+    },
+    Installing,
+    Installed,
+    Failed(Explanation),
+}
+
+/// What the Local API, Notifications and Launching pages remember.
+#[derive(Default)]
+pub(crate) struct PageState {
+    /// The token, while the user asked to see it.
+    pub token: Option<SecretString>,
+    pub has_token: bool,
+    /// The address being typed.
+    pub webhook: SecretInput,
+    pub has_webhook: bool,
+    pub webhook_error: Option<Explanation>,
+    /// `None` while the log is read.
+    pub cookie_reads: Option<Vec<CookieRead>>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Window {
+    #[default]
+    Shown,
+    /// Minimised into the tray.
+    Hidden,
+    /// Asked back, but Windows still reports it minimised.
+    Restoring,
+}
+
+pub(crate) type CopySecret = Arc<dyn Fn(SecretString) -> bool + Send + Sync>;
+pub(crate) type PickFile = Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>;
+
+#[derive(Default)]
+pub(crate) struct Services {
+    pub desktop: Option<Arc<dyn Desktop>>,
+    pub notifier: Option<Arc<dyn Notifier>>,
+    pub autostart: Option<(Arc<dyn Autostart>, PathBuf)>,
+    pub api: Option<ApiServer>,
+    pub updates: Option<Arc<dyn Source>>,
+    /// Puts a secret on the clipboard, kept out of its history.
+    pub copy: Option<CopySecret>,
+    /// Chooses a client settings file. Blocks until the user is done.
+    pub pick_file: Option<PickFile>,
+    pub data_folder: Option<PathBuf>,
+    /// Start the program again after it closed.
+    pub restart: Arc<AtomicBool>,
+
+    pub api_status: ApiStatus,
+    pub update: UpdateState,
+    pub page: PageState,
+
+    autostart_wanted: Arc<Mutex<bool>>,
+    autostart_applied: Option<bool>,
+    update_timer: Option<JoinHandle<()>>,
+    sessions: Vec<(Uuid, String)>,
+    /// The hotkeys as last registered.
+    hotkeys: Vec<(Uuid, String)>,
+    tray: Option<Tray>,
+    window: Window,
+    show_wanted: bool,
+    exit_wanted: bool,
+}
+
+impl Drop for Services {
+    fn drop(&mut self) {
+        if let Some(timer) = self.update_timer.take() {
+            timer.abort();
+        }
+        if let Some(desktop) = &self.desktop {
+            desktop.shutdown();
+        }
+    }
+}
+
+const ONE_HOUR: Duration = Duration::from_secs(60 * 60);
+const TEST_TEXT: &str = "This is a test notification.";
+
+fn explanation(message: &str, next_step: &str) -> Explanation {
+    Explanation {
+        message: message.to_owned(),
+        next_step: next_step.to_owned(),
+    }
+}
+
+/// A hotkey or the tray asked for a session. On the UI thread.
+fn start_session_from_outside(app: &mut App, id: Uuid) {
+    let engine = Arc::clone(&app.engine);
+    app.background.read(async move {
+        let started = engine.start_session(id);
+        apply(move |app| {
+            if let Err(error) = started {
+                app.report(&error);
+            }
+        })
+    });
+}
+
+impl App {
+    /// Connects the real services. Call once, after [`App::attach`].
+    pub fn start_services(&mut self, host: Host) {
+        let desktop = shell::Windows::start().map(|d| Arc::new(d) as Arc<dyn Desktop>);
+        if let Some(desktop) = &desktop {
+            let poster = self.background.poster.clone();
+            desktop.listen(Box::new(move |event| {
+                poster.post(apply(move |app| app.on_desktop(event)));
+            }));
+            let notifier = Arc::new(notify::Outside::new(Arc::clone(desktop)));
+            let _inside = self.background.runtime.enter();
+            self.engine.notify_with(notifier.clone());
+            self.services.notifier = Some(notifier);
+        }
+        self.services.desktop = desktop;
+
+        let poster = self.background.poster.clone();
+        self.services.api = Some(ApiServer::new(
+            Arc::clone(&self.engine),
+            &self.background.runtime,
+            host.data_folder.join("logs").join("api-audit.log"),
+            move |status| {
+                poster.post(apply(move |app| app.on_api_status(status)));
+            },
+        ));
+        self.services.updates =
+            update::Signed::new(host.exe.clone()).map(|s| Arc::new(s) as Arc<dyn Source>);
+        self.services.autostart = Some((Arc::new(autostart::RunKey::user()), host.exe));
+        self.services.data_folder = Some(host.data_folder);
+        self.services.copy = Some(Arc::new(|secret| {
+            use arboard::SetExtWindows;
+            arboard::Clipboard::new()
+                .and_then(|mut clipboard| {
+                    clipboard
+                        .set()
+                        .exclude_from_cloud()
+                        .exclude_from_history()
+                        .exclude_from_monitoring()
+                        .text(secret.expose())
+                })
+                .is_ok()
+        }));
+        self.services.pick_file = Some(Arc::new(|| {
+            rfd::FileDialog::new()
+                .set_title("Choose a client settings file")
+                .add_filter("Client settings", &["json"])
+                .pick_file()
+        }));
+    }
+
+    /// Brings every service in line with the saved settings.
+    pub fn sync_services(&mut self) {
+        // A change on its way to the engine is not there yet.
+        if self.background.writing.load(Ordering::SeqCst) != 0 {
+            return;
+        }
+        // Fails while the vault is locked.
+        let Ok(sessions) = self.engine.sessions() else {
+            return;
+        };
+        self.services.page.has_webhook = self.engine.has_discord_webhook().unwrap_or(false);
+        self.services.page.has_token = matches!(self.engine.api_token(), Ok(Some(_)));
+        if let Some(api) = &self.services.api {
+            let settings = &self.settings.api;
+            api.set(settings.enabled.then_some(settings.port));
+        }
+        self.sync_autostart();
+        self.sync_update_timer();
+        self.services.sessions = sessions
+            .iter()
+            .map(|session| (session.id, session.name.clone()))
+            .collect();
+        let hotkeys: Vec<(Uuid, String)> = sessions
+            .into_iter()
+            .filter_map(|session| Some((session.id, session.hotkey?)))
+            .filter(|(_, text)| !text.is_empty())
+            .collect();
+        if self.services.hotkeys != hotkeys {
+            self.register(hotkeys);
+        }
+    }
+
+    fn register(&mut self, hotkeys: Vec<(Uuid, String)>) {
+        let Some(desktop) = self.services.desktop.clone() else {
+            return;
+        };
+        self.services.hotkeys = hotkeys;
+        let mut keys = Vec::new();
+        let mut unreadable = Vec::new();
+        for (session, text) in &self.services.hotkeys {
+            match hotkeys::parse(text) {
+                Some(key) => keys.push((*session, key)),
+                None => unreadable.push(*session),
+            }
+        }
+        desktop.hotkeys(keys);
+        self.refused(&unreadable);
+    }
+
+    fn refused(&mut self, sessions: &[Uuid]) {
+        for id in sessions {
+            let name = self.services.sessions.iter().find(|s| s.0 == *id);
+            let text = self.services.hotkeys.iter().find(|s| s.0 == *id);
+            let (Some((_, name)), Some((_, text))) = (name, text) else {
+                continue;
+            };
+            let message = format!("The hotkey {text} of session {name} does not work.");
+            self.warn(
+                message,
+                "Another program may use it. Choose a different one for the session.",
+            );
+        }
+    }
+
+    fn sync_autostart(&mut self) {
+        let wanted = self.settings.general.start_with_windows;
+        let Some((autostart, exe)) = &self.services.autostart else {
+            return;
+        };
+        if self.services.autostart_applied == Some(wanted) {
+            return;
+        }
+        self.services.autostart_applied = Some(wanted);
+        let (autostart, exe) = (Arc::clone(autostart), exe.clone());
+        let latest = Arc::clone(&self.services.autostart_wanted);
+        *latest.lock().unwrap_or_else(PoisonError::into_inner) = wanted;
+        self.background.read(async move {
+            let done = tokio::task::spawn_blocking(move || {
+                // Under the lock and reading the latest wish, so that quick
+                // switching cannot end on an older one.
+                let wanted = latest.lock().unwrap_or_else(PoisonError::into_inner);
+                autostart::apply(&*autostart, *wanted, &exe)
+            })
+            .await;
+            apply(move |app| {
+                if let Ok(Err(error)) = done {
+                    app.services.autostart_applied = None;
+                    app.warn(
+                        format!("Start with Windows could not be changed: {error}."),
+                        "Check the startup apps in Windows settings, then try the switch again.",
+                    );
+                }
+            })
+        });
+    }
+
+    fn sync_update_timer(&mut self) {
+        let wanted = self.services.updates.is_some() && self.settings.general.check_for_updates;
+        if wanted == self.services.update_timer.is_some() {
+            return;
+        }
+        if let Some(timer) = self.services.update_timer.take() {
+            timer.abort();
+            return;
+        }
+        let poster = self.background.poster.clone();
+        self.services.update_timer = Some(self.background.runtime.spawn(async move {
+            loop {
+                poster.post(apply(|app| app.check_for_updates(false)));
+                tokio::time::sleep(ONE_HOUR).await;
+            }
+        }));
+    }
+
+    /// `asked` is the button; otherwise at most once a day, and without the
+    /// version the user skipped.
+    pub fn check_for_updates(&mut self, asked: bool) {
+        let Some(source) = self.services.updates.clone() else {
+            return;
+        };
+        if matches!(
+            self.services.update,
+            UpdateState::Checking | UpdateState::Installing | UpdateState::Installed
+        ) {
+            return;
+        }
+        let skipped = (!asked)
+            .then(|| self.settings.general.skipped_version.clone())
+            .flatten();
+        let stamp = (!asked)
+            .then(|| self.services.data_folder.clone())
+            .flatten()
+            .map(|folder| folder.join("update-check"));
+        if asked {
+            self.services.update = UpdateState::Checking;
+        }
+        self.background.read(async move {
+            if let Some(stamp) = stamp {
+                let now = OffsetDateTime::now_utc();
+                let due = tokio::task::spawn_blocking(move || update::due(&stamp, now)).await;
+                if !matches!(due, Ok(true)) {
+                    return apply(|_| {});
+                }
+            }
+            let found = source.check(skipped).await;
+            apply(move |app| match found {
+                Ok(Found::Nothing) => app.services.update = UpdateState::UpToDate,
+                Ok(Found::Offer { version, notes }) => {
+                    if !asked {
+                        let text = explanation(
+                            &format!("Suigin {version} is available."),
+                            "Nothing is installed until you press Install.",
+                        );
+                        app.act_notice(Severity::Info, text, Some(NoticeAction::Update));
+                    }
+                    app.services.update = UpdateState::Available { version, notes };
+                }
+                Err(why) => app.services.update = UpdateState::Failed(why),
+            })
+        });
+    }
+
+    pub fn install_update(&mut self) {
+        let Some(source) = self.services.updates.clone() else {
+            return;
+        };
+        if !matches!(self.services.update, UpdateState::Available { .. }) {
+            return;
+        }
+        self.services.update = UpdateState::Installing;
+        self.background.read(async move {
+            let done = source.install().await;
+            apply(move |app| match done {
+                // The installer starts the app again itself.
+                Ok(Installed::InstallerStarted) => {
+                    app.services.update = UpdateState::Installed;
+                    app.start_exit();
+                }
+                Ok(Installed::RestartNeeded) => {
+                    app.services.update = UpdateState::Installed;
+                    app.restart();
+                }
+                Err(why) => app.services.update = UpdateState::Failed(why),
+            })
+        });
+    }
+
+    /// Saves, closes and starts again.
+    pub fn restart(&mut self) {
+        self.services.restart.store(true, Ordering::SeqCst);
+        self.start_exit();
+    }
+
+    pub fn skip_update(&mut self) {
+        let UpdateState::Available { version, .. } = &self.services.update else {
+            return;
+        };
+        self.editing.general.skipped_version = Some(version.clone());
+        self.services.update = UpdateState::Idle;
+        self.notices
+            .retain(|n| n.action != Some(NoticeAction::Update));
+        self.commit_settings();
+    }
+
+    // -------------------------------------------------------------- desktop
+
+    pub fn on_desktop(&mut self, event: DesktopEvent) {
+        match event {
+            DesktopEvent::Show => self.services.show_wanted = true,
+            DesktopEvent::Exit => {
+                // Shown, so that saving and any trouble with it are seen.
+                self.services.show_wanted = true;
+                self.services.exit_wanted = true;
+            }
+            DesktopEvent::Start(session) => start_session_from_outside(self, session),
+            DesktopEvent::Refused(sessions) => self.refused(&sessions),
+        }
+    }
+
+    /// Every frame: keeps the tray and the window in step.
+    pub fn tick_services(&mut self, ctx: &egui::Context) {
+        let Some(desktop) = &self.services.desktop else {
+            return;
+        };
+        let tray_on = self.settings.general.minimise_to_tray && matches!(self.phase, Phase::Open);
+        let tray = tray_on.then(|| Tray {
+            sessions: self.services.sessions.clone(),
+            running: self.engine.instances().map_or(0, |all| all.len()),
+        });
+        if self.services.tray != tray {
+            desktop.tray(tray.clone());
+            self.services.tray = tray;
+        }
+        let minimised = ctx.input(|i| i.viewport().minimized) == Some(true);
+        let show = std::mem::take(&mut self.services.show_wanted)
+            || (self.services.window == Window::Hidden && !tray_on);
+        if show {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            self.services.window = Window::Restoring;
+            ctx.request_repaint();
+        } else if !minimised {
+            self.services.window = Window::Shown;
+        } else if tray_on && self.services.window == Window::Shown {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            self.services.window = Window::Hidden;
+        }
+        if std::mem::take(&mut self.services.exit_wanted) {
+            // The close button's path, which saves first.
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    // -------------------------------------------------------------- the pages
+
+    /// A settings page was opened or left.
+    pub fn reset_service_page(&mut self) {
+        self.services.page.token = None;
+        self.services.page.webhook.clear();
+        self.services.page.webhook_error = None;
+        self.services.page.cookie_reads = None;
+        if self.settings_tab == Tab::LocalApi {
+            self.load_cookie_reads();
+        }
+    }
+
+    fn load_cookie_reads(&mut self) {
+        let Some(folder) = &self.services.data_folder else {
+            self.services.page.cookie_reads = Some(Vec::new());
+            return;
+        };
+        let log = folder.join("logs").join("api-audit.log");
+        self.background.read(async move {
+            let read = tokio::task::spawn_blocking(move || api::cookie_reads(&log, 20)).await;
+            apply(move |app| match read {
+                Ok(Ok(reads)) => app.services.page.cookie_reads = Some(reads),
+                Ok(Err(error)) => {
+                    app.services.page.cookie_reads = Some(Vec::new());
+                    app.warn(
+                        format!("The cookie access log could not be read: {error}."),
+                        "Check that you can read Suigin's log folder.",
+                    );
+                }
+                Err(_) => {}
+            })
+        });
+    }
+
+    fn on_api_status(&mut self, status: ApiStatus) {
+        self.services.api_status = status;
+        // Starting may have made the first token.
+        self.services.page.has_token = matches!(self.engine.api_token(), Ok(Some(_)));
+    }
+
+    pub fn retry_api(&mut self) {
+        if let Some(api) = &mut self.services.api {
+            api.retry();
+        }
+    }
+
+    pub fn show_token(&mut self, show: bool) {
+        self.services.page.token = if show {
+            self.engine.api_token().ok().flatten()
+        } else {
+            None
+        };
+    }
+
+    pub fn copy_token(&mut self) {
+        let (Ok(Some(token)), Some(copy)) = (self.engine.api_token(), self.services.copy.clone())
+        else {
+            return;
+        };
+        self.background.read(async move {
+            let copied = tokio::task::spawn_blocking(move || copy(token)).await;
+            apply(move |app| {
+                if matches!(copied, Ok(true)) {
+                    app.info("The token is on the clipboard, outside its history.");
+                } else {
+                    app.warn(
+                        "The token could not be copied.",
+                        "Close programs that hold the clipboard and try again.",
+                    );
+                }
+            })
+        });
+    }
+
+    pub fn new_token(&mut self) {
+        let shown = self.services.page.token.is_some();
+        let engine = Arc::clone(&self.engine);
+        self.background.write(async move {
+            let made = engine.renew_api_token().await;
+            apply(move |app| {
+                if let Some(token) = app.saved(made) {
+                    app.services.page.token = shown.then_some(token);
+                    app.services.page.has_token = true;
+                    app.info("A new token was made. The old one no longer works.");
+                }
+                app.refetch();
+            })
+        });
+    }
+
+    /// Saves the typed address and turns Discord messages on.
+    pub fn save_webhook(&mut self) {
+        let typed = self.services.page.webhook.0.trim();
+        if typed.is_empty() {
+            return;
+        }
+        let url = SecretString::from(typed);
+        self.services.page.webhook_error = None;
+        let mut settings = self.settings.clone();
+        settings.notifications.discord = true;
+        let engine = Arc::clone(&self.engine);
+        self.background.write(async move {
+            let done = match engine.set_discord_webhook(Some(url)).await {
+                Ok(()) => engine.set_settings(settings).await,
+                Err(error) => Err(error),
+            };
+            apply(move |app| {
+                match done {
+                    Err(error @ ram_engine::EngineError::Api(_)) => {
+                        app.services.page.webhook_error = Some(error.explain());
+                    }
+                    done => {
+                        if app.saved(done).is_some() {
+                            app.services.page.webhook.clear();
+                            app.editing.notifications.discord = true;
+                        }
+                    }
+                }
+                app.refetch();
+            })
+        });
+    }
+
+    pub fn remove_webhook(&mut self) {
+        self.editing.notifications.discord = false;
+        self.commit_settings();
+        let engine = Arc::clone(&self.engine);
+        self.change(async move { engine.set_discord_webhook(None).await });
+    }
+
+    pub fn test_toast(&mut self) {
+        if let Some(desktop) = &self.services.desktop {
+            desktop.notify("Suigin", TEST_TEXT);
+        }
+    }
+
+    /// Posts to the typed address. The engine does not hand out the saved one.
+    pub fn test_webhook(&mut self) {
+        let url = SecretString::from(self.services.page.webhook.0.trim());
+        let Some(notifier) = self.services.notifier.clone() else {
+            return;
+        };
+        self.services.page.webhook_error = None;
+        self.background.read(async move {
+            let sent = notifier.webhook(&url, TEST_TEXT).await;
+            apply(move |app| {
+                if sent {
+                    app.info("The test message was sent to Discord.");
+                } else {
+                    app.services.page.webhook_error = Some(explanation(
+                        "The test message could not be sent.",
+                        "Check the address and your internet connection.",
+                    ));
+                }
+            })
+        });
+    }
+
+    pub fn choose_client_settings(&mut self) {
+        let Some(pick) = self.services.pick_file.clone() else {
+            return;
+        };
+        self.background.read(async move {
+            let picked = tokio::task::spawn_blocking(move || pick()).await;
+            apply(move |app| {
+                if let Ok(Some(path)) = picked {
+                    app.editing.launch.custom_client_settings = Some(path);
+                    app.commit_settings();
+                }
+            })
+        });
+    }
+
+    pub fn open_link(&self, address: &'static str) {
+        if let Some(desktop) = &self.services.desktop {
+            desktop.open(address);
+        }
+    }
+}

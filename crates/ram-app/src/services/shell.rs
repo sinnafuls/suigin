@@ -1,0 +1,561 @@
+//! What Suigin does in Windows outside its window: the tray icon, global
+//! hotkeys, notifications and opening links.
+//!
+//! They live on a thread of their own with a hidden window, so that none of
+//! them depends on eframe's event loop, which does not pass on the messages of
+//! other windows and may sleep while the main window is hidden.
+
+use uuid::Uuid;
+
+use super::hotkeys::Hotkey;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Tray {
+    pub sessions: Vec<(Uuid, String)>,
+    pub running: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum DesktopEvent {
+    /// Bring the window back.
+    Show,
+    Exit,
+    Start(Uuid),
+    /// Hotkeys Windows would not give, by session.
+    Refused(Vec<Uuid>),
+}
+
+pub(crate) type Listener = Box<dyn Fn(DesktopEvent) + Send>;
+
+/// Replaced in tests. No call blocks.
+pub(crate) trait Desktop: Send + Sync {
+    fn listen(&self, listener: Listener);
+    /// `None` removes the icon.
+    fn tray(&self, tray: Option<Tray>);
+    fn notify(&self, title: &str, body: &str);
+    /// Replaces every hotkey registered before.
+    fn hotkeys(&self, keys: Vec<(Uuid, Hotkey)>);
+    /// Opens an `https` address in the browser.
+    fn open(&self, address: &'static str);
+    /// Removes the icon before the process ends. Waits for that.
+    fn shutdown(&self) {}
+}
+
+pub(crate) use win::{Windows, show_running};
+
+mod win {
+    #![allow(unsafe_code)]
+
+    use std::cell::RefCell;
+    use std::sync::mpsc::{Receiver, Sender, channel};
+
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey,
+    };
+    use windows_sys::Win32::UI::Shell::{
+        NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_NONE, NIM_ADD, NIM_DELETE,
+        NIM_MODIFY, NIM_SETVERSION, NIN_BALLOONTIMEOUT, NIN_BALLOONUSERCLICK, NIN_SELECT,
+        NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW, ShellExecuteW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        AllowSetForegroundWindow, AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
+        DestroyMenu, DispatchMessageW, FindWindowW, GetMessageW, GetWindowThreadProcessId,
+        IDI_APPLICATION, KillTimer, LoadIconW, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG,
+        PostMessageW, RegisterClassW, RegisterWindowMessageW, SW_SHOWNORMAL, SendMessageW,
+        SetForegroundWindow, SetTimer, TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD,
+        TrackPopupMenu, TranslateMessage, WM_APP, WM_CONTEXTMENU, WM_HOTKEY, WM_NULL, WM_TIMER,
+        WNDCLASSW,
+    };
+
+    use super::{Desktop, DesktopEvent, Listener, Tray};
+    use crate::services::hotkeys::Hotkey;
+
+    const CLASS: &str = "SuiginShell";
+    const SHOW_MESSAGE: &str = "SuiginShow";
+    /// Commands are waiting.
+    const WAKE: u32 = WM_APP;
+    /// From one of the icons.
+    const ICON: u32 = WM_APP + 1;
+    const TRAY: u32 = 1;
+    /// An icon that only lives to carry a notification while there is no tray
+    /// icon.
+    const PASSING: u32 = 2;
+    const PASSING_TIME: u32 = 30_000;
+    /// `NIN_SELECT` from the keyboard.
+    const KEY_SELECT: u32 = NIN_SELECT | 1;
+    const OPEN: usize = 1;
+    const EXIT: usize = 2;
+    const FIRST_SESSION: usize = 100;
+
+    enum Command {
+        Listen(Listener),
+        Tray(Option<Tray>),
+        Notify(String, String),
+        Hotkeys(Vec<(uuid::Uuid, Hotkey)>),
+        Open(&'static str),
+    }
+
+    struct State {
+        commands: Receiver<Command>,
+        listener: Option<Listener>,
+        tray: Option<Tray>,
+        hotkeys: Vec<uuid::Uuid>,
+        show: u32,
+        taskbar: u32,
+    }
+
+    impl State {
+        fn tell(&self, event: DesktopEvent) {
+            if let Some(listener) = &self.listener {
+                listener(event);
+            }
+        }
+    }
+
+    thread_local! {
+        static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+    }
+
+    /// Never held across a call that can send the window another message while
+    /// the user waits, such as a menu.
+    fn with<T>(act: impl FnOnce(&mut State) -> T) -> Option<T> {
+        STATE.with(|state| state.try_borrow_mut().ok()?.as_mut().map(act))
+    }
+
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain([0]).collect()
+    }
+
+    /// Fills a fixed field, cut short if needed and always ending in NUL.
+    fn copy(into: &mut [u16], text: &str) {
+        let room = into.len() - 1;
+        let mut at = 0;
+        for c in text.chars() {
+            let mut units = [0; 2];
+            let units = c.encode_utf16(&mut units);
+            if at + units.len() > room {
+                break;
+            }
+            into[at..at + units.len()].copy_from_slice(units);
+            at += units.len();
+        }
+        into[at] = 0;
+    }
+
+    pub(crate) struct Windows {
+        commands: Sender<Command>,
+        window: isize,
+    }
+
+    impl Windows {
+        /// `None` when Windows gives no window, which leaves the app without
+        /// tray, hotkeys and notifications.
+        pub fn start() -> Option<Self> {
+            let (commands, received) = channel();
+            let (ready, window) = channel();
+            std::thread::Builder::new()
+                .name("shell".to_owned())
+                .spawn(move || run(received, &ready))
+                .ok()?;
+            let window = window.recv().ok()?;
+            Some(Self { commands, window })
+        }
+
+        fn send(&self, command: Command) {
+            if self.commands.send(command).is_ok() {
+                // SAFETY: posts a message without pointers. A window that is
+                // gone only makes it fail.
+                unsafe { PostMessageW(self.window as HWND, WAKE, 0, 0) };
+            }
+        }
+    }
+
+    impl Desktop for Windows {
+        fn listen(&self, listener: Listener) {
+            self.send(Command::Listen(listener));
+        }
+
+        fn tray(&self, tray: Option<Tray>) {
+            self.send(Command::Tray(tray));
+        }
+
+        fn notify(&self, title: &str, body: &str) {
+            self.send(Command::Notify(title.to_owned(), body.to_owned()));
+        }
+
+        fn hotkeys(&self, keys: Vec<(uuid::Uuid, Hotkey)>) {
+            self.send(Command::Hotkeys(keys));
+        }
+
+        fn open(&self, address: &'static str) {
+            self.send(Command::Open(address));
+        }
+
+        fn shutdown(&self) {
+            if self.commands.send(Command::Tray(None)).is_ok() {
+                // SAFETY: as in `send`, but returns once it was handled.
+                unsafe { SendMessageW(self.window as HWND, WAKE, 0, 0) };
+            }
+        }
+    }
+
+    /// Asks the copy that is already running to show its window.
+    pub(crate) fn show_running() -> bool {
+        let (class, message) = (wide(CLASS), wide(SHOW_MESSAGE));
+        // SAFETY: the strings end in NUL, the pointer to `process` is a live
+        // local, and the messages carry no pointers.
+        unsafe {
+            let window = FindWindowW(class.as_ptr(), std::ptr::null());
+            if window.is_null() {
+                return false;
+            }
+            let mut process = 0;
+            GetWindowThreadProcessId(window, &mut process);
+            // Without this the other copy may only flash in the taskbar.
+            AllowSetForegroundWindow(process);
+            PostMessageW(window, RegisterWindowMessageW(message.as_ptr()), 0, 0) != 0
+        }
+    }
+
+    fn run(commands: Receiver<Command>, ready: &Sender<isize>) {
+        let class = wide(CLASS);
+        let (show, taskbar) = (wide(SHOW_MESSAGE), wide("TaskbarCreated"));
+        // SAFETY: the strings end in NUL and outlive the calls; `description`
+        // is fully set and names a procedure of the right shape. The window is
+        // never shown.
+        let window = unsafe {
+            let instance = GetModuleHandleW(std::ptr::null());
+            let mut description: WNDCLASSW = std::mem::zeroed();
+            description.lpfnWndProc = Some(procedure);
+            description.hInstance = instance;
+            description.lpszClassName = class.as_ptr();
+            RegisterClassW(&description);
+            STATE.with(|state| {
+                *state.borrow_mut() = Some(State {
+                    commands,
+                    listener: None,
+                    tray: None,
+                    hotkeys: Vec::new(),
+                    show: RegisterWindowMessageW(show.as_ptr()),
+                    taskbar: RegisterWindowMessageW(taskbar.as_ptr()),
+                });
+            });
+            CreateWindowExW(
+                0,
+                class.as_ptr(),
+                class.as_ptr(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                instance,
+                std::ptr::null(),
+            )
+        };
+        if window.is_null() || ready.send(window as isize).is_err() {
+            return;
+        }
+        // SAFETY: `message` is a live local that GetMessageW fills before the
+        // other two read it.
+        unsafe {
+            let mut message: MSG = std::mem::zeroed();
+            while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
+                TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+        }
+    }
+
+    fn icon_data(window: HWND, id: u32) -> NOTIFYICONDATAW {
+        // SAFETY: a plain C structure for which all zeroes is a valid value.
+        let mut data: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
+        data.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
+        data.hWnd = window;
+        data.uID = id;
+        data
+    }
+
+    fn notify_icon(message: u32, data: &NOTIFYICONDATAW) -> bool {
+        // SAFETY: `data` is initialised and states its own size.
+        unsafe { Shell_NotifyIconW(message, data) != 0 }
+    }
+
+    fn add_icon(window: HWND, id: u32) {
+        let mut data = icon_data(window, id);
+        data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+        data.uCallbackMessage = ICON;
+        // SAFETY: resource 1 of this program is its icon (`assets/suigin.rc`);
+        // the fallback is one of Windows' own.
+        data.hIcon = unsafe {
+            let own = LoadIconW(
+                GetModuleHandleW(std::ptr::null()),
+                std::ptr::without_provenance(1),
+            );
+            if own.is_null() {
+                LoadIconW(std::ptr::null_mut(), IDI_APPLICATION)
+            } else {
+                own
+            }
+        };
+        copy(&mut data.szTip, "Suigin");
+        if notify_icon(NIM_ADD, &data) {
+            data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+            notify_icon(NIM_SETVERSION, &data);
+        }
+    }
+
+    fn remove_icon(window: HWND, id: u32) {
+        notify_icon(NIM_DELETE, &icon_data(window, id));
+    }
+
+    fn apply(window: HWND, state: &mut State, command: Command) {
+        match command {
+            Command::Listen(listener) => state.listener = Some(listener),
+            Command::Tray(tray) => {
+                match (&state.tray, &tray) {
+                    (None, Some(_)) => add_icon(window, TRAY),
+                    (Some(_), None) => remove_icon(window, TRAY),
+                    _ => {}
+                }
+                state.tray = tray;
+            }
+            Command::Notify(title, body) => {
+                let id = if state.tray.is_some() { TRAY } else { PASSING };
+                if id == PASSING {
+                    add_icon(window, PASSING);
+                    // SAFETY: a timer on this thread's own window.
+                    unsafe { SetTimer(window, PASSING as usize, PASSING_TIME, None) };
+                }
+                let mut data = icon_data(window, id);
+                data.uFlags = NIF_INFO;
+                data.dwInfoFlags = NIIF_NONE;
+                copy(&mut data.szInfoTitle, &title);
+                copy(&mut data.szInfo, &body);
+                notify_icon(NIM_MODIFY, &data);
+            }
+            Command::Hotkeys(keys) => {
+                for id in 0..state.hotkeys.len() {
+                    // SAFETY: gives back a hotkey this window registered.
+                    unsafe { UnregisterHotKey(window, id as i32) };
+                }
+                state.hotkeys = keys.iter().map(|(session, _)| *session).collect();
+                let refused: Vec<_> = keys
+                    .iter()
+                    .enumerate()
+                    .filter(|(id, (_, key))| {
+                        let modifiers = key.modifiers | MOD_NOREPEAT;
+                        // SAFETY: plain values; the window is this thread's.
+                        unsafe { RegisterHotKey(window, *id as i32, modifiers, key.key) == 0 }
+                    })
+                    .map(|(_, (session, _))| *session)
+                    .collect();
+                if !refused.is_empty() {
+                    state.tell(DesktopEvent::Refused(refused));
+                }
+            }
+            Command::Open(address) => {
+                if !address.starts_with("https://") {
+                    return;
+                }
+                let (verb, address) = (wide("open"), wide(address));
+                // SAFETY: both strings end in NUL; the rest may be null.
+                unsafe {
+                    ShellExecuteW(
+                        window,
+                        verb.as_ptr(),
+                        address.as_ptr(),
+                        std::ptr::null(),
+                        std::ptr::null(),
+                        SW_SHOWNORMAL,
+                    )
+                };
+            }
+        }
+    }
+
+    /// The tray's menu. Returns what was picked.
+    fn menu(window: HWND, tray: &Tray, x: i32, y: i32) -> Option<DesktopEvent> {
+        let item = |menu, flags, id: usize, text: &str| {
+            // An `&` would underline the next letter.
+            let text = wide(&text.replace('&', "&&"));
+            // SAFETY: `menu` is live and the text ends in NUL; Windows copies it.
+            unsafe { AppendMenuW(menu, flags, id, text.as_ptr()) };
+        };
+        // SAFETY: the menus are created, used and destroyed here; destroying
+        // the outer one destroys the submenu attached to it.
+        let picked = unsafe {
+            let (all, sessions) = (CreatePopupMenu(), CreatePopupMenu());
+            item(all, MF_STRING, OPEN, "Open Suigin");
+            for (at, (_, name)) in tray.sessions.iter().enumerate() {
+                item(sessions, MF_STRING, FIRST_SESSION + at, name);
+            }
+            let flags = if tray.sessions.is_empty() {
+                DestroyMenu(sessions);
+                MF_STRING | MF_GRAYED
+            } else {
+                MF_POPUP
+            };
+            let inner = if tray.sessions.is_empty() {
+                0
+            } else {
+                sessions as usize
+            };
+            item(all, flags, inner, "Start session");
+            let running = match tray.running {
+                1 => "1 client running".to_owned(),
+                count => format!("{count} clients running"),
+            };
+            item(all, MF_STRING | MF_GRAYED, 0, &running);
+            AppendMenuW(all, MF_SEPARATOR, 0, std::ptr::null());
+            item(all, MF_STRING, EXIT, "Exit");
+            // Without the foreground the menu would not close on a click away.
+            SetForegroundWindow(window);
+            let how = TPM_RETURNCMD | TPM_NONOTIFY | TPM_BOTTOMALIGN;
+            let picked = TrackPopupMenu(all, how, x, y, 0, window, std::ptr::null()) as usize;
+            PostMessageW(window, WM_NULL, 0, 0);
+            DestroyMenu(all);
+            picked
+        };
+        match picked {
+            OPEN => Some(DesktopEvent::Show),
+            EXIT => Some(DesktopEvent::Exit),
+            at => {
+                let session = tray.sessions.get(at.checked_sub(FIRST_SESSION)?)?;
+                Some(DesktopEvent::Start(session.0))
+            }
+        }
+    }
+
+    unsafe extern "system" fn procedure(
+        window: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        match message {
+            WAKE => {
+                with(|state| {
+                    while let Ok(command) = state.commands.try_recv() {
+                        apply(window, state, command);
+                    }
+                });
+                return 0;
+            }
+            ICON => {
+                // Version 4: the event below, the icon above, the place in
+                // `wparam`.
+                let (event, id) = (u32::from(lparam as u16), u32::from((lparam >> 16) as u16));
+                if id == PASSING {
+                    if matches!(event, NIN_BALLOONTIMEOUT | NIN_BALLOONUSERCLICK) {
+                        remove_icon(window, PASSING);
+                    }
+                    if event == NIN_BALLOONUSERCLICK {
+                        with(|state| state.tell(DesktopEvent::Show));
+                    }
+                } else if matches!(event, NIN_SELECT | KEY_SELECT | NIN_BALLOONUSERCLICK) {
+                    with(|state| state.tell(DesktopEvent::Show));
+                } else if event == WM_CONTEXTMENU
+                    && let Some(Some(tray)) = with(|state| state.tray.clone())
+                {
+                    let x = i32::from(wparam as u16 as i16);
+                    let y = i32::from((wparam >> 16) as u16 as i16);
+                    if let Some(picked) = menu(window, &tray, x, y) {
+                        with(|state| state.tell(picked));
+                    }
+                }
+                return 0;
+            }
+            WM_HOTKEY => {
+                with(|state| {
+                    if let Some(&session) = state.hotkeys.get(wparam) {
+                        state.tell(DesktopEvent::Start(session));
+                    }
+                });
+                return 0;
+            }
+            WM_TIMER if wparam == PASSING as usize => {
+                // SAFETY: stops the timer set for this window.
+                unsafe { KillTimer(window, wparam) };
+                remove_icon(window, PASSING);
+                return 0;
+            }
+            _ => {
+                with(|state| {
+                    if message == state.show {
+                        state.tell(DesktopEvent::Show);
+                    } else if message == state.taskbar && state.tray.is_some() {
+                        // Explorer restarted and forgot every icon.
+                        add_icon(window, TRAY);
+                    }
+                });
+            }
+        }
+        // SAFETY: passes the message on unchanged.
+        unsafe { DefWindowProcW(window, message, wparam, lparam) }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn long_text_is_cut_and_ends_in_nul() {
+            let mut field = [1u16; 6];
+            copy(&mut field, "abcd\u{1f600}");
+            assert_eq!(&field[..5], &[97, 98, 99, 100, 0]);
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::sync::{Mutex, PoisonError};
+
+    use super::*;
+
+    /// Records what the app asked for.
+    #[derive(Default)]
+    pub(crate) struct FakeDesktop {
+        pub trays: Mutex<Vec<Option<Tray>>>,
+        pub notes: Mutex<Vec<(String, String)>>,
+        pub keys: Mutex<Vec<Vec<(Uuid, Hotkey)>>>,
+        pub opened: Mutex<Vec<&'static str>>,
+    }
+
+    impl Desktop for FakeDesktop {
+        fn listen(&self, _: Listener) {}
+
+        fn tray(&self, tray: Option<Tray>) {
+            self.trays
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(tray);
+        }
+
+        fn notify(&self, title: &str, body: &str) {
+            self.notes
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((title.to_owned(), body.to_owned()));
+        }
+
+        fn hotkeys(&self, keys: Vec<(Uuid, Hotkey)>) {
+            self.keys
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(keys);
+        }
+
+        fn open(&self, address: &'static str) {
+            self.opened
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(address);
+        }
+    }
+}

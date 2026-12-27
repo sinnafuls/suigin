@@ -334,6 +334,7 @@ pub(super) fn notices(app: &mut App, ui: &mut Ui) {
                     let words = match notice.action {
                         Some(NoticeAction::MultiInstance) => "Open settings",
                         Some(NoticeAction::SignIn(_)) => "Sign in again",
+                        Some(NoticeAction::Update) => "See update",
                         None => return,
                     };
                     if ui.add(Button::new(words)).clicked() {
@@ -353,6 +354,7 @@ pub(super) fn notices(app: &mut App, ui: &mut Ui) {
                 match action {
                     NoticeAction::MultiInstance => app.open_settings(Tab::MultiInstance),
                     NoticeAction::SignIn(id) => app.open_cookie(Some(id)),
+                    NoticeAction::Update => app.open_settings(Tab::About),
                 }
             }
             if let Some(at) = dismissed {

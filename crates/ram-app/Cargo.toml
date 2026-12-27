@@ -22,6 +22,8 @@ ram-api.workspace = true
 ram-core.workspace = true
 ram-engine.workspace = true
 ram-launch.workspace = true
+ram-server.workspace = true
+ram-update = { path = "../ram-update" }
 ram-vault.workspace = true
 ram-watch.workspace = true
 time.workspace = true
@@ -33,6 +35,11 @@ zeroize.workspace = true
 # No `default_fonts`: egui's bundled fonts are under licences GPL-3.0 cannot take
 # in. The fonts that ship with Windows are loaded at start instead.
 eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard", "glow", "system_fonts"] }
+async-trait.workspace = true
+# The Discord webhook, with the same features as `ram-api`.
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "system-proxy"] }
+semver = "1.0"
+serde_json.workspace = true
 arboard = { version = "3.6", default-features = false }
 rfd = { version = "0.18", default-features = false }
 uuid.workspace = true
@@ -41,6 +48,10 @@ raw-window-handle = "0.6"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
@@ -50,10 +61,8 @@ windows-sys = { version = "0.61", features = [
 embed-resource = "3"
 
 [dev-dependencies]
-async-trait.workspace = true
 egui_kittest = { version = "0.38.1", default-features = false }
 ram-core = { workspace = true, features = ["mock"] }
 tokio = { workspace = true, features = ["test-util"] }
-serde_json.workspace = true
 tempfile.workspace = true
 wiremock.workspace = true

@@ -57,6 +57,7 @@ impl Page {
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.drain();
+        self.tick_services(ctx);
         if ctx.input(|i| i.viewport().close_requested()) && !self.may_close {
             self.start_exit();
             if !self.may_close {

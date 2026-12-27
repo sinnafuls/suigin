@@ -1,7 +1,15 @@
 //! Settings pages. Only settings that do something, or need a risk notice.
 
+mod about;
+mod launching;
+mod local_api;
+mod notifications;
+mod watcher;
+
+use std::time::Duration;
+
 use eframe::egui::{self, Sense, Ui, WidgetInfo, accesskit::Role, vec2};
-use ram_core::settings::{ApiScope, Colour, SingletonMode};
+use ram_core::settings::{Colour, SingletonMode};
 use time::OffsetDateTime;
 
 use crate::app::{App, Tab};
@@ -41,29 +49,33 @@ fn show(app: &mut App, ui: &mut Ui) {
             ui.painter()
                 .vline(edge.right() - 0.5, edge.y_range(), (1.0, p.border));
             ui.spacing_mut().item_spacing.y = 2.0;
-            for (each, name) in Tab::ALL {
-                let size = vec2(ui.available_width(), theme::CONTROL);
-                let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-                let on = tab == each;
-                response.widget_info(|| WidgetInfo::selected(Role::Button, true, on, name));
-                if on || response.hovered() {
-                    let fill = if on { p.selected } else { p.hover };
-                    ui.painter().rect_filled(rect, theme::RADIUS_CONTROL, fill);
+            // Ten pages do not fit a low window at a high zoom.
+            let tabs = egui::ScrollArea::vertical().id_salt("pages");
+            tabs.show(ui, |ui| {
+                for (each, name) in Tab::ALL {
+                    let size = vec2(ui.available_width(), theme::CONTROL);
+                    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+                    let on = tab == each;
+                    response.widget_info(|| WidgetInfo::selected(Role::Button, true, on, name));
+                    if on || response.hovered() {
+                        let fill = if on { p.selected } else { p.hover };
+                        ui.painter().rect_filled(rect, theme::RADIUS_CONTROL, fill);
+                    }
+                    widgets::focus_ring(ui, &response, theme::RADIUS_CONTROL);
+                    widgets::line(
+                        ui.painter(),
+                        rect.left_center() + vec2(10.0, 0.0),
+                        egui::Align2::LEFT_CENTER,
+                        rect.width() - 14.0,
+                        name,
+                        if on { Type::Strong } else { Type::Body },
+                        if on { p.text } else { p.text2 },
+                    );
+                    if response.clicked() {
+                        app.open_settings(each);
+                    }
                 }
-                widgets::focus_ring(ui, &response, theme::RADIUS_CONTROL);
-                widgets::line(
-                    ui.painter(),
-                    rect.left_center() + vec2(10.0, 0.0),
-                    egui::Align2::LEFT_CENTER,
-                    rect.width() - 14.0,
-                    name,
-                    if on { Type::Strong } else { Type::Body },
-                    if on { p.text } else { p.text2 },
-                );
-                if response.clicked() {
-                    app.open_settings(each);
-                }
-            }
+            });
         });
     egui::CentralPanel::default()
         .frame(egui::Frame::new().fill(p.background))
@@ -83,11 +95,15 @@ fn show(app: &mut App, ui: &mut Ui) {
                             ui.label(Type::Dialog.text(name));
                             match tab {
                                 Tab::General => general(app, ui),
+                                Tab::Launching => launching::show(app, ui),
                                 Tab::MultiInstance => multi_instance(app, ui),
-                                Tab::LocalApi => local_api(app, ui),
+                                Tab::Watcher => watcher::show(app, ui),
+                                Tab::Notifications => notifications::show(app, ui),
+                                Tab::LocalApi => local_api::show(app, ui),
                                 Tab::Themes => themes(app, ui),
                                 Tab::Backups => backups(app, ui),
                                 Tab::Password => password(app, ui),
+                                Tab::About => about::show(app, ui),
                             }
                         });
                 });
@@ -97,49 +113,129 @@ fn show(app: &mut App, ui: &mut Ui) {
     }
 }
 
+/// A number with a unit, named by its row.
+fn number<T: egui::emath::Numeric>(
+    ui: &mut Ui,
+    label: egui::Id,
+    value: &mut T,
+    range: std::ops::RangeInclusive<T>,
+    unit: &str,
+) {
+    let field = egui::DragValue::new(value).range(range).suffix(unit);
+    ui.add(field).labelled_by(label);
+}
+
+/// A whole number of seconds, kept as a `Duration`.
+fn seconds(
+    ui: &mut Ui,
+    label: egui::Id,
+    value: &mut Duration,
+    range: std::ops::RangeInclusive<u64>,
+) {
+    let mut whole = value.as_secs();
+    let field = egui::DragValue::new(&mut whole)
+        .range(range)
+        .suffix(" seconds");
+    if ui.add(field).labelled_by(label).changed() {
+        *value = Duration::from_secs(whole);
+    }
+}
+
+/// A switch with a number that means something only while it is on.
+fn optional<T: egui::emath::Numeric>(
+    ui: &mut Ui,
+    (title, about): (&str, &str),
+    value: &mut Option<T>,
+    start: T,
+    range: std::ops::RangeInclusive<T>,
+    unit: &str,
+) {
+    setting_row(ui, title, about, |ui, label| {
+        let mut on = value.is_some();
+        let mut shown = value.unwrap_or(start);
+        let field = egui::DragValue::new(&mut shown).range(range).suffix(unit);
+        if ui.add_enabled(on, field).labelled_by(label).changed() {
+            *value = Some(shown);
+        }
+        if switch(ui, &mut on, title).changed() {
+            *value = on.then_some(start);
+        }
+    });
+}
+
+/// A switch that is its whole row.
+fn flag(ui: &mut Ui, title: &str, about: &str, value: &mut bool) {
+    setting_row(ui, title, about, |ui, _| {
+        switch(ui, value, title);
+    });
+}
+
 fn general(app: &mut App, ui: &mut Ui) {
+    let updates = app.services.updates.is_some();
     let general = &mut app.editing.general;
     section(ui, "Account list", |ui| {
-        setting_row(ui, "Show groups", "", |ui, _| {
-            switch(ui, &mut general.show_groups, "Show groups");
-        });
-        let name = "Hide usernames, display names and user IDs";
-        setting_row(ui, name, "For streams and screenshots.", |ui, _| {
-            switch(ui, &mut general.hide_usernames, name);
-        });
-        let name = "Mark accounts not used for a while";
-        let mut aging = general.aging_days.is_some();
-        setting_row(ui, name, "A clock beside the last use.", |ui, _| {
-            let mut days = general.aging_days.unwrap_or(20);
-            let field = egui::DragValue::new(&mut days)
-                .range(1..=3650)
-                .suffix(" days");
-            if ui.add_enabled(aging, field).changed() {
-                general.aging_days = Some(days);
-            }
-            if switch(ui, &mut aging, name).changed() {
-                general.aging_days = aging.then_some(20);
-            }
-        });
+        flag(ui, "Show groups", "", &mut general.show_groups);
+        flag(
+            ui,
+            "Hide usernames, display names and user IDs",
+            "For streams and screenshots.",
+            &mut general.hide_usernames,
+        );
+        optional(
+            ui,
+            (
+                "Mark accounts not used for a while",
+                "A clock beside the last use.",
+            ),
+            &mut general.aging_days,
+            20,
+            1..=3650,
+            " days",
+        );
     });
     section(ui, "Presence", |ui| {
-        let name = "Show who is online or in a game";
-        setting_row(ui, name, "", |ui, _| {
-            switch(ui, &mut general.show_presence, name);
-        });
+        flag(
+            ui,
+            "Show who is online or in a game",
+            "",
+            &mut general.show_presence,
+        );
         setting_row(ui, "Check every", "", |ui, label| {
-            let mut seconds = general.presence_interval.as_secs();
-            let field = egui::DragValue::new(&mut seconds)
-                .range(30..=3600)
-                .suffix(" seconds");
-            if ui
-                .add_enabled(general.show_presence, field)
-                .labelled_by(label)
-                .changed()
-            {
-                general.presence_interval = std::time::Duration::from_secs(seconds);
-            }
+            ui.add_enabled_ui(general.show_presence, |ui| {
+                seconds(ui, label, &mut general.presence_interval, 30..=3600);
+            });
         });
+    });
+    section(ui, "App", |ui| {
+        flag(
+            ui,
+            "Start with Windows",
+            "Only for your Windows user.",
+            &mut general.start_with_windows,
+        );
+        flag(
+            ui,
+            "Minimize to tray",
+            "An icon by the clock. Minimizing hides the window there.",
+            &mut general.minimise_to_tray,
+        );
+        if updates {
+            flag(
+                ui,
+                "Check for updates",
+                "Once a day. Nothing is installed without your press.",
+                &mut general.check_for_updates,
+            );
+        }
+        setting_row(ui, "Recent games to keep", "", |ui, label| {
+            number(ui, label, &mut general.max_recent_games, 0..=100, "");
+        });
+        flag(
+            ui,
+            "Save passwords",
+            "When you change a password here. Encrypted with your accounts.",
+            &mut general.save_passwords,
+        );
     });
 }
 
@@ -203,65 +299,6 @@ fn multi_instance(app: &mut App, ui: &mut Ui) {
         let about = "Meant to avoid error 773 when several accounts teleport.";
         let title = "Hold the client cookie file open";
         risky(app, ui, Risk::CookieFile, cookie, title, about);
-    });
-}
-
-const SCOPES: [(ApiScope, &str); 6] = [
-    (ApiScope::ReadAccounts, "List accounts"),
-    (ApiScope::EditAccounts, "Change account details"),
-    (ApiScope::Launch, "Start games"),
-    (
-        ApiScope::AccountActions,
-        "Act on accounts, such as blocking users",
-    ),
-    (ApiScope::ImportAccounts, "Add accounts"),
-    (ApiScope::ReadCookies, "Read cookies (full sign-ins)"),
-];
-
-fn local_api(app: &mut App, ui: &mut Ui) {
-    widgets::hint(
-        ui,
-        "Lets other programs on this PC use the app, once its server is included.",
-    );
-    let enabled = app.editing.api.enabled;
-    section(ui, "Connection", |ui| {
-        let title = "Let other programs control this app";
-        let about = if enabled {
-            "On."
-        } else {
-            "Off. Only programs on this PC could connect."
-        };
-        risky(app, ui, Risk::LocalApi, enabled, title, about);
-        setting_row(ui, "Port", "", |ui, label| {
-            let field = egui::DragValue::new(&mut app.editing.api.port).range(1024..=65535);
-            ui.add_enabled(enabled, field).labelled_by(label);
-        });
-        let title = "Also accept the original app's addresses";
-        setting_row(ui, title, "The token is still required.", |ui, _| {
-            ui.add_enabled_ui(enabled, |ui| {
-                switch(ui, &mut app.editing.api.legacy_routes, title);
-            });
-        });
-    });
-    section(ui, "What programs may do", |ui| {
-        for (scope, name) in SCOPES {
-            let has = app.editing.api.scopes.contains(&scope);
-            setting_row(ui, name, "", |ui, _| {
-                ui.add_enabled_ui(enabled, |ui| {
-                    let mut wanted = has;
-                    if !switch(ui, &mut wanted, name).changed() {
-                        return;
-                    }
-                    if scope == ApiScope::ReadCookies {
-                        app.toggle_risky(Risk::ReadCookies, wanted);
-                    } else if wanted {
-                        app.editing.api.scopes.push(scope);
-                    } else {
-                        app.editing.api.scopes.retain(|s| *s != scope);
-                    }
-                });
-            });
-        }
     });
 }
 

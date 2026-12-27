@@ -146,7 +146,7 @@ struct Demo {
     zoom: Option<f32>,
 }
 
-const SCENES: [(Scene, &str); 21] = [
+const SCENES: [(Scene, &str); 25] = [
     (Scene::Accounts, "accounts"),
     (Scene::Details, "details"),
     (Scene::Menu, "menu"),
@@ -168,6 +168,10 @@ const SCENES: [(Scene, &str); 21] = [
     (Scene::LightTheme, "theme-light"),
     (Scene::Backups, "backups"),
     (Scene::Password, "password"),
+    (Scene::Launching, "settings-launching"),
+    (Scene::Watcher, "settings-watcher"),
+    (Scene::Notifications, "settings-notifications"),
+    (Scene::About, "settings-about"),
 ];
 
 /// Frames measured while scrolling.
