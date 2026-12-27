@@ -1,0 +1,124 @@
+//! Session checks, launch tickets and signing out other sessions.
+
+use async_trait::async_trait;
+use ram_core::account::{Credential, UserId};
+use ram_core::error::ApiError;
+use ram_core::roblox::User;
+use ram_core::secret::SecretString;
+use ram_core::traits::AuthApi;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::endpoints as at;
+use crate::http::{Actor, Call, RobloxClient};
+
+const TICKET_HEADER: &str = "rbx-authentication-ticket";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct WireUser {
+    id: u64,
+    name: String,
+    display_name: String,
+}
+
+impl From<WireUser> for User {
+    fn from(user: WireUser) -> Self {
+        Self {
+            id: UserId(user.id),
+            name: user.name,
+            display_name: user.display_name,
+        }
+    }
+}
+
+impl RobloxClient {
+    pub(crate) async fn authenticated(&self, actor: &mut Actor) -> Result<User, ApiError> {
+        let call = Call::new(at::AUTHENTICATED_USER);
+        let reply = self.send(actor, &call).await?;
+        // This endpoint answers 403 for a moderated account (measured by
+        // MultiAlt), whatever the message says.
+        if reply.status == 403 && !reply.is_challenge() {
+            return Err(ApiError::Moderated);
+        }
+        if !reply.status.is_success() {
+            return Err(self.failure(&reply, actor, &call));
+        }
+        Ok(reply.json::<WireUser>("signed-in user")?.into())
+    }
+
+    /// `None` when Roblox gave none; the ticket is then asked for without it.
+    async fn client_assertion(&self, actor: &mut Actor) -> Result<Option<String>, ApiError> {
+        let call = Call::new(at::CLIENT_ASSERTION);
+        match self.fetch::<Value>(actor, call, "client assertion").await {
+            Ok(body) => Ok(body
+                .get("clientAssertion")
+                .and_then(Value::as_str)
+                .map(str::to_owned)),
+            // Going on would only add requests to a refused account.
+            Err(
+                error @ (ApiError::ChallengeRequired { .. }
+                | ApiError::SessionExpired
+                | ApiError::RateLimited { .. }
+                | ApiError::Moderated),
+            ) => Err(error),
+            Err(_) => Ok(None),
+        }
+    }
+}
+
+#[async_trait]
+impl AuthApi for RobloxClient {
+    async fn validate(&self, cookie: &SecretString) -> Result<User, ApiError> {
+        // The contract gives no account here, so a rotated cookie cannot be
+        // reported to the sink.
+        self.authenticated(&mut Actor::unknown(cookie.clone()))
+            .await
+    }
+
+    async fn auth_ticket(&self, who: &Credential) -> Result<SecretString, ApiError> {
+        let mut actor = Actor::of(who);
+        let assertion = self
+            .client_assertion(&mut actor)
+            .await?
+            .map(SecretString::new);
+        let body = match &assertion {
+            Some(assertion) => json!({ "clientAssertion": assertion.expose() }),
+            None => json!({}),
+        };
+        let mut call = Call::new(at::AUTH_TICKET)
+            .json(body)
+            .referer(at::WEB_REFERER)
+            .origin(at::WEB_ORIGIN);
+        if let Some(assertion) = &assertion {
+            call = call.secret(assertion.expose());
+        }
+        let reply = self.ok(&mut actor, call).await?;
+        reply
+            .headers
+            .get(TICKET_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .filter(|v| !v.is_empty())
+            .map(SecretString::from)
+            .ok_or(ApiError::Malformed {
+                what: "launch ticket",
+            })
+    }
+
+    async fn sign_out_others(&self, who: &Credential) -> Result<SecretString, ApiError> {
+        // MultiAlt uses v1 and RoALT v2. Neither is proven, and trying the
+        // second after the first could repeat a sign-out, so only v1 is sent.
+        let mut actor = Actor::of(who);
+        let call = Call::new(at::SIGN_OUT_OTHERS)
+            .json(json!({}))
+            .referer(at::WEB_REFERER)
+            .origin(at::WEB_ORIGIN);
+        self.ok(&mut actor, call).await?;
+        actor
+            .cookie
+            .filter(|_| actor.rotated)
+            .ok_or(ApiError::Malformed {
+                what: "replacement cookie",
+            })
+    }
+}

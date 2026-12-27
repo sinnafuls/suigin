@@ -11,7 +11,18 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+async-trait.workspace = true
 ram-core.workspace = true
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "form", "system-proxy"] }
+serde.workspace = true
+serde_json.workspace = true
+time.workspace = true
+tracing.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 ram-core = { workspace = true, features = ["mock"] }
+tokio.workspace = true
+tracing-log = "0.2"
+tracing-subscriber = "0.3.23"
+wiremock.workspace = true
