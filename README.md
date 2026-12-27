@@ -31,8 +31,8 @@ helps you fix what broke. It is a Rust rebuild of
 [Roblox Account Manager](https://github.com/ic3w0lf22/Roblox-Account-Manager) by ic3w0lf22, which is now archived.
 
 > [!NOTE]
-> There is no release yet. The core is tested against a mock server, not against live Roblox, and some screens are
-> still being built.
+> There is no release yet. Everything is tested against a mock server, not against live Roblox, and some features of
+> the original are still missing.
 
 ## At a glance
 
@@ -42,9 +42,10 @@ helps you fix what broke. It is a Rust rebuild of
 | **Quick Log In** | Approve another device, or add an account with a code. You always see the device and location first. |
 | **Launching** | A queue that spaces out launches, backs off when Roblox limits you, and retries only what failed. |
 | **Watching** | Reads process state and Roblox's own logs to tell joining from in game, disconnected or crashed, and can relaunch within limits you set. |
+| **Sessions** | Start several accounts together, each in its own game, and arrange their windows. |
+| **Games** | Search games, browse servers, find a player and keep favourites. |
+| **Local API** | Control the app from other programs on your PC, or with the `suigin` command. Off by default. |
 | **Import** | Brings over accounts from Roblox Account Manager and never changes the original file. |
-
-Sessions, window layouts, a game and server browser, a sign-in window, a local API and a command line are on the way.
 
 ## Your accounts
 

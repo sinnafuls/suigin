@@ -7,8 +7,8 @@ Resume from here. Order of work: the brief's phases 0 to 3.
 | 0 Recon | Done. `parity.md`, `legacy-formats.md`, `defects.md`, `roblox-api.md`, `platform.md` |
 | 0.5 Contracts | Done. `ram-core` frozen; only the lead changes it |
 | 1 Foundations | Done. `ram-app/src/main.rs` joins the real parts; the gate is `ram-app/tests/end_to_end.rs` (mock server, stub client) |
-| 2 Features | In progress. Merged: engine methods, `ram-server`, `ram-cli`, `ram-update` with CI and packaging, `ram-browser`, UI foundation. In worktrees: the remaining screens and the app wiring (`screens-running`, `screens-games`, `services`, `screens-access`) |
-| 3 Adversarial review | Not started |
+| 2 Features | Every branch is merged, up to `d2fbf0e`. The parity review found 27 features missing or partly done |
+| 3 Adversarial review | In progress on `d2fbf0e`. Parity is done; security and chaos are running |
 
 Gates for every merge: `cargo fmt --all --check`,
 `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`,
@@ -27,8 +27,11 @@ https://github.com/sinnafuls/suigin after the gates pass.
 - `AccountControlData.json` and the `AccountControl` settings are not imported.
 - Changing the vault password leaves older backups under the old password, and
   removed accounts stay in backups until rotated out. The UI must say so.
-- `ram-app` does not use `ram-server`, `ram-update`, `ram-browser` or the
-  engine's `Notifier` yet.
+- The damaged-file screen lists the backups and explains a manual restore, but
+  cannot restore one itself. That needs an engine method that first moves the
+  damaged file aside.
+- A saved Discord webhook cannot be tested, only one being typed.
+- Nothing reads the settings `auto_refresh_cookies` and `developer_mode`.
 - Screens follow the owner's design (`ref/ui`, `ref/brand`, not in git).
 - Releases need the owner's signing key (`releasing.md`). The release workflow
   has never run.
