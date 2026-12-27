@@ -122,6 +122,12 @@ mod imp {
                     page(script, cookie)
                 }
                 "/mark" => page("", "Set-Cookie: mark=a; Path=/; Secure; Max-Age=3600\r\n"),
+                "/reissue" => page(
+                    "navigator.geolocation.getCurrentPosition(() => fetch('/located'),
+                       (error) => fetch('/location-error-' + error.code));",
+                    "Set-Cookie: .ROBLOSECURITY=FAKE-COOKIE-2; Domain=.roblox.com; Path=/; \
+                     Secure; HttpOnly; Max-Age=3600\r\n",
+                ),
                 "/redirect" => {
                     "HTTP/1.1 302 Found\r\nLocation: https://redirected.evil.example/\r\n\
                                 Content-Length: 0\r\nConnection: close\r\n\r\n"
@@ -220,6 +226,23 @@ mod imp {
         let path = dir.join(format!("window-helper-{name}.exe"));
         fs::copy(env::current_exe().unwrap(), &path).unwrap();
         path
+    }
+
+    /// Whether a cookie database below `folder` holds `text`. Names are stored
+    /// in the clear there, values are not.
+    fn mentions(folder: &Path, text: &[u8]) -> bool {
+        fs::read_dir(folder).unwrap().flatten().any(|entry| {
+            let path = entry.path();
+            if path.is_dir() {
+                return mentions(&path, text);
+            }
+            let name = entry.file_name();
+            name.to_string_lossy().starts_with("Cookies")
+                && fs::read(&path)
+                    .unwrap()
+                    .windows(text.len())
+                    .any(|part| part == text)
+        })
     }
 
     async fn sign_in(host: &BrowserHost) -> SignIn {
@@ -344,6 +367,22 @@ mod imp {
         assert!(again.cookies.contains("mark=a"), "{}", again.cookies);
         window_a.close().await;
         println!("ok: profiles are separate and persist");
+
+        // A session cookie that Roblox reissues with an expiry is not left in
+        // the profile, and a page is refused the location without a question.
+        let window = host
+            .open_as(a, &cookie_a, "https://www.roblox.com/reissue")
+            .await
+            .unwrap();
+        site.wait_for("/location-error-1").await;
+        window.close().await;
+        let profile = profiles.join(a.to_string());
+        assert!(mentions(&profile, b"www.roblox.com"), "no cookie file read");
+        assert!(
+            !mentions(&profile, b".ROBLOSECURITY"),
+            "cookie left on disk"
+        );
+        println!("ok: a reissued session cookie is not kept; permissions are refused");
 
         // Forbidden navigations and windows never make a request.
         site.hits.lock().unwrap().clear();

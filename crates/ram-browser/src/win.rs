@@ -14,9 +14,10 @@ use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     BrowserProcessExitedEventHandler, CoreWebView2EnvironmentOptions,
     CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
-    GetCookiesCompletedHandler, LaunchingExternalUriSchemeEventHandler,
-    NavigationCompletedEventHandler, NavigationStartingEventHandler,
-    NewWindowRequestedEventHandler, ProcessFailedEventHandler, WebResourceRequestedEventHandler,
+    DownloadStartingEventHandler, GetCookiesCompletedHandler,
+    LaunchingExternalUriSchemeEventHandler, NavigationCompletedEventHandler,
+    NavigationStartingEventHandler, NewWindowRequestedEventHandler,
+    PermissionRequestedEventHandler, ProcessFailedEventHandler, WebResourceRequestedEventHandler,
     WindowCloseRequestedEventHandler, take_pwstr, wait_with_pump,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -43,6 +44,8 @@ const CLASS: PCWSTR = w!("RamBrowser");
 const ALIVE_EVERY: u64 = 20;
 const COOKIE_EVERY: u64 = 5;
 const EXIT_TICKS: u64 = 100;
+/// How much of that may go on removing the session cookie.
+const FORGET_TICKS: u64 = 50;
 const REMEMBERED_REFUSALS: usize = 64;
 
 /// Set only by the window tests, in code. The shipped helper uses the default,
@@ -81,6 +84,9 @@ struct App {
     /// Set once; the next tick closes everything and reports it.
     outcome: RefCell<Option<Reply>>,
     exit_at: Cell<Option<u64>>,
+    /// The session cookie is out of the profile, or we gave up on it.
+    forgotten: Cell<bool>,
+    forgetting: Cell<bool>,
     browser_gone: Cell<bool>,
 }
 
@@ -192,6 +198,8 @@ fn open(request: &Request, options: &Options) -> Result<(), Failure> {
         reading_cookies: Cell::new(false),
         outcome: RefCell::default(),
         exit_at: Cell::new(None),
+        forgotten: Cell::new(false),
+        forgetting: Cell::new(false),
         browser_gone: Cell::new(false),
     });
     APP.set(Some(app.clone()));
@@ -334,11 +342,10 @@ fn set_cookie(
 /// Calls `done` with the `.ROBLOSECURITY` cookie Roblox would be sent.
 fn read_cookie(
     manager: &ICoreWebView2CookieManager,
-    done: impl FnOnce(Option<SecretString>) + 'static,
+    done: impl FnOnce(windows_core::Result<Option<SecretString>>) + 'static,
 ) -> windows_core::Result<()> {
     let handler = GetCookiesCompletedHandler::create(Box::new(move |result, list| {
-        let found = result.and_then(|()| find_cookie(list));
-        done(found.unwrap_or_default());
+        done(result.and_then(|()| find_cookie(list)));
         Ok(())
     }));
     // SAFETY: COM call with a constant URI and a live handler.
@@ -524,6 +531,24 @@ impl App {
                     })),
                     &mut token,
                 )?;
+            webview.add_PermissionRequested(
+                &PermissionRequestedEventHandler::create(Box::new(|_, args| {
+                    if let Some(args) = args {
+                        args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            webview.cast::<ICoreWebView2_4>()?.add_DownloadStarting(
+                &DownloadStartingEventHandler::create(Box::new(|_, args| {
+                    if let Some(args) = args {
+                        args.SetCancel(true)?;
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
             let app = self.clone();
             webview.add_NewWindowRequested(
                 &NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
@@ -648,14 +673,26 @@ impl App {
             Some(at) => at,
             None => {
                 self.exit_at.set(Some(tick + EXIT_TICKS));
-                let windows: Vec<HWND> =
-                    self.views.borrow().iter().map(|view| view.window).collect();
-                for window in windows.into_iter().rev() {
-                    self.remove_view(window);
-                }
                 tick + EXIT_TICKS
             }
         };
+        if !self.forgotten.get() {
+            if tick + EXIT_TICKS >= exit_at + FORGET_TICKS {
+                self.forgotten.set(true);
+                let mut outcome = self.outcome.borrow_mut();
+                if matches!(*outcome, Some(Reply::Closed)) {
+                    *outcome = Some(Reply::Failed(Failure::Profile));
+                }
+            } else {
+                self.forget_session();
+            }
+        }
+        if self.forgotten.get() {
+            let windows: Vec<HWND> = self.views.borrow().iter().map(|view| view.window).collect();
+            for window in windows.into_iter().rev() {
+                self.remove_view(window);
+            }
+        }
         // The browser process writes the profile out as it leaves.
         if self.browser_gone.get() || tick >= exit_at {
             if let Some(reply) = self.outcome.borrow().as_ref() {
@@ -663,6 +700,41 @@ impl App {
             }
             // SAFETY: ends this thread's message loop.
             unsafe { PostQuitMessage(0) };
+        }
+    }
+
+    /// Roblox may have reissued the session cookie with an expiry, which puts it
+    /// in the profile. The windows close once it is gone. Called every tick
+    /// until then, because the browser can still list it just after a delete.
+    fn forget_session(self: &Rc<Self>) {
+        let Some(manager) = self.cookies.borrow().clone() else {
+            // No page was opened yet.
+            self.forgotten.set(true);
+            return;
+        };
+        if self.forgetting.replace(true) {
+            return;
+        }
+        let app = self.clone();
+        // By domain: `DeleteCookies` with an address left a domain cookie behind.
+        // SAFETY: a COM call on a live interface on its own thread, with
+        // strings that live for the call.
+        let started = unsafe {
+            manager.DeleteCookiesWithDomainAndPath(
+                &HSTRING::from(COOKIE_NAME),
+                w!(".roblox.com"),
+                w!("/"),
+            )
+        }
+        .and_then(|()| {
+            read_cookie(&manager, move |left| {
+                // A failed read proves nothing, so it is tried again.
+                app.forgotten.set(matches!(left, Ok(None)));
+                app.forgetting.set(false);
+            })
+        });
+        if started.is_err() {
+            self.forgetting.set(false);
         }
     }
 
@@ -675,9 +747,9 @@ impl App {
         }
         let app = self.clone();
         let started = read_cookie(&manager, move |found| match found {
-            None => app.reading_cookies.set(false),
+            Ok(None) | Err(_) => app.reading_cookies.set(false),
             // `reading_cookies` stays set, so nothing reads again.
-            Some(cookie) => app.signed_in(cookie),
+            Ok(Some(cookie)) => app.signed_in(cookie),
         });
         if started.is_err() {
             self.reading_cookies.set(false);
@@ -695,8 +767,8 @@ impl App {
         // SAFETY: a COM call on a live interface on its own thread.
         let cleared = unsafe { manager.DeleteAllCookies() }.and_then(|()| {
             read_cookie(&manager, move |left| match left {
-                None => app.finish(Reply::SignedIn { cookie }),
-                Some(_) => app.finish(Reply::Failed(Failure::Profile)),
+                Ok(None) => app.finish(Reply::SignedIn { cookie }),
+                Ok(Some(_)) | Err(_) => app.finish(Reply::Failed(Failure::Profile)),
             })
         });
         if let Err(error) = cleared {
