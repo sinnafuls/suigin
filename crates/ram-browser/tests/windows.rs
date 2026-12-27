@@ -1,0 +1,381 @@
+//! Real WebView2 windows against a local TLS server.
+//!
+//! The helper is a copy of this binary named `window-helper-<port>`. It sends
+//! every host name to 127.0.0.1, so `www.roblox.com` here is the local server
+//! and nothing reaches the network. Before doing anything else it loads a name
+//! that only resolves if that redirection works.
+//!
+//! Needs the WebView2 Runtime and an interactive desktop. They have not been
+//! run without one; expect them to fail there, at the latest on a time limit.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+#[cfg(not(windows))]
+fn main() {}
+
+#[cfg(windows)]
+fn main() {
+    imp::main();
+}
+
+#[cfg(windows)]
+mod imp {
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+    use std::{env, fs};
+
+    use ram_browser::helper::{Options, run};
+    use ram_browser::{BrowserError, BrowserHost, SignIn};
+    use ram_core::{AccountId, SecretString};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio::time::{sleep, timeout};
+    use tokio_rustls::TlsAcceptor;
+    use tokio_rustls::rustls::ServerConfig;
+    use tokio_rustls::rustls::crypto::ring;
+    use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+
+    pub fn main() {
+        let exe = env::current_exe().unwrap();
+        let name = exe.file_stem().unwrap().to_string_lossy().into_owned();
+        if let Some(mode) = name.strip_prefix("window-helper-") {
+            return helper(mode, &exe);
+        }
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            timeout(Duration::from_secs(240), tests())
+                .await
+                .expect("the window tests hung");
+        });
+    }
+
+    fn helper(mode: &str, exe: &Path) {
+        let (port, runtime_folder) = match mode.strip_suffix("-noruntime") {
+            Some(port) => (port, Some(exe.with_file_name("no-runtime-here"))),
+            None => (mode, None),
+        };
+        let port: u16 = port.parse().unwrap();
+        run(Options {
+            browser_arguments: format!(
+                "--host-resolver-rules=\"MAP * 127.0.0.1:{port}\" --no-proxy-server \
+                 --ignore-certificate-errors"
+            ),
+            runtime_folder,
+            probe: Some("https://probe.test/".to_owned()),
+        });
+    }
+
+    #[derive(Clone)]
+    struct Hit {
+        host: String,
+        path: String,
+        cookies: String,
+    }
+
+    #[derive(Default)]
+    struct Site {
+        hits: Mutex<Vec<Hit>>,
+        /// Script run by `/login`, and whether it sets the session cookie.
+        login: Mutex<(&'static str, bool)>,
+    }
+
+    impl Site {
+        fn hits(&self) -> Vec<Hit> {
+            self.hits.lock().unwrap().clone()
+        }
+
+        fn find(&self, path: &str) -> Vec<Hit> {
+            let mut hits = self.hits();
+            hits.retain(|hit| hit.path == path);
+            hits
+        }
+
+        async fn wait_for(&self, path: &str) -> Hit {
+            for _ in 0..300 {
+                if let Some(hit) = self.find(path).pop() {
+                    return hit;
+                }
+                sleep(Duration::from_millis(100)).await;
+            }
+            let seen: Vec<_> = self.hits().into_iter().map(|h| h.path).collect();
+            panic!("no request for {path}; saw {seen:?}");
+        }
+
+        fn respond(&self, path: &str) -> String {
+            let page = |script: &str, headers: &str| {
+                let body = format!("<!doctype html><title>t</title><script>{script}</script>");
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\
+                     Cache-Control: no-store\r\n{headers}Connection: close\r\n\r\n{body}",
+                    body.len()
+                )
+            };
+            match path {
+                "/login" => {
+                    let (script, sets_cookie) = *self.login.lock().unwrap();
+                    let cookie = if sets_cookie {
+                        "Set-Cookie: .ROBLOSECURITY=FAKE-COOKIE-1; Domain=.roblox.com; Path=/; \
+                         Secure; HttpOnly; Max-Age=3600\r\n"
+                    } else {
+                        ""
+                    };
+                    page(script, cookie)
+                }
+                "/mark" => page("", "Set-Cookie: mark=a; Path=/; Secure; Max-Age=3600\r\n"),
+                "/redirect" => {
+                    "HTTP/1.1 302 Found\r\nLocation: https://redirected.evil.example/\r\n\
+                                Content-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_owned()
+                }
+                // An unregistered scheme: were it not blocked, nothing would start.
+                "/forbidden" => page(
+                    "const at = (ms, f) => setTimeout(f, ms);
+                     at(100, () => location = 'https://evil.example/top');
+                     at(500, () => location = 'https://roblox.com.evil.example/top');
+                     at(900, () => location = 'https://www.roblox.com@evil.example/top');
+                     at(1100, () => location = 'https://evil.example/fragment#x');
+                     at(1300, () => location = 'ram-browser-test:x');
+                     at(1500, () => {
+                       const form = document.createElement('form');
+                       form.method = 'post';
+                       form.action = 'https://evil.example/post';
+                       document.documentElement.append(form);
+                       form.submit();
+                     });
+                     at(1700, () => window.open('https://evil.example/popup'));
+                     at(2100, () => window.open('ram-browser-test:y'));
+                     at(2500, () => {
+                       const popup = window.open('https://www.roblox.com/popup');
+                       setInterval(() => popup.closed && fetch('/popup-closed'), 200);
+                     });
+                     at(3500, () => location = 'https://www.roblox.com/redirect');
+                     at(4500, () => fetch('/done'));",
+                    "",
+                ),
+                "/popup" => page(
+                    "if (window.opener) fetch('/popup-has-opener').then(() => window.close())",
+                    "",
+                ),
+                _ => page("", ""),
+            }
+        }
+    }
+
+    async fn serve(site: Arc<Site>) -> u16 {
+        let key = rcgen::generate_simple_self_signed(vec!["www.roblox.com".to_owned()]).unwrap();
+        // Deprecated for lacking post-quantum keys, which a loopback test can do without.
+        #[allow(deprecated)]
+        let provider = ring::default_provider();
+        let config = ServerConfig::builder_with_provider(Arc::new(provider))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![key.cert.der().clone()],
+                PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.signing_key.serialize_der())),
+            )
+            .unwrap();
+        let tls = TlsAcceptor::from(Arc::new(config));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                tokio::spawn(connection(stream, tls.clone(), site.clone()));
+            }
+        });
+        port
+    }
+
+    async fn connection(stream: TcpStream, tls: TlsAcceptor, site: Arc<Site>) {
+        let Ok(mut stream) = tls.accept(stream).await else {
+            return;
+        };
+        let mut head = Vec::new();
+        let mut part = [0; 4096];
+        while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+            match stream.read(&mut part).await {
+                Ok(n) if n > 0 && head.len() < 65536 => head.extend_from_slice(&part[..n]),
+                _ => return,
+            }
+        }
+        let head = String::from_utf8_lossy(&head).into_owned();
+        let header = |name: &str| {
+            head.lines()
+                .filter_map(|line| line.split_once(':'))
+                .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                .map_or_else(String::new, |(_, value)| value.trim().to_owned())
+        };
+        let path = head.split_whitespace().nth(1).unwrap_or("/").to_owned();
+        let reply = site.respond(&path);
+        site.hits.lock().unwrap().push(Hit {
+            host: header("host"),
+            path,
+            cookies: header("cookie"),
+        });
+        let _ = stream.write_all(reply.as_bytes()).await;
+        let _ = stream.shutdown().await;
+    }
+
+    fn copy_helper(dir: &Path, name: &str) -> PathBuf {
+        let path = dir.join(format!("window-helper-{name}.exe"));
+        fs::copy(env::current_exe().unwrap(), &path).unwrap();
+        path
+    }
+
+    async fn sign_in(host: &BrowserHost) -> SignIn {
+        timeout(Duration::from_secs(60), host.sign_in())
+            .await
+            .expect("sign-in did not finish")
+            .unwrap()
+    }
+
+    /// Closes the helper's window as a user would. A page cannot do it: the
+    /// browser ignores `window.close()` once a window has history.
+    async fn close_window(helper: &Path) {
+        let name = helper.file_stem().unwrap().to_string_lossy();
+        let script = format!(
+            "foreach ($i in 1..100) {{ $p = Get-Process -Name '{name}' -ErrorAction SilentlyContinue \
+             | Where-Object MainWindowHandle -ne 0; if ($p) {{ if ($p.CloseMainWindow()) {{ exit 0 }} }}; \
+             Start-Sleep -Milliseconds 100 }}; exit 1"
+        );
+        let status = tokio::process::Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .status()
+            .await
+            .unwrap();
+        assert!(status.success(), "no window to close");
+    }
+
+    /// Signs in, and closes the window once the page has been asked for.
+    async fn sign_in_and_close(host: &BrowserHost, helper: &Path, site: &Site) -> SignIn {
+        site.hits.lock().unwrap().clear();
+        let (result, ()) = tokio::join!(sign_in(host), async {
+            site.wait_for("/login").await;
+            close_window(helper).await;
+        });
+        result
+    }
+
+    async fn tests() {
+        let site = Arc::new(Site::default());
+        let port = serve(site.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let profiles = dir.path().join("profiles");
+        let helper = copy_helper(dir.path(), &port.to_string());
+        let host = BrowserHost::new(&profiles, Some(helper.clone()));
+
+        // A cookie the page sets as HttpOnly is read back.
+        *site.login.lock().unwrap() = ("", true);
+        let SignIn::Cookie(cookie) = sign_in(&host).await else {
+            panic!("the window closed without a cookie");
+        };
+        assert_eq!(cookie.expose(), "FAKE-COOKIE-1");
+        assert_eq!(site.find("/login")[0].host, "www.roblox.com");
+        println!("ok: HttpOnly cookie read back after sign-in");
+
+        // The next sign-in is not signed in, and closing the window is reported.
+        *site.login.lock().unwrap() = ("", false);
+        let closed = sign_in_and_close(&host, &helper, &site).await;
+        assert!(matches!(closed, SignIn::Closed), "{closed:?}");
+        assert_eq!(site.find("/login")[0].cookies, "");
+        println!("ok: sign-in profile left signed out; a closed window is reported");
+
+        // Cancelling a sign-in closes its window and frees the profile.
+        site.hits.lock().unwrap().clear();
+        tokio::select! {
+            result = host.sign_in() => panic!("ended early: {result:?}"),
+            _ = site.wait_for("/login") => {}
+        }
+        // The dropped window takes a moment to go.
+        let mut freed = false;
+        for _ in 0..100 {
+            sleep(Duration::from_millis(100)).await;
+            site.hits.lock().unwrap().clear();
+            tokio::select! {
+                result = host.sign_in() => {
+                    assert!(matches!(result, Err(BrowserError::ProfileInUse)), "{result:?}");
+                }
+                _ = site.wait_for("/login") => freed = true,
+            }
+            if freed {
+                break;
+            }
+        }
+        assert!(freed, "the profile stayed in use");
+        println!("ok: a cancelled sign-in frees the profile");
+
+        // Our cookie goes with the very first request.
+        let (a, b) = (AccountId::random(), AccountId::random());
+        let cookie_a = SecretString::from("FAKE-COOKIE-A");
+        let cookie_b = SecretString::from("FAKE-COOKIE-B");
+        let window_a = host
+            .open_as(a, &cookie_a, "https://www.roblox.com/mark")
+            .await
+            .unwrap();
+        let first = site.wait_for("/mark").await;
+        assert_eq!(first.cookies, ".ROBLOSECURITY=FAKE-COOKIE-A");
+        println!("ok: the first navigation carries the cookie");
+
+        let busy = host
+            .open_as(a, &cookie_a, "https://www.roblox.com/home")
+            .await;
+        assert_eq!(busy.unwrap_err(), BrowserError::ProfileInUse);
+        assert_eq!(
+            host.delete_profile(a).await,
+            Err(BrowserError::ProfileInUse)
+        );
+        println!("ok: an open profile is not opened or deleted again");
+
+        // Another account sees none of the first one's cookies.
+        sleep(Duration::from_secs(1)).await;
+        let window_b = host
+            .open_as(b, &cookie_b, "https://www.roblox.com/b")
+            .await
+            .unwrap();
+        let other = site.wait_for("/b").await;
+        assert_eq!(other.cookies, ".ROBLOSECURITY=FAKE-COOKIE-B");
+        window_b.close().await;
+        window_a.close().await;
+        let window_a = host
+            .open_as(a, &cookie_a, "https://www.roblox.com/a-again")
+            .await
+            .unwrap();
+        let again = site.wait_for("/a-again").await;
+        assert!(again.cookies.contains("mark=a"), "{}", again.cookies);
+        window_a.close().await;
+        println!("ok: profiles are separate and persist");
+
+        // Forbidden navigations and windows never make a request.
+        site.hits.lock().unwrap().clear();
+        let window = host
+            .open_as(b, &cookie_b, "https://www.roblox.com/forbidden")
+            .await
+            .unwrap();
+        site.wait_for("/done").await;
+        // The runtime makes requests of its own, which also land here, so look
+        // for the hosts the page tried.
+        for hit in site.hits() {
+            let host = &hit.host;
+            assert!(!host.contains("evil"), "reached {host}{}", hit.path);
+        }
+        assert_eq!(site.find("/popup").len(), 1);
+        assert_eq!(site.find("/popup-has-opener").len(), 1);
+        assert_eq!(site.find("/redirect").len(), 1);
+        assert!(!site.find("/popup-closed").is_empty());
+        window.close().await;
+        println!("ok: forbidden navigations, redirects and new windows are blocked");
+
+        host.delete_profile(a).await.unwrap();
+        assert!(!profiles.join(a.to_string()).exists());
+        assert!(profiles.join(b.to_string()).exists());
+        println!("ok: a closed profile is deleted");
+
+        let none = copy_helper(dir.path(), &format!("{port}-noruntime"));
+        let result = BrowserHost::new(&profiles, Some(none)).sign_in().await;
+        assert_eq!(result.unwrap_err(), BrowserError::RuntimeMissing);
+        println!("ok: a missing runtime is reported");
+
+        // Browser processes can hold their files a moment longer.
+        sleep(Duration::from_secs(2)).await;
+    }
+}
