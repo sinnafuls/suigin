@@ -109,3 +109,10 @@ top of it:
   come from `*.rbxcdn.com` without a cookie, https only, at most 2 MB.
 - `Event::Relaunch` and `Engine::relaunches` tell the dashboard why a lost client
   is not back yet.
+
+## D12. Public repository (owner, 2026-12-27)
+
+The owner supplied https://github.com/sinnafuls/suigin, which replaces the
+"no remote" part of D1. The lead pushes `main` after the gates pass. Agent
+branches stay local. Tags, releases, repository settings and secrets still need
+the owner's approval.
