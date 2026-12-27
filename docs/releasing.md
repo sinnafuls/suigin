@@ -3,6 +3,17 @@
 A version tag builds a **draft** release. Nothing is published until you press Publish. An ordinary push to `master`
 releases nothing.
 
+The workflow runs four jobs, so that the keys are never where third-party build scripts run:
+
+| Job | Has | Does |
+|---|---|---|
+| `preflight` | the `release` environment | fails at once if the public or secret key is missing; checks out nothing |
+| `build` | no environment, no secrets | tests, then `package.ps1 -BuildOnly` |
+| `sign` | the `release` environment | takes the built programs, Authenticode-signs them, makes the zip and installer, signs `update.json`; runs no cargo |
+| `draft` | the only write permission | makes the draft; runs no code from the repository |
+
+The tools it downloads (cargo-deny, minisign, Inno Setup) are pinned by SHA-256 in `.github/scripts/get-tool.ps1`.
+
 ## Once: the update key
 
 Updates are signed with a minisign key. Builds without its public half have updates switched off.
@@ -18,7 +29,8 @@ Updates are signed with a minisign key. Builds without its public half have upda
    **Never commit it.** A lost or leaked key means installed copies can no longer be updated safely: they accept only
    this one.
 2. On GitHub, open `sinnafuls/suigin`, **Settings**, **Environments**, create `release`. Under deployment branches and
-   tags, allow only tags matching `v*`. Adding yourself as a required reviewer makes each release wait for you.
+   tags, allow only tags matching `v*`. Adding yourself as a required reviewer makes each release wait for you: it asks
+   twice, for `preflight` and again for `sign`.
 3. In that environment add:
 
    | Kind | Name | Value |

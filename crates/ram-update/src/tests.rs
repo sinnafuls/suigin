@@ -198,7 +198,7 @@ fn names(folder: &Path) -> Vec<String> {
 async fn offers_only_a_newer_release() {
     for (tag, offered) in [
         ("v1.3.0", true),
-        ("1.2.1", true),
+        ("v1.2.1", true),
         ("v1.2.0", false),
         ("v1.2.0+build5", false),
         ("v1.1.9", false),
@@ -208,6 +208,26 @@ async fn offers_only_a_newer_release() {
         rig.latest(tag, false, false).await;
         let check = rig.updater().check(None).await.unwrap();
         assert_eq!(matches!(check, Check::Available(_)), offered, "{tag}");
+    }
+}
+
+#[tokio::test]
+async fn a_tag_that_is_not_v_and_a_version_is_refused() {
+    for tag in [
+        "1.3.0",
+        "V1.3.0",
+        "vv1.3.0",
+        " v1.3.0",
+        "v1.3.0\n",
+        "v1.3.0/../../../../other/repo/releases/download/v1.3.0",
+        "v1.3.0-../..",
+        "v1.3.0+%2e%2e",
+        "../v1.3.0",
+    ] {
+        let rig = Rig::new().await;
+        rig.latest(tag, false, false).await;
+        let error = rig.updater().check(None).await.unwrap_err();
+        assert!(matches!(error, UpdateError::Malformed(_)), "{tag}: {error}");
     }
 }
 

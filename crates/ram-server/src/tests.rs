@@ -39,6 +39,7 @@ const JOB: &str = "11111111-2222-3333-4444-555555555555";
 
 struct Rig {
     engine: Arc<Engine>,
+    api: Arc<MockApi>,
     launcher: Arc<MockLauncher>,
     server: Option<Handle>,
     token: String,
@@ -65,7 +66,12 @@ struct Ask<'a> {
     body: &'a str,
 }
 
-async fn engine_with_accounts() -> (Arc<Engine>, Arc<MockLauncher>, tempfile::TempDir) {
+async fn engine_with_accounts() -> (
+    Arc<Engine>,
+    Arc<MockApi>,
+    Arc<MockLauncher>,
+    tempfile::TempDir,
+) {
     let api = MockApi::default()
         .with_user("FAKE-COOKIE-1", 1, "fake_one")
         .with_user("FAKE-COOKIE-2", 2, "fake_two")
@@ -78,11 +84,12 @@ async fn engine_with_accounts() -> (Arc<Engine>, Arc<MockLauncher>, tempfile::Te
         fps: None,
         player_tokens: Vec::new(),
     });
+    let api = Arc::new(api);
     let launcher = Arc::new(MockLauncher::default());
     let folder = tempfile::tempdir().unwrap();
     let engine = Engine::with_clients(
         Store::new(Arc::new(MemoryVault::default())),
-        Arc::new(api),
+        api.clone(),
         Arc::new(NoImporter),
         ClientParts {
             launcher: launcher.clone(),
@@ -92,7 +99,7 @@ async fn engine_with_accounts() -> (Arc<Engine>, Arc<MockLauncher>, tempfile::Te
         },
     );
     engine.unlock(VaultKey::WindowsUser).await.unwrap();
-    (engine, launcher, folder)
+    (engine, api, launcher, folder)
 }
 
 impl Rig {
@@ -101,7 +108,7 @@ impl Rig {
     }
 
     async fn with_limits(limits: Limits) -> Self {
-        let (engine, launcher, folder) = engine_with_accounts().await;
+        let (engine, api, launcher, folder) = engine_with_accounts().await;
         let first = engine.add_by_cookie("FAKE-COOKIE-1".into()).await.unwrap();
         engine.add_by_cookie("FAKE-COOKIE-2".into()).await.unwrap();
         let private = JoinTarget::PrivateServer {
@@ -139,6 +146,7 @@ impl Rig {
         let server = start(engine.clone(), options).await.unwrap();
         Self {
             engine,
+            api,
             launcher,
             server: Some(server),
             token,
@@ -730,7 +738,7 @@ async fn old_replies_keep_their_shapes() {
         rig.call("GET", "/GetAccounts", "").await.body,
         "fake_one,fake_two"
     );
-    // F6: no match threw in the original.
+    // No match threw in the original.
     let empty = rig.call("GET", "/GetAccounts?Group=none", "").await;
     assert_eq!((empty.status, empty.body.as_str()), (200, ""));
     let list = rig.call("GET", "/GetAccountsJson", "").await.json();
@@ -754,12 +762,13 @@ async fn old_replies_keep_their_shapes() {
     assert_eq!(wrapped.json()["Message"], "kept");
 }
 
-/// Defects 5 to 7 and F1 of the original.
+/// The original gave out cookies to callers without the password, imported
+/// without a permission and wrote a description it had refused.
 #[tokio::test]
 async fn old_defects_stay_gone() {
     let rig = Rig::new().await;
     rig.settings(&[], true).await;
-    // 5 and 6: neither no password nor a wrong one opens anything.
+    // Neither no password nor a wrong one opens anything.
     for path in [
         "/GetCookie?Account=fake_one",
         "/GetCookie?Account=fake_one&Password=wrong",
@@ -774,16 +783,53 @@ async fn old_defects_stay_gone() {
         assert_eq!(answer.status, 401, "{path}");
         assert!(!answer.body.contains("FAKE"));
     }
-    // 7: importing needs its permission.
+    // Importing needs its permission.
     let import = rig.call("POST", "/ImportCookie", "FAKE-COOKIE-3").await;
     assert_eq!(import.status, 403);
     assert_eq!(rig.engine.accounts().unwrap().len(), 2);
-    // F1: a refused description is not written.
+    // A refused description is not written.
     let edit = rig
         .call("POST", "/SetDescription?Account=fake_one", "changed")
         .await;
     assert_eq!(edit.status, 403);
     assert_eq!(rig.engine.accounts().unwrap()[0].description, "");
+}
+
+#[tokio::test]
+async fn get_cookie_refuses_a_cookie_in_the_address() {
+    let rig = Rig::new().await;
+    rig.settings(&ALL, true).await;
+    for path in [
+        "/GetCookie?Account=fake_one&Cookie=FAKE-COOKIE-3",
+        "/v2/GetCookie?Account=fake_one&cookie=FAKE-COOKIE-3",
+    ] {
+        let answer = rig.call("POST", path, "").await;
+        assert_eq!(answer.status, 400, "{path}: {}", answer.body);
+        assert!(!answer.body.contains("FAKE"), "{}", answer.body);
+    }
+    let entries = rig.audit();
+    assert_eq!(entries.len(), 2);
+    assert!(entries.iter().all(|entry| entry["outcome"] == "refused"));
+}
+
+/// The original answered `SetRecommendedServer` failures the wrong way round
+/// and never tried the first server.
+#[tokio::test]
+async fn a_recommended_server_is_reported_truthfully() {
+    let rig = Rig::new().await;
+    rig.settings(&ALL, true).await;
+    let path = "/v2/SetRecommendedServer?Account=fake_one&PlaceId=1234";
+    // The only server is the first one.
+    let found = rig.call("POST", path, "").await;
+    assert_eq!(found.status, 200, "{}", found.body);
+    assert_eq!(found.json()["Success"], true);
+    assert_eq!(found.json()["Message"], "Success");
+
+    rig.api.servers.lock().unwrap()[0].playing = 10;
+    let full = rig.call("POST", path, "").await;
+    assert_eq!(full.status, 400, "{}", full.body);
+    assert_eq!(full.json()["Success"], false);
+    assert_eq!(full.json()["Message"], "Too many failed attempts");
 }
 
 #[tokio::test]
@@ -820,7 +866,7 @@ async fn launches_and_edits_reach_the_engine() {
 
 #[tokio::test]
 async fn start_needs_the_switch_a_token_and_a_free_port() {
-    let (engine, _, folder) = engine_with_accounts().await;
+    let (engine, _, _, folder) = engine_with_accounts().await;
     let options = |port| Options::new(port, folder.path().join("audit.log"));
     let off = start(engine.clone(), options(0)).await.unwrap_err();
     assert!(matches!(off, StartError::Disabled));

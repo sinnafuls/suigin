@@ -194,12 +194,13 @@ impl Updater {
         if latest.draft || latest.prerelease {
             return Ok(Check::UpToDate);
         }
-        let number = latest
+        // The tag goes into download addresses and is not signed, so only `v`
+        // and a version number may pass.
+        let version = latest
             .tag_name
             .strip_prefix('v')
-            .unwrap_or(&latest.tag_name);
-        let version =
-            Version::parse(number).map_err(|_| UpdateError::Malformed("the release version"))?;
+            .and_then(|number| Version::parse(number).ok())
+            .ok_or(UpdateError::Malformed("the release version"))?;
         if !version.pre.is_empty() || !self.is_newer(&version) {
             return Ok(Check::UpToDate);
         }

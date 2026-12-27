@@ -6,6 +6,10 @@ Builds the portable zip, the installer, update.json and SHA256SUMS.txt.
 Run from anywhere: powershell -File packaging\package.ps1
 Needs Inno Setup 6 (-Iscc, or installed where its installer puts it).
 
+There are two phases, and both run by default. -BuildOnly compiles the programs
+and stops. -SkipBuild packages programs that are already built, runs no cargo
+and runs none of them; the release workflow signs in that phase only.
+
 Signs with Authenticode only when WINDOWS_CERTIFICATE_BASE64 (a .pfx) and
 WINDOWS_CERTIFICATE_PASSWORD are set.
 #>
@@ -15,6 +19,7 @@ param(
     [string]$AssetDir,
     [string]$OutDir,
     [string]$Iscc,
+    [switch]$BuildOnly,
     [switch]$SkipBuild,
     [switch]$TestInstaller
 )
@@ -34,20 +39,34 @@ function Invoke-Checked([string]$What, [scriptblock]$Command) {
     if ($LASTEXITCODE -ne 0) { throw "$What failed with exit code $LASTEXITCODE" }
 }
 
-Push-Location $root
-try {
-    $metadata = cargo metadata --no-deps --format-version 1 | ConvertFrom-Json
-    if ($LASTEXITCODE -ne 0) { throw 'cargo metadata failed' }
-    $version = ($metadata.packages | Where-Object { $_.name -eq 'ram-app' }).version
+if ($BuildOnly -and $SkipBuild) { throw '-BuildOnly and -SkipBuild leave nothing to do.' }
 
-    if (-not $SkipBuild) {
+if (-not $SkipBuild) {
+    Push-Location $root
+    try {
         # A clean Windows may lack the Visual C++ runtime, so it is linked in.
         $env:RUSTFLAGS = "$env:RUSTFLAGS -C target-feature=+crt-static".Trim()
         Invoke-Checked 'cargo build' { cargo build --release --locked --workspace }
+        if ($BuildOnly) { return }
+        if (-not $BinDir) {
+            $metadata = cargo metadata --no-deps --format-version 1 | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0) { throw 'cargo metadata failed' }
+            $BinDir = Join-Path $metadata.target_directory 'release'
+        }
     }
+    finally { Pop-Location }
 }
-finally { Pop-Location }
-if (-not $BinDir) { $BinDir = Join-Path $metadata.target_directory 'release' }
+if (-not $BinDir) {
+    $target = if ($env:CARGO_TARGET_DIR) { Get-FullPath $env:CARGO_TARGET_DIR } else { Join-Path $root 'target' }
+    $BinDir = Join-Path $target 'release'
+}
+
+# Read from the manifest itself, so that packaging needs no cargo.
+$manifestText = Get-Content -LiteralPath (Join-Path $root 'Cargo.toml') -Raw
+if ($manifestText -notmatch '(?ms)^\[workspace\.package\]\s*$.*?^version\s*=\s*"([^"]+)"') {
+    throw 'Cargo.toml has no workspace version.'
+}
+$version = $Matches[1]
 
 $list = Import-PowerShellDataFile (Join-Path $PSScriptRoot 'files.psd1')
 function Resolve-Listed([string]$Source) {
@@ -92,13 +111,15 @@ $timestamp = 'http://timestamp.digicert.com'
 try {
     if ($signtool) {
         # Into the user's store, so the password is never on a command line.
-        $pfx = Join-Path $OutDir 'certificate.pfx'
+        # Outside $OutDir, whose files are released. A delete that fails fails
+        # the build.
+        $pfx = Join-Path ([IO.Path]::GetTempPath()) "$([IO.Path]::GetRandomFileName()).pfx"
         try {
             [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE_BASE64))
             $password = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
             $certificate = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password
         }
-        finally { Remove-Item -LiteralPath $pfx -Force -ErrorAction SilentlyContinue }
+        finally { if (Test-Path -LiteralPath $pfx) { Remove-Item -LiteralPath $pfx -Force } }
         foreach ($exe in Get-ChildItem $stage -Recurse -Filter *.exe) {
             Invoke-Checked "signing $($exe.Name)" {
                 & $signtool sign /sha1 $certificate.Thumbprint /fd SHA256 /tr $timestamp /td SHA256 $exe.FullName
@@ -148,7 +169,7 @@ try {
     }
 }
 finally {
-    if ($certificate) { Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($certificate.Thumbprint)" -Force }
+    if ($certificate) { Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($certificate.Thumbprint)" -DeleteKey -Force }
 }
 
 # What the release workflow signs. The names must match crates\ram-update.
