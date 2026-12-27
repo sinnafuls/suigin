@@ -25,6 +25,8 @@ use crate::account_list::{
     DropTarget, Selection, ViewSort, alphabetical, drop_accounts, shown_name,
 };
 use crate::background::{Background, update};
+use crate::browser::Access;
+use crate::clipboard::{self, ClearSecret, CopySecret, SecretKind};
 use crate::dialog::{CookieEntry, Dialog, Gate, Import, ImportStep, Restore, Risk};
 use crate::draft::Draft;
 use crate::launch::{LaunchForm, Mode, fields_of, game_target, user_target};
@@ -33,6 +35,7 @@ pub(crate) use crate::view::Page;
 use crate::view::{GameTab, Games, Running, Sessions, Tools};
 use crate::widgets::Face;
 use crate::{FrameReport, Probe, Scene, theme, win};
+use ram_browser::BrowserHost;
 
 const MIN_PRESENCE_INTERVAL: Duration = Duration::from_secs(30);
 const MAX_NOTICES: usize = 8;
@@ -42,6 +45,17 @@ pub(crate) struct Platform {
     pub clipboard: Box<dyn FnMut() -> Option<SecretString>>,
     /// Blocks until the user chose a file or gave up.
     pub pick_file: Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>,
+    /// `None` when browser windows are not available.
+    pub browser: Option<BrowserHost>,
+    pub copy_secret: CopySecret,
+    pub clear_secret: ClearSecret,
+    /// Opens the folder of the account file.
+    pub show_folder: Arc<dyn Fn() + Send + Sync>,
+}
+
+/// `%LOCALAPPDATA%\suigin`, where the account file is.
+fn data_folder() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|local| PathBuf::from(local).join("suigin"))
 }
 
 impl Platform {
@@ -58,6 +72,17 @@ impl Platform {
                     .add_filter("All files", &["*"])
                     .pick_file()
             }),
+            browser: data_folder().map(|data| BrowserHost::new(data.join("browser"), None)),
+            copy_secret: Arc::new(clipboard::system_copy),
+            clear_secret: Arc::new(clipboard::system_clear),
+            show_folder: Arc::new(|| {
+                if let Some(folder) = data_folder() {
+                    // The user sees whether a window appeared.
+                    let _ = std::process::Command::new("explorer.exe")
+                        .arg(folder)
+                        .spawn();
+                }
+            }),
         }
     }
 }
@@ -67,6 +92,8 @@ pub(crate) enum Phase {
     CheckFailed(Explanation),
     Create(Gate),
     Unlock(Gate),
+    /// The account file cannot be read.
+    Damaged(Explanation),
     Open,
 }
 
@@ -165,6 +192,7 @@ pub(crate) struct App {
     pub presence: HashMap<UserId, Presence>,
     /// Pictures, once something loads them.
     pub faces: HashMap<UserId, Face>,
+    pub access: Access,
     pub stages: HashMap<AccountId, LaunchStage>,
     pub instances: HashMap<AccountId, InstanceSnapshot>,
     pub favourites: Vec<FavouriteGame>,
@@ -265,6 +293,7 @@ impl App {
             health: HashMap::new(),
             presence: HashMap::new(),
             faces: HashMap::new(),
+            access: Access::default(),
             stages: HashMap::new(),
             instances: HashMap::new(),
             games: Games::default(),
@@ -518,6 +547,9 @@ impl App {
                     app.phase = Phase::Unlock(Gate::default());
                     app.open_vault(VaultKey::WindowsUser);
                 }
+                Err(error @ EngineError::Vault(VaultError::Corrupt(_))) => {
+                    app.damaged(error.explain());
+                }
                 Err(error) => app.phase = Phase::CheckFailed(error.explain()),
             })
         });
@@ -544,14 +576,25 @@ impl App {
                         app.open_import();
                     }
                 }
+                Err(error @ EngineError::Vault(VaultError::Corrupt(_))) => {
+                    app.damaged(error.explain());
+                }
                 Err(error) => {
                     if let Phase::Create(gate) | Phase::Unlock(gate) = &mut app.phase {
                         gate.busy = false;
+                        gate.wrong_password =
+                            matches!(error, EngineError::Vault(VaultError::Decrypt));
                         gate.error = Some(error.explain());
                     }
                 }
             })
         });
+    }
+
+    fn damaged(&mut self, why: Explanation) {
+        self.phase = Phase::Damaged(why);
+        self.backups = None;
+        self.load_backups();
     }
 
     /// The Unlock or Create button.
@@ -787,6 +830,7 @@ impl App {
 
     pub fn remove(&mut self, ids: Vec<AccountId>) {
         self.draft = None;
+        self.discard_browsers(&ids);
         let engine = Arc::clone(&self.engine);
         self.change(async move { engine.remove_accounts(&ids).await });
     }
@@ -979,51 +1023,6 @@ impl App {
             serial,
             ..CookieEntry::default()
         }));
-    }
-
-    pub fn submit_cookie(&mut self) {
-        let Some(Dialog::Cookie(dialog)) = &mut self.dialog else {
-            return;
-        };
-        if dialog.busy || dialog.cookie.0.trim().is_empty() {
-            return;
-        }
-        dialog.busy = true;
-        dialog.error = None;
-        let pasted = dialog.cookie.take();
-        let cookie = SecretString::from(pasted.expose().trim());
-        let (serial, account) = (dialog.serial, dialog.account);
-        let engine = Arc::clone(&self.engine);
-        self.background.write(async move {
-            let done = match account {
-                Some(id) => engine.sign_in_again(id, cookie).await.map(|()| id),
-                None => engine.add_by_cookie(cookie).await,
-            };
-            update(move |app| {
-                let open = matches!(&app.dialog, Some(Dialog::Cookie(d)) if d.serial == serial);
-                match done {
-                    Err(error) if !matches!(error, EngineError::Vault(_)) => {
-                        if let Some(Dialog::Cookie(dialog)) = &mut app.dialog
-                            && open
-                        {
-                            dialog.busy = false;
-                            dialog.error = Some(error.explain());
-                        } else {
-                            app.report(&error);
-                        }
-                    }
-                    done => {
-                        if open {
-                            app.dialog = None;
-                        }
-                        if let Some(id) = app.saved(done) {
-                            app.selection.set(id);
-                        }
-                        app.refetch();
-                    }
-                }
-            })
-        });
     }
 
     // --------------------------------------------------------------- import
@@ -1404,6 +1403,14 @@ impl App {
             Scene::Watcher => self.open_settings(Tab::Watcher),
             Scene::Notifications => self.open_settings(Tab::Notifications),
             Scene::About => self.open_settings(Tab::About),
+            Scene::Palette => self.open_palette(),
+            Scene::Browser => self.open_browser_sign_in(None),
+            Scene::CopyCookie => {
+                if let Some(id) = first {
+                    self.selection.set(id);
+                    self.dialog = Some(Dialog::Secret(id, SecretKind::Cookie));
+                }
+            }
         }
     }
 }

@@ -523,7 +523,7 @@ fn account_row(
                 widgets::face(
                     ui,
                     face,
-                    app.faces.get(&account.user_id),
+                    app.face(account.user_id),
                     &main,
                     offline,
                     CornerRadius::same(5),
@@ -633,7 +633,7 @@ fn face_tile(app: &mut App, ui: &mut Ui, rect: Rect, at: usize) -> egui::Respons
     widgets::face(
         ui,
         face,
-        app.faces.get(&app.accounts[at].user_id),
+        app.face(app.accounts[at].user_id),
         &main,
         app.is_offline(at),
         theme::RADIUS_DIALOG,

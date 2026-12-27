@@ -103,7 +103,11 @@ fn actions(app: &mut App, ui: &mut Ui) {
         if widgets::menu_item(ui, item).clicked() {
             app.open_add_account();
         }
-        let item = Item::new("With a cookie\u{2026}").icon(Icon::Lock);
+        let item = Item::new("With a browser\u{2026}").icon(Icon::External);
+        if widgets::menu_item(ui, item).clicked() {
+            app.open_browser_sign_in(None);
+        }
+        let item = Item::new("With cookies\u{2026}").icon(Icon::Lock);
         if widgets::menu_item(ui, item).clicked() {
             app.open_cookie(None);
         }

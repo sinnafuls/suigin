@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::PoisonError;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -24,12 +25,15 @@ use crate::draft::Draft;
 use crate::quick_login::{AddStep, POLL_EVERY, Step};
 use crate::theme;
 
+mod access;
 mod screens_games;
 
 #[derive(Default)]
 struct FlakyVault {
     inner: MemoryVault,
     broken: AtomicBool,
+    damaged: AtomicBool,
+    saves: AtomicUsize,
 }
 
 impl Vault for FlakyVault {
@@ -37,6 +41,9 @@ impl Vault for FlakyVault {
         self.inner.exists()
     }
     fn needs_password(&self) -> Result<bool, VaultError> {
+        if self.damaged.load(Ordering::SeqCst) {
+            return Err(VaultError::Corrupt("not an account file"));
+        }
         self.inner.needs_password()
     }
     fn open(&self, key: &VaultKey) -> Result<VaultData, VaultError> {
@@ -46,6 +53,7 @@ impl Vault for FlakyVault {
         if self.broken.load(Ordering::SeqCst) {
             return Err(VaultError::VerifyFailed);
         }
+        self.saves.fetch_add(1, Ordering::SeqCst);
         self.inner.save(data, key)
     }
     fn backups(&self) -> Result<Vec<Backup>, VaultError> {
@@ -121,6 +129,8 @@ impl Rig {
         };
         // Keeps background presence calls out of the call log.
         data.settings.general.show_presence = false;
+        // And the picture lookups.
+        data.settings.general.show_images = false;
         vault.save(&data, &VaultKey::WindowsUser).unwrap();
         let mut rig = Self::open(vault);
         rig.wait(|app| matches!(app.phase, Phase::Open) && !app.accounts.is_empty());
@@ -138,6 +148,9 @@ impl Rig {
             let cookie = record.cookie.unwrap();
             let account = record.account;
             api = api.with_user(cookie.expose(), account.user_id.0, &account.username);
+            // As it would be pasted.
+            let pasted = format!("_|WARNING:-{}", cookie.expose());
+            api = api.with_user(&pasted, account.user_id.0, &account.username);
         }
         let api = Arc::new(api);
         let clipboard = Arc::new(Mutex::new(String::new()));
@@ -150,6 +163,24 @@ impl Rig {
         let platform = Platform {
             clipboard: Box::new(move || Some(text.lock().unwrap().as_str().into())),
             pick_file: Arc::new(|| None),
+            browser: None,
+            copy_secret: Arc::new({
+                let clipboard = Arc::clone(&clipboard);
+                move |text: &str| {
+                    text.clone_into(&mut clipboard.lock().unwrap());
+                    true
+                }
+            }),
+            clear_secret: Arc::new({
+                let clipboard = Arc::clone(&clipboard);
+                move |text: &str| {
+                    let mut now = clipboard.lock().unwrap_or_else(PoisonError::into_inner);
+                    if *now == text {
+                        now.clear();
+                    }
+                }
+            }),
+            show_folder: Arc::new(|| {}),
         };
         let app = App::new(engine, runtime.handle().clone(), platform);
         let mut fonts = false;
@@ -930,6 +961,7 @@ fn tab_goes_through_the_title_bar_from_left_to_right() {
     use egui::{Key, Modifiers};
     let mut rig = Rig::new();
     let order = [
+        "Search everything",
         "Accounts",
         "Running",
         "Sessions",

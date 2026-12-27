@@ -430,7 +430,7 @@ pub(super) fn who(app: &App, ui: &mut Ui, rect: Rect, account: Option<AccountId>
     let (name, username) = match account {
         Some(id) => {
             let found = app.account(id);
-            let picture = found.and_then(|a| app.faces.get(&a.user_id));
+            let picture = found.and_then(|a| app.face(a.user_id));
             let name = app.name_of(id);
             widgets::face(ui, face, picture, &name, false, theme::RADIUS_CHECKBOX);
             let username = found

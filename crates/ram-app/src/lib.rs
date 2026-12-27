@@ -3,10 +3,14 @@
 mod account_list;
 mod app;
 mod background;
+mod browser;
+mod clipboard;
 mod dialog;
 mod draft;
 mod icons;
 mod launch;
+mod paste;
+mod pictures;
 mod quick_login;
 #[cfg(test)]
 mod screen_tests;
@@ -97,6 +101,9 @@ pub enum Scene {
     Watcher,
     Notifications,
     About,
+    Palette,
+    Browser,
+    CopyCookie,
 }
 
 /// Lets a measuring tool watch and drive the window. See `examples/demo.rs`.
@@ -161,7 +168,12 @@ fn open(
         options,
         Box::new(move |creation| {
             theme::install_fonts(&creation.egui_ctx);
-            let mut app = App::new(engine, runtime, Platform::system());
+            let mut platform = Platform::system();
+            // A measuring tool must not open windows on Roblox.
+            if probe.is_some() {
+                platform.browser = None;
+            }
+            let mut app = App::new(engine, runtime, platform);
             app.animate = win::animations_enabled();
             app.frame = win::Frame::install(creation, &creation.egui_ctx);
             app.attach(&creation.egui_ctx);

@@ -50,6 +50,10 @@ fn rig() -> (Rig, Arc<MockLauncher>) {
     let platform = Platform {
         clipboard: Box::new(|| None),
         pick_file: Arc::new(|| None),
+        browser: None,
+        copy_secret: Arc::new(|_: &str| true),
+        clear_secret: Arc::new(|_: &str| {}),
+        show_folder: Arc::new(|| {}),
     };
     let app = App::new(engine, rig.runtime.handle().clone(), platform);
     *rig.app() = app;
@@ -231,7 +235,7 @@ fn a_security_check_sends_the_user_to_the_browser() {
     assert!(rig.shows("Roblox wants a security check"));
     assert!(!rig.shows("were signed out"));
     rig.click("Open browser for the check");
-    assert!(rig.shows("not part of this build"));
+    assert!(rig.shows("Browser windows are not available here"));
 }
 
 #[test]
@@ -264,4 +268,24 @@ fn account_tools_open_from_the_menu_and_escape_goes_back() {
     press(&mut rig, Modifiers::NONE, Key::Escape);
     assert!(rig.app().tools.is_none());
     assert_eq!(rig.app().page, Page::Accounts);
+}
+
+#[test]
+fn a_game_shows_its_icon() {
+    let (mut rig, _) = rig();
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, 8, 8);
+    encoder.set_color(png::ColorType::Rgb);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&[90; 8 * 8 * 3]).unwrap();
+    writer.finish().unwrap();
+    *rig.api.picture.lock().unwrap() = Some(bytes);
+    // Textures need the window, as in the real app.
+    let window = rig.harness.ctx.clone();
+    rig.app().attach(&window);
+    rig.app().editing.general.show_images = true;
+    rig.app().commit_settings();
+    rig.settle();
+    open_game(&mut rig, GameTab::Servers);
+    rig.wait(|app| app.game_icon(PlaceId(7001)).is_some());
 }

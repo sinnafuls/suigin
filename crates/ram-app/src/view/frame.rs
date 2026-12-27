@@ -53,6 +53,10 @@ pub(super) fn sidebar(app: &mut App, ui: &mut Ui) {
                 ui.painter()
                     .text(at, Align2::LEFT_CENTER, "Suigin", Type::Page.font(), p.text);
             }
+            if search_box(ui, small) {
+                app.open_palette();
+            }
+            ui.add_space(6.0);
             for page in Page::ALL.into_iter().filter(|page| !page.def().foot) {
                 if entry(app, ui, page, small) {
                     chosen = Some(page);
@@ -73,6 +77,56 @@ pub(super) fn sidebar(app: &mut App, ui: &mut Ui) {
     if let Some(page) = chosen {
         app.open_page(page);
     }
+}
+
+/// Opens the command palette.
+fn search_box(ui: &mut Ui, small: bool) -> bool {
+    let p = widgets::palette(ui);
+    let size = vec2(ui.available_width(), theme::CONTROL);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Search everything"));
+    let fill = if response.hovered() {
+        p.selected
+    } else {
+        p.background
+    };
+    ui.painter().rect(
+        rect,
+        theme::RADIUS_CONTROL,
+        fill,
+        egui::Stroke::new(1.0, p.border),
+        egui::StrokeKind::Inside,
+    );
+    widgets::focus_ring(ui, &response, theme::RADIUS_CONTROL);
+    let x = if small {
+        rect.center().x
+    } else {
+        rect.left() + 16.0
+    };
+    let at = Pos2::new(x, rect.center().y);
+    icons::paint(ui.painter(), Icon::Search, at, theme::ICON, p.text3);
+    if !small {
+        for (words, style, x, align) in [
+            (
+                "Search",
+                Type::Body,
+                rect.left() + 32.0,
+                Align2::LEFT_CENTER,
+            ),
+            (
+                "Ctrl K",
+                Type::Secondary,
+                rect.right() - 8.0,
+                Align2::RIGHT_CENTER,
+            ),
+        ] {
+            let at = Pos2::new(x, rect.center().y);
+            ui.painter().text(at, align, words, style.font(), p.text3);
+        }
+    }
+    response
+        .on_hover_text("Search everything, Ctrl K")
+        .clicked()
 }
 
 fn entry(app: &App, ui: &mut Ui, page: Page, small: bool) -> bool {

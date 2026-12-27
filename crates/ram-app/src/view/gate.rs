@@ -3,12 +3,13 @@
 use eframe::egui::{
     self, Align2, Key, Sense, Stroke, StrokeKind, Ui, WidgetInfo, accesskit::Role, vec2,
 };
+use ram_core::traits::Backup;
 
 use crate::app::{App, Phase};
 use crate::dialog::Gate;
 use crate::icons::Icon;
 use crate::theme::{self, Type};
-use crate::widgets::{self, Button, Tone};
+use crate::widgets::{self, Button, Tone, Width};
 
 use super::forget;
 
@@ -104,6 +105,60 @@ pub(super) fn protection(ui: &mut Ui, gate: &mut Gate) -> bool {
     entered
 }
 
+/// The saved copies, and how to go back to one by hand.
+// shortcut: restoring is manual; add a button when the engine can restore
+// while the file is locked.
+fn damaged(ui: &mut Ui, backups: Option<&[Backup]>) {
+    let Some(backups) = backups else {
+        widgets::working(ui, "Looking for saved copies\u{2026}");
+        return;
+    };
+    if backups.is_empty() {
+        widgets::hint(ui, "There is no saved copy.");
+        return;
+    }
+    let columns = [Width::Share(1.0), Width::Fixed(80.0)];
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        widgets::table_header(
+            ui,
+            &[("Backup", columns[0], false), ("Size", columns[1], false)],
+        );
+        egui::ScrollArea::vertical()
+            .id_salt("damaged backups")
+            .max_height(140.0)
+            .show(ui, |ui| {
+                let p = widgets::palette(ui);
+                for backup in backups {
+                    let size = vec2(ui.available_width(), theme::ACCOUNT_ROW);
+                    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                    widgets::row_back(ui, rect, false, false);
+                    let cells = widgets::columns(rect, &columns);
+                    let words = [
+                        super::settings::when(backup.taken_at),
+                        format!("{} KB", backup.bytes.div_ceil(1024)),
+                    ];
+                    for (cell, words) in cells.iter().zip(&words) {
+                        widgets::line(
+                            ui.painter(),
+                            cell.left_center(),
+                            Align2::LEFT_CENTER,
+                            cell.width(),
+                            words,
+                            Type::Body,
+                            p.text,
+                        );
+                    }
+                }
+            });
+    });
+    widgets::text(
+        ui,
+        "To go back to a copy: close Suigin, open its folder, rename vault.ram, then copy a \
+         file from backups there and name it vault.ram. Keep the renamed file.",
+    );
+}
+
 pub(super) fn show(app: &mut App, ui: &mut Ui) {
     let mut submit = false;
     let mut retry = false;
@@ -160,6 +215,15 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
                             }
                             let field = secret_field(ui, "Password", &mut gate.password.0);
                             submit |= entered(ui, &field);
+                            if gate.wrong_password {
+                                let red = widgets::palette(ui).error;
+                                ui.painter().rect_stroke(
+                                    field.rect,
+                                    theme::RADIUS_CONTROL,
+                                    Stroke::new(1.0, red),
+                                    StrokeKind::Inside,
+                                );
+                            }
                             if !std::mem::replace(&mut gate.focused, true) {
                                 field.request_focus();
                             }
@@ -169,6 +233,21 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
                             if gate.error.is_some() {
                                 retry = ui.add(Button::new("Check the file again")).clicked();
                             }
+                        }
+                        Phase::Damaged(why) => {
+                            title(ui, "Your account file is damaged");
+                            widgets::hint(ui, "The app has not changed it.");
+                            error(ui, &Some(why.clone()));
+                            damaged(ui, app.backups.as_deref());
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .add(Button::new("Show folder").icon(Icon::Folder))
+                                    .clicked()
+                                {
+                                    (app.platform.show_folder)();
+                                }
+                                retry = ui.add(Button::new("Check again").primary()).clicked();
+                            });
                         }
                         Phase::Open => {}
                     }

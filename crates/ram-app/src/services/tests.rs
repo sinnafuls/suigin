@@ -104,6 +104,10 @@ impl Rig {
         let platform = Platform {
             clipboard: Box::new(|| None),
             pick_file: Arc::new(|| None),
+            browser: None,
+            copy_secret: Arc::new(|_: &str| true),
+            clear_secret: Arc::new(|_: &str| {}),
+            show_folder: Arc::new(|| {}),
         };
         let mut app = App::new(engine, runtime.handle().clone(), platform);
         let folder = tempfile::tempdir().unwrap();

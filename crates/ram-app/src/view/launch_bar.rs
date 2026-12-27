@@ -9,13 +9,29 @@ use crate::theme;
 use crate::widgets::{self, Button, Item};
 
 /// A field with an accessible name instead of a visible one. True on Enter.
-fn entry(ui: &mut Ui, text: &mut String, name: &str, hint: &str, width: f32) -> bool {
+/// A `secret` one shows its text only while it has the keyboard.
+fn entry(
+    ui: &mut Ui,
+    text: &mut String,
+    name: &str,
+    hint: &str,
+    width: f32,
+    secret: bool,
+    focus: bool,
+) -> bool {
+    let id = egui::Id::unique(("launch bar", name));
+    let masked = secret && !ui.memory(|m| m.has_focus(id));
     let response = widgets::field(
         ui,
         egui::TextEdit::singleline(text)
+            .id(id)
+            .password(masked)
             .hint_text(hint)
             .desired_width((width - 20.0).max(20.0)),
     );
+    if focus {
+        response.request_focus();
+    }
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::TextInput, true, name));
     response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
@@ -67,6 +83,7 @@ fn contents(app: &mut App, ui: &mut Ui) {
     let space = ui.spacing().item_spacing.x;
     let taken = button.size(ui).x + theme::CONTROL + 2.0 * space;
     let room = (ui.available_width() - taken).max(80.0);
+    let focus = std::mem::take(&mut app.access.focus_target);
     match app.launch.mode {
         Mode::Game => {
             let first = (room - space) * 1.3 / 2.3;
@@ -76,13 +93,20 @@ fn contents(app: &mut App, ui: &mut Ui) {
                 "Game or place ID",
                 "Game link or place ID",
                 first,
+                false,
+                focus,
             );
+            // Anything but a server ID is a private server link or code.
+            let server = app.launch.server.trim();
+            let private = !server.is_empty() && uuid::Uuid::parse_str(server).is_err();
             launch |= entry(
                 ui,
                 &mut app.launch.server,
                 "Server",
                 "Any server, ID or private link",
                 room - space - first,
+                private,
+                false,
             );
         }
         Mode::Follow => {
@@ -92,6 +116,8 @@ fn contents(app: &mut App, ui: &mut Ui) {
                 "User to follow",
                 "User ID or profile link",
                 room,
+                false,
+                focus,
             );
         }
     }

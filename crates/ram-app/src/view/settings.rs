@@ -193,6 +193,14 @@ fn general(app: &mut App, ui: &mut Ui) {
             " days",
         );
     });
+    section(ui, "Pictures", |ui| {
+        flag(
+            ui,
+            "Show pictures",
+            "Faces and game icons, loaded from Roblox.",
+            &mut general.show_images,
+        );
+    });
     section(ui, "Presence", |ui| {
         flag(
             ui,

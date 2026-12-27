@@ -120,16 +120,6 @@ impl ToolDialog {
 
 // ----------------------------------------------------------------- actions
 
-/// Opens the account's browser window, where the user finishes what Roblox
-/// does not let the app do.
-fn open_browser_for(app: &mut App, account: AccountId) {
-    let name = app.name_of(account);
-    app.warn(
-        "The browser window is not part of this build yet.",
-        format!("Sign in to {name} on roblox.com in your own browser and finish it there."),
-    );
-}
-
 impl App {
     pub(crate) fn open_password_tool(&mut self) {
         let Some(account) = self.tools.as_ref().map(|t| t.account) else {
@@ -497,8 +487,8 @@ impl App {
 
 // ----------------------------------------------------------------- drawing
 
-/// The square for an outfit's picture. The picture cache connects here.
-fn outfit_picture(ui: &Ui, rect: Rect, _outfit: u64, name: &str) {
+/// The square of an outfit. The engine has no outfit pictures.
+fn outfit_picture(ui: &Ui, rect: Rect, name: &str) {
     widgets::face(ui, rect, None, name, false, theme::RADIUS_CONTROL);
 }
 
@@ -560,7 +550,7 @@ fn content(app: &mut App, ui: &mut Ui) {
     let mut browser = false;
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
-        let picture = app.faces.get(&user);
+        let picture = app.face(user);
         widgets::face(ui, rect, picture, &name, false, theme::RADIUS_CONTROL);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
@@ -594,7 +584,7 @@ fn content(app: &mut App, ui: &mut Ui) {
         );
     }
     if browser {
-        open_browser_for(app, id);
+        app.open_browser(id, crate::browser::HOME);
     }
     if app.tools.as_ref().is_some_and(|t| t.busy) {
         ui.add_space(8.0);
@@ -767,7 +757,7 @@ fn outfit_tile(ui: &mut Ui, outfit: &Outfit, on: bool) -> bool {
     }
     widgets::focus_ring(ui, &response, theme::RADIUS_CONTROL);
     let picture = Rect::from_min_size(rect.min + vec2(8.0, 4.0), vec2(72.0, 72.0));
-    outfit_picture(ui, picture, outfit.id, &outfit.name);
+    outfit_picture(ui, picture, &outfit.name);
     widgets::line(
         ui.painter(),
         pos2(rect.center().x, rect.bottom() - 14.0),

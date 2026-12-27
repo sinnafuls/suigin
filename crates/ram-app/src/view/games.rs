@@ -641,9 +641,14 @@ impl App {
 
 // ----------------------------------------------------------------- drawing
 
-/// The square for a game's icon. The picture cache connects here.
-fn game_picture(ui: &Ui, rect: Rect, _place: Option<PlaceId>, name: &str) {
-    widgets::face(ui, rect, None, name, false, theme::RADIUS_CONTROL);
+/// A game's icon, or its initial while there is none.
+fn game_picture(app: &App, ui: &Ui, rect: Rect, place: Option<PlaceId>, name: &str) {
+    let icon = place.and_then(|place| app.game_icon(place));
+    let icon = icon.map(|icon| widgets::Face {
+        grey: icon.clone(),
+        colour: icon,
+    });
+    widgets::face(ui, rect, icon.as_ref(), name, false, theme::RADIUS_CONTROL);
 }
 
 /// `18214` as `18.2K`.
@@ -792,7 +797,7 @@ fn list_row(app: &App, ui: &mut Ui, entry: &Entry) -> bool {
     widgets::focus_ring(ui, &response, theme::RADIUS_CONTROL);
     let picture =
         Rect::from_center_size(pos2(rect.left() + 24.0, rect.center().y), vec2(32.0, 32.0));
-    game_picture(ui, picture, entry.place, &entry.title);
+    game_picture(app, ui, picture, entry.place, &entry.title);
     let end = ui
         .painter()
         .layout_no_wrap(entry.end.clone(), Type::Secondary.font(), p.text3);
@@ -1034,7 +1039,7 @@ fn header(app: &mut App, ui: &mut Ui) {
         .filter(|t| !matches!(t, JoinTarget::Place { .. }));
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
-        game_picture(ui, rect, place, &name);
+        game_picture(app, ui, rect, place, &name);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             ui.add(egui::Label::new(Type::Dialog.text(&name)).truncate());
