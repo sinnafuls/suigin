@@ -3,10 +3,12 @@
 //! Front ends talk only to [`Engine`]. Its methods return errors to the caller
 //! and announce changes as [`Event`]s.
 
+mod actions;
 #[cfg(test)]
 mod client_tests;
 mod clients;
 mod error;
+mod notify;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -25,10 +27,13 @@ use ram_core::{
 };
 use time::{Duration, OffsetDateTime};
 use tokio::sync::broadcast;
+use uuid::Uuid;
 
 pub use clients::ClientParts;
 use clients::Clients;
 pub use error::EngineError;
+pub use notify::Notifier;
+pub use ram_watch::layout::Spread;
 pub use store::Store;
 use store::find_mut;
 
@@ -274,14 +279,51 @@ impl Engine {
         .await?
     }
 
+    /// Edits several accounts with one save. Missing ones are skipped.
+    pub async fn edit_accounts(
+        &self,
+        ids: &[AccountId],
+        mut edit: impl FnMut(&mut Account),
+    ) -> Result<(), EngineError> {
+        self.change(|data| {
+            for &id in ids {
+                if let Some(record) = find_mut(data, id) {
+                    edit(&mut record.account);
+                    record.account.id = id;
+                }
+            }
+        })
+        .await
+    }
+
+    /// Also takes the accounts out of saved sessions.
     pub async fn remove_accounts(&self, ids: &[AccountId]) -> Result<(), EngineError> {
-        self.change(|data| data.accounts.retain(|r| !ids.contains(&r.account.id)))
-            .await
+        self.change(|data| {
+            data.accounts.retain(|r| !ids.contains(&r.account.id));
+            for session in &mut data.sessions {
+                session.entries.retain(|e| !ids.contains(&e.account));
+            }
+        })
+        .await
     }
 
     /// Accounts missing from `order` keep their relative order at the end.
     pub async fn reorder_accounts(&self, order: &[AccountId]) -> Result<(), EngineError> {
+        self.arrange_accounts(order, Vec::new()).await
+    }
+
+    /// Reorders and moves accounts to other groups with one save.
+    pub async fn arrange_accounts(
+        &self,
+        order: &[AccountId],
+        groups: Vec<(AccountId, String)>,
+    ) -> Result<(), EngineError> {
         self.change(|data| {
+            for (id, group) in groups {
+                if let Some(record) = find_mut(data, id) {
+                    record.account.group = group;
+                }
+            }
             data.accounts.sort_by_key(|record| {
                 order
                     .iter()
@@ -518,6 +560,44 @@ impl Engine {
             },
         )
         .await
+    }
+
+    pub async fn remove_session(&self, id: Uuid) -> Result<(), EngineError> {
+        self.change(|data| data.sessions.retain(|s| s.id != id))
+            .await
+    }
+
+    /// The bearer token of the local API. `None` until one is made.
+    pub fn api_token(&self) -> Result<Option<SecretString>, EngineError> {
+        self.store.read(|data| data.secrets.api_token.clone())
+    }
+
+    /// Makes a new token. The old one stops working.
+    pub async fn renew_api_token(&self) -> Result<SecretString, EngineError> {
+        // Two v4 UUIDs hold 244 bits from the system's random source.
+        let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+        let token = SecretString::new(token);
+        let kept = token.clone();
+        self.change(|data| data.secrets.api_token = Some(kept))
+            .await?;
+        Ok(token)
+    }
+
+    pub fn has_discord_webhook(&self) -> Result<bool, EngineError> {
+        self.store
+            .read(|data| data.secrets.discord_webhook.is_some())
+    }
+
+    pub async fn set_discord_webhook(&self, url: Option<SecretString>) -> Result<(), EngineError> {
+        const WEBHOOKS: &str = "https://discord.com/api/webhooks/";
+        if url
+            .as_ref()
+            .is_some_and(|u| !u.expose().starts_with(WEBHOOKS))
+        {
+            let why = "A Discord webhook starts with https://discord.com/api/webhooks/.";
+            return Err(ApiError::InvalidInput(why).into());
+        }
+        self.change(|data| data.secrets.discord_webhook = url).await
     }
 
     /// Newest first.

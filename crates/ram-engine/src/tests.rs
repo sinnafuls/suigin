@@ -292,3 +292,54 @@ async fn import_never_overwrites_an_existing_account() {
     );
     assert_eq!(rig.saved_cookie(id).as_deref(), Some("FAKE-COOKIE-1"));
 }
+
+#[tokio::test]
+async fn moving_many_accounts_is_one_save() {
+    let rig = Rig::new().await;
+    let first = rig.add("FAKE-COOKIE-1").await;
+    let second = rig.add("FAKE-COOKIE-2").await;
+    let before = rig.vault.backups().unwrap().len();
+    let groups = vec![(first, "Alts".to_owned()), (second, "Alts".to_owned())];
+    rig.engine
+        .arrange_accounts(&[second, first], groups)
+        .await
+        .unwrap();
+    assert_eq!(rig.vault.backups().unwrap().len(), before + 1);
+    let accounts = rig.engine.accounts().unwrap();
+    assert_eq!([accounts[0].id, accounts[1].id], [second, first]);
+    assert!(accounts.iter().all(|a| a.group == "Alts"));
+}
+
+#[tokio::test]
+async fn a_new_api_token_replaces_the_old_one() {
+    let rig = Rig::new().await;
+    assert!(rig.engine.api_token().unwrap().is_none());
+    let old = rig.engine.renew_api_token().await.unwrap();
+    let new = rig.engine.renew_api_token().await.unwrap();
+    assert_eq!(new.expose().len(), 64);
+    assert_ne!(old.expose(), new.expose());
+    let kept = rig.engine.api_token().unwrap().unwrap();
+    assert_eq!(kept.expose(), new.expose());
+}
+
+#[tokio::test]
+async fn a_changed_password_replaces_only_a_saved_one() {
+    let rig = Rig::new().await;
+    let id = rig.add("FAKE-COOKIE-1").await;
+    let change = |new: &str| {
+        let new = SecretString::from(new);
+        async {
+            rig.engine
+                .change_password(id, &"FAKE-OLD".into(), new)
+                .await
+        }
+    };
+    change("FAKE-A").await.unwrap();
+    assert!(rig.engine.reveal_password(id).unwrap().is_none());
+    let mut settings = rig.engine.settings().unwrap();
+    settings.general.save_passwords = true;
+    rig.engine.set_settings(settings).await.unwrap();
+    change("FAKE-B").await.unwrap();
+    let saved = rig.engine.reveal_password(id).unwrap().unwrap();
+    assert_eq!(saved.expose(), "FAKE-B");
+}

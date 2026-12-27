@@ -603,15 +603,9 @@ impl App {
     pub fn move_to_group(&mut self, ids: Vec<AccountId>, group: String) {
         let engine = Arc::clone(&self.engine);
         self.change(async move {
-            let mut result = Ok(());
-            for id in ids {
-                let group = group.clone();
-                result = engine
-                    .edit_account(id, |a| a.group = group)
-                    .await
-                    .and(result);
-            }
-            result
+            engine
+                .edit_accounts(&ids, |a| a.group.clone_from(&group))
+                .await
         });
     }
 
@@ -621,16 +615,7 @@ impl App {
             return;
         };
         let engine = Arc::clone(&self.engine);
-        self.change(async move {
-            let mut result = Ok(());
-            for (id, group) in change.regroup {
-                result = engine
-                    .edit_account(id, |a| a.group = group)
-                    .await
-                    .and(result);
-            }
-            engine.reorder_accounts(&change.order).await.and(result)
-        });
+        self.change(async move { engine.arrange_accounts(&change.order, change.regroup).await });
     }
 
     pub fn sort_by_name(&mut self) {

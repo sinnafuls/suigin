@@ -2,11 +2,14 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use async_trait::async_trait;
-use ram_core::instance::{ConnectionState, ProcessKey, RelaunchPolicy};
+use ram_core::instance::{ConnectionState, ProcessKey, RelaunchPolicy, WindowRect};
 use ram_core::mock::{MemoryVault, MockApi, MockGuard, MockProcesses};
-use ram_core::roblox::Game;
+use ram_core::roblox::{Game, GameServer};
+use ram_core::settings::SessionEntry;
 use ram_core::traits::{ClientLauncher, LaunchRequest, ProcessSample, SingletonGuard};
-use ram_core::{BrowserTrackerId, JoinTarget, LaunchError, LaunchStage, PlaceId, VaultError};
+use ram_core::{
+    BrowserTrackerId, JobId, JoinTarget, LaunchError, LaunchStage, PlaceId, VaultError,
+};
 use time::macros::datetime;
 
 use super::*;
@@ -28,6 +31,7 @@ impl LegacyImporter for NoImporter {
 struct FakeLauncher {
     processes: Arc<MockProcesses>,
     launched: Mutex<Vec<(AccountId, BrowserTrackerId)>>,
+    targets: Mutex<Vec<JoinTarget>>,
 }
 
 #[async_trait]
@@ -35,6 +39,7 @@ impl ClientLauncher for FakeLauncher {
     async fn launch(&self, request: LaunchRequest) -> Result<Option<ProcessKey>, LaunchError> {
         let mut launched = self.launched.lock().unwrap();
         launched.push((request.account, request.tracker));
+        self.targets.lock().unwrap().push(request.target);
         let number = launched.len() as u32;
         let key = ProcessKey {
             pid: number,
@@ -88,6 +93,7 @@ impl Rig {
         let launcher = Arc::new(FakeLauncher {
             processes: processes.clone(),
             launched: Mutex::default(),
+            targets: Mutex::default(),
         });
         let guard = Arc::new(MockGuard::default());
         let logs = tempfile::tempdir().unwrap();
@@ -370,4 +376,205 @@ async fn without_multi_instance_two_accounts_do_not_fight() {
     }
     tokio::task::yield_now().await;
     assert_eq!(rig.launches(), 2);
+}
+
+const CORNER: WindowRect = WindowRect {
+    x: 100,
+    y: 50,
+    width: 800,
+    height: 600,
+};
+
+#[tokio::test]
+async fn a_session_starts_everyone_and_places_their_windows() {
+    let mut rig = Rig::new(true).await;
+    let entry = |account, id, window| SessionEntry {
+        account,
+        target: place(id),
+        window,
+    };
+    let session = Session {
+        id: Uuid::new_v4(),
+        name: "Evening".into(),
+        entries: vec![
+            entry(rig.first, 1, Some(CORNER)),
+            entry(rig.second, 2, None),
+            entry(AccountId::random(), 3, None),
+        ],
+        hotkey: None,
+    };
+    let id = session.id;
+    rig.engine.save_session(session).await.unwrap();
+    assert_eq!(rig.engine.start_session(id).unwrap(), 2);
+    let LaunchStage::Started {
+        process: Some(process),
+    } = rig.outcome(rig.first).await
+    else {
+        panic!("not started");
+    };
+    rig.outcome(rig.second).await;
+    rig.engine.scan(NOW).await.unwrap();
+    let moved = |rig: &Rig| rig.processes.windows.lock().unwrap().clone();
+    assert_eq!(moved(&rig), [(process, CORNER)].into());
+
+    // Only once: the user may move it afterwards.
+    let elsewhere = WindowRect { x: 0, ..CORNER };
+    let set = |rect| rig.processes.windows.lock().unwrap().insert(process, rect);
+    set(elsewhere);
+    rig.engine.scan(minutes(1)).await.unwrap();
+    assert_eq!(moved(&rig)[&process], elsewhere);
+
+    let copy = rig
+        .engine
+        .session_from_running("Copy".into())
+        .await
+        .unwrap();
+    assert_eq!(copy.entries.len(), 2);
+    assert_eq!(copy.entries[0].target, place(1));
+    assert_eq!(copy.entries[0].window, Some(elsewhere));
+
+    rig.engine.remove_accounts(&[rig.first]).await.unwrap();
+    assert_eq!(rig.engine.sessions().unwrap()[0].entries.len(), 2);
+    rig.engine.remove_session(id).await.unwrap();
+    assert!(matches!(
+        rig.engine.start_session(id),
+        Err(EngineError::NoSuchSession)
+    ));
+}
+
+#[tokio::test]
+async fn a_window_is_remembered_once_it_rests() {
+    let mut rig = Rig::new(false).await;
+    let mut settings = rig.engine.settings().unwrap();
+    settings.watch.remember_windows = true;
+    rig.engine.set_settings(settings).await.unwrap();
+    let process = rig.launch(rig.first).await;
+    let set = |x| {
+        let rect = WindowRect { x, ..CORNER };
+        rig.processes.windows.lock().unwrap().insert(process, rect);
+    };
+    let saved = || rig.engine.accounts().unwrap()[0].window;
+    set(1);
+    rig.engine.scan(NOW).await.unwrap();
+    set(2);
+    rig.engine.scan(NOW).await.unwrap();
+    assert_eq!(saved(), None);
+    rig.engine.scan(NOW).await.unwrap();
+    assert_eq!(saved(), Some(WindowRect { x: 2, ..CORNER }));
+}
+
+#[tokio::test]
+async fn windows_are_tiled() {
+    let mut rig = Rig::new(true).await;
+    for account in [rig.first, rig.second] {
+        let process = rig.launch(account).await;
+        rig.processes
+            .windows
+            .lock()
+            .unwrap()
+            .insert(process, CORNER);
+    }
+    rig.engine.scan(NOW).await.unwrap();
+    rig.engine.arrange_windows(Spread::All).await.unwrap();
+    let windows = rig.processes.windows.lock().unwrap();
+    let mut left: Vec<_> = windows.values().map(|r| (r.x, r.width)).collect();
+    left.sort_unstable();
+    assert_eq!(left, [(0, 960), (960, 960)]);
+}
+
+#[tokio::test]
+async fn a_server_with_room_is_chosen() {
+    let mut rig = Rig::new(false).await;
+    let server = |number, playing| GameServer {
+        job: JobId(Uuid::from_u128(number)),
+        playing,
+        max_players: 10,
+        ping_ms: None,
+        fps: None,
+        player_tokens: Vec::new(),
+    };
+    *rig.api.servers.lock().unwrap() =
+        vec![server(1, 0), server(2, 10), server(3, 7), server(4, 4)];
+    let mut settings = rig.engine.settings().unwrap();
+    settings.launch.shuffle_server = true;
+    settings.launch.shuffle_prefers_smallest = true;
+    rig.engine.set_settings(settings).await.unwrap();
+    rig.launch(rig.first).await;
+    let chosen = JoinTarget::Server {
+        place: PlaceId(1234),
+        job: JobId(Uuid::from_u128(4)),
+    };
+    assert_eq!(*rig.launcher.targets.lock().unwrap(), [chosen]);
+
+    // Nothing suitable: an ordinary join.
+    rig.api.servers.lock().unwrap().clear();
+    rig.launch(rig.first).await;
+    assert_eq!(rig.launcher.targets.lock().unwrap()[1], place(1234));
+}
+
+#[derive(Default)]
+struct FakeNotifier(Mutex<Vec<String>>);
+
+#[async_trait]
+impl Notifier for FakeNotifier {
+    fn toast(&self, title: &str, body: &str) {
+        self.0.lock().unwrap().push(format!("{title}: {body}"));
+    }
+    async fn webhook(&self, url: &SecretString, text: &str) -> bool {
+        assert!(url.expose().starts_with("https://discord.com/"));
+        self.0.lock().unwrap().push(format!("discord {text}"));
+        false
+    }
+}
+
+#[tokio::test]
+async fn trouble_is_reported_once_and_a_wanted_exit_is_not() {
+    let mut rig = Rig::new(false).await;
+    let told = Arc::new(FakeNotifier::default());
+    rig.engine.notify_with(told.clone());
+    let bad = Some("https://example.com/FAKE".into());
+    assert!(rig.engine.set_discord_webhook(bad).await.is_err());
+    let good = Some("https://discord.com/api/webhooks/1/FAKE".into());
+    rig.engine.set_discord_webhook(good).await.unwrap();
+    let mut settings = rig.engine.settings().unwrap();
+    settings.notifications.discord = true;
+    rig.engine.set_settings(settings).await.unwrap();
+
+    // Closed by the user: no news.
+    let process = rig.launch(rig.first).await;
+    rig.engine.scan(NOW).await.unwrap();
+    rig.engine.close_client(process).await.unwrap();
+    rig.engine.scan(NOW).await.unwrap();
+    // Crashed: news.
+    let process = rig.launch(rig.first).await;
+    rig.engine.scan(NOW).await.unwrap();
+    rig.kill(process);
+    rig.engine.scan(NOW).await.unwrap();
+    // Expired, found twice: told once.
+    rig.api.users.lock().unwrap().remove("FAKE-COOKIE-2");
+    rig.engine.check_health(&[rig.second]).await.unwrap();
+    rig.engine.check_health(&[rig.second]).await.unwrap();
+
+    let all = async {
+        while told.0.lock().unwrap().len() < 4 {
+            tokio::task::yield_now().await;
+        }
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(5), all)
+        .await
+        .unwrap();
+    assert_eq!(
+        *told.0.lock().unwrap(),
+        [
+            "fake_one: The client closed unexpectedly",
+            "discord fake_one: The client closed unexpectedly",
+            "fake_two: The session has expired. Sign in again.",
+            "discord fake_two: The session has expired. Sign in again.",
+        ]
+    );
+    let failed = rig.notices();
+    assert!(failed.iter().any(|m| m.contains("Discord")));
 }

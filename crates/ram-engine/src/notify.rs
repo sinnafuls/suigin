@@ -1,0 +1,150 @@
+//! Tells the user about disconnects and expired sessions outside the window.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Weak};
+
+use async_trait::async_trait;
+use ram_core::instance::ConnectionState;
+use ram_core::settings::NotificationSettings;
+use ram_core::{AccountId, Event, SecretString, SessionHealth, Severity};
+use tokio::sync::broadcast::Receiver;
+use tokio::sync::broadcast::error::RecvError;
+
+use crate::{Engine, store};
+
+/// The code of a disconnect the user asked for.
+const CLIENT_LEFT: u32 = 285;
+
+#[async_trait]
+pub trait Notifier: Send + Sync {
+    fn toast(&self, title: &str, body: &str);
+    /// Posts to a Discord webhook; `false` when that failed. The address is a
+    /// secret, and `text` holds names users chose, so mentions must be off.
+    async fn webhook(&self, url: &SecretString, text: &str) -> bool;
+}
+
+impl Engine {
+    /// Starts sending notifications, as far as the settings ask for them.
+    pub fn notify_with(self: &Arc<Self>, notifier: Arc<dyn Notifier>) {
+        tokio::spawn(run(Arc::downgrade(self), self.events(), notifier));
+    }
+
+    fn public_name(&self, id: AccountId) -> String {
+        let name = self.store.read(|data| {
+            let account = &store::find(data, id)?.account;
+            let hidden = data.settings.general.hide_usernames && account.alias.is_empty();
+            (!hidden).then(|| account.label().to_owned())
+        });
+        name.ok()
+            .flatten()
+            .unwrap_or_else(|| "An account".to_owned())
+    }
+
+    async fn notify(&self, notifier: &dyn Notifier, how: &NotificationSettings, news: &News) {
+        let title = self.public_name(news.account);
+        if how.toast {
+            notifier.toast(&title, &news.text);
+        }
+        if !how.discord {
+            return;
+        }
+        let url = self.store.read(|data| data.secrets.discord_webhook.clone());
+        if let Ok(Some(url)) = url
+            && !notifier
+                .webhook(&url, &format!("{title}: {}", news.text))
+                .await
+        {
+            self.emit(Event::Notice {
+                severity: Severity::Warning,
+                message: "A Discord notification could not be sent.".to_owned(),
+                next_step: Some("Check the webhook address in the settings.".to_owned()),
+            });
+        }
+    }
+}
+
+struct News {
+    account: AccountId,
+    text: String,
+    /// Otherwise about an expired session.
+    disconnect: bool,
+}
+
+/// Turns events into news, once per incident.
+#[derive(Default)]
+struct Reporter {
+    told: HashSet<ram_core::instance::ProcessKey>,
+    health: HashMap<AccountId, SessionHealth>,
+}
+
+impl Reporter {
+    fn hear(&mut self, event: Event) -> Option<News> {
+        match event {
+            Event::Instance { instance } => {
+                let account = instance.account?;
+                let text = match instance.connection {
+                    ConnectionState::InGame => {
+                        self.told.remove(&instance.process);
+                        return None;
+                    }
+                    ConnectionState::Disconnected { code, reason } if code != Some(CLIENT_LEFT) => {
+                        reason
+                    }
+                    ConnectionState::Exited { crashed: true } => {
+                        "The client closed unexpectedly".to_owned()
+                    }
+                    _ => return None,
+                };
+                self.told.insert(instance.process).then_some(News {
+                    account,
+                    text,
+                    disconnect: true,
+                })
+            }
+            Event::InstanceGone { process, .. } => {
+                self.told.remove(&process);
+                None
+            }
+            Event::Health { account, health } => {
+                let before = self.health.insert(account, health);
+                let news = health == SessionHealth::Expired && before != Some(health);
+                news.then(|| News {
+                    account,
+                    text: "The session has expired. Sign in again.".to_owned(),
+                    disconnect: false,
+                })
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Runs until the engine is dropped, which closes the channel.
+async fn run(engine: Weak<Engine>, mut events: Receiver<Event>, notifier: Arc<dyn Notifier>) {
+    let mut reporter = Reporter::default();
+    loop {
+        let event = match events.recv().await {
+            Ok(event) => event,
+            Err(RecvError::Lagged(_)) => continue,
+            Err(RecvError::Closed) => return,
+        };
+        let Some(news) = reporter.hear(event) else {
+            continue;
+        };
+        let Some(engine) = engine.upgrade() else {
+            return;
+        };
+        let Ok(settings) = engine.settings() else {
+            continue;
+        };
+        let how = settings.notifications;
+        let wanted = if news.disconnect {
+            how.on_disconnect
+        } else {
+            how.on_session_expired
+        };
+        if wanted {
+            engine.notify(&*notifier, &how, &news).await;
+        }
+    }
+}

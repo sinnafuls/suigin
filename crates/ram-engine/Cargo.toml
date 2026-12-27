@@ -11,6 +11,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+async-trait.workspace = true
 ram-core.workspace = true
 ram-launch.workspace = true
 ram-watch.workspace = true
@@ -21,6 +22,5 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-async-trait.workspace = true
 ram-core = { workspace = true, features = ["mock"] }
 tempfile.workspace = true

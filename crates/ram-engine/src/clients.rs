@@ -4,22 +4,24 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
-use ram_core::instance::{InstanceSnapshot, ProcessKey};
-use ram_core::settings::{LaunchSettings, RecentGame};
+use ram_core::instance::{InstanceSnapshot, ProcessKey, WatchRules, WindowRect};
+use ram_core::roblox::ServerOrder;
+use ram_core::settings::{LaunchSettings, RecentGame, Session, SessionEntry};
 use ram_core::traits::{
     ClientLauncher, LaunchRequest, ProcessControl, ProcessSample, SingletonGuard,
 };
 use ram_core::{
-    AccountId, ApiError, BrowserTrackerId, Event, JoinTarget, LaunchError, SessionHealth, Severity,
-    WatchError,
+    AccountId, ApiError, BrowserTrackerId, Credential, Event, JoinTarget, LaunchError, PlaceId,
+    SessionHealth, Severity, WatchError,
 };
 use ram_launch::queue::{LaunchQueue, Progress};
+use ram_watch::layout::{self, Spread, WindowSeen};
 use ram_watch::logs::{LogSnapshot, LogTracker};
 use time::OffsetDateTime;
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
-use crate::watch::{Scan, Watch, Watched};
+use crate::watch::{Goal, Scan, Watch, Watched};
 use crate::{Engine, EngineError, store};
 
 const SHORTEST_SCAN: Duration = Duration::from_millis(500);
@@ -158,6 +160,14 @@ impl Engine {
         self: &Arc<Self>,
         jobs: Vec<(AccountId, JoinTarget)>,
     ) -> Result<usize, EngineError> {
+        let goal = |target| Goal {
+            target,
+            window: None,
+        };
+        self.launch_goals(jobs.into_iter().map(|(id, t)| (id, goal(t))).collect())
+    }
+
+    fn launch_goals(self: &Arc<Self>, jobs: Vec<(AccountId, Goal)>) -> Result<usize, EngineError> {
         let clients = self.clients()?;
         if jobs.len() > 1 && !multi_instance(&self.settings()?.launch) {
             return Err(LaunchError::Unsupported(
@@ -166,9 +176,9 @@ impl Engine {
             .into());
         }
         let mut accepted = 0;
-        for (account, target) in jobs {
+        for (account, goal) in jobs {
             lock(&clients.watch).forget_failures(account);
-            accepted += usize::from(self.enqueue(clients, account, target, false));
+            accepted += usize::from(self.enqueue(clients, account, goal, false));
         }
         Ok(accepted)
     }
@@ -177,29 +187,29 @@ impl Engine {
         self: &Arc<Self>,
         clients: &Clients,
         account: AccountId,
-        target: JoinTarget,
+        goal: Goal,
         automatic: bool,
     ) -> bool {
         let engine = Arc::downgrade(self);
         clients.queue.enqueue(account, move |progress| {
-            let (engine, target) = (Weak::clone(&engine), target.clone());
+            let (engine, goal) = (Weak::clone(&engine), goal.clone());
             async move {
                 let engine = engine.upgrade().ok_or(LaunchError::Cancelled)?;
-                engine.start_client(target, automatic, progress).await
+                engine.start_client(goal, automatic, progress).await
             }
         })
     }
 
     async fn start_client(
         self: &Arc<Self>,
-        target: JoinTarget,
+        goal: Goal,
         automatic: bool,
         progress: Progress,
     ) -> Result<Option<ProcessKey>, LaunchError> {
         let account = progress.account();
         let clients = self.clients.as_ref().ok_or(LaunchError::Cancelled)?;
         let result = self
-            .try_start(clients, target, automatic, &progress)
+            .try_start(clients, goal, automatic, &progress)
             .await
             .map_err(|error| match error {
                 EngineError::Api(error) => error.into(),
@@ -224,7 +234,7 @@ impl Engine {
     async fn try_start(
         self: &Arc<Self>,
         clients: &Clients,
-        target: JoinTarget,
+        goal: Goal,
         automatic: bool,
         progress: &Progress,
     ) -> Result<Option<ProcessKey>, EngineError> {
@@ -235,7 +245,12 @@ impl Engine {
             clients.hold(&settings)?;
         }
         let who = self.store.credential(id)?;
-        let resolved = self.api.resolve_target(&who, target.clone()).await?;
+        let resolved = match goal.target {
+            JoinTarget::Place { place } if settings.shuffle_server => {
+                self.pick_server(&who, place, &settings).await
+            }
+            _ => self.api.resolve_target(&who, goal.target.clone()).await?,
+        };
         if automatic || settings.close_previous_instance {
             let old = lock(&clients.watch).replaceable(id);
             for process in old {
@@ -248,29 +263,112 @@ impl Engine {
         // comes last because it is short-lived.
         let who = self.store.credential(id)?;
         let ticket = self.api.auth_ticket(&who).await?;
-        let (fps_cap, priority) = self
+        let account = self
             .store
-            .read(|data| store::find(data, id).map(|r| (r.account.fps_cap, r.account.priority)))?
+            .read(|data| store::find(data, id).map(|r| r.account.clone()))?
             .ok_or(EngineError::NoSuchAccount)?;
         // Twelve digits at most, like the website's.
         let tracker = BrowserTrackerId((Uuid::new_v4().as_u128() % 1_000_000_000_000) as u64);
 
-        lock(&clients.watch).starting(id, tracker, target.clone());
+        let window = goal.window.or(account.window);
+        lock(&clients.watch).starting(id, tracker, goal.clone(), window);
         progress.starting();
         let request = LaunchRequest {
             account: id,
             target: resolved,
             ticket,
             tracker,
-            fps_cap,
-            priority,
+            fps_cap: account.fps_cap,
+            priority: account.priority,
         };
         let process = clients.launcher.launch(request).await?;
         // No await from here on: a cancelled launch must not lose its client.
         lock(&clients.watch).started(id, tracker, process, !multi);
         let engine = Arc::clone(self);
-        tokio::spawn(async move { engine.record_launch(id, tracker, &target).await });
+        tokio::spawn(async move { engine.record_launch(id, tracker, &goal.target).await });
         Ok(process)
+    }
+
+    /// A server with room and players in it. An ordinary join when there is
+    /// none or the list cannot be read.
+    async fn pick_server(
+        &self,
+        who: &Credential,
+        place: PlaceId,
+        settings: &LaunchSettings,
+    ) -> JoinTarget {
+        let smallest = settings.shuffle_prefers_smallest;
+        let pages = if smallest {
+            1
+        } else {
+            settings.shuffle_pages.max(1)
+        };
+        let mut found = Vec::new();
+        let mut cursor = None;
+        for _ in 0..pages {
+            let order = ServerOrder::FewestPlayersFirst;
+            let page = self.api.servers(Some(who), place, order, cursor.as_deref());
+            let page = match page.await {
+                Ok(page) => page,
+                Err(error) => {
+                    tracing::warn!(%error, "the server list could not be read");
+                    break;
+                }
+            };
+            let open = page.items.into_iter();
+            found.extend(open.filter(|s| s.playing > 0 && s.playing < s.max_players));
+            cursor = page.next;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        let choice = if smallest {
+            found.iter().min_by_key(|server| server.playing)
+        } else {
+            let count = (found.len() as u128).max(1);
+            found.get((Uuid::new_v4().as_u128() % count) as usize)
+        };
+        choice.map_or(JoinTarget::Place { place }, |server| JoinTarget::Server {
+            place,
+            job: server.job,
+        })
+    }
+
+    /// Starts every account of a saved session. Entries whose account is gone
+    /// are left out.
+    pub fn start_session(self: &Arc<Self>, id: Uuid) -> Result<usize, EngineError> {
+        let jobs = self.store.read(|data| {
+            let session = data.sessions.iter().find(|s| s.id == id)?;
+            let entries = session.entries.iter();
+            let known = entries.filter(|e| store::find(data, e.account).is_some());
+            let goals = known.map(|entry| {
+                let goal = Goal {
+                    target: entry.target.clone(),
+                    window: entry.window,
+                };
+                (entry.account, goal)
+            });
+            Some(goals.collect())
+        })?;
+        self.launch_goals(jobs.ok_or(EngineError::NoSuchSession)?)
+    }
+
+    /// Launches the account again to where it was last sent, or else to its
+    /// saved game.
+    pub fn launch_again(self: &Arc<Self>, account: AccountId) -> Result<usize, EngineError> {
+        let last = lock(&self.clients()?.watch).goal_of(account);
+        let goal = match last {
+            Some(goal) => goal,
+            None => self
+                .store
+                .read(|data| store::find(data, account)?.account.saved_target.clone())?
+                .map(|target| Goal {
+                    target,
+                    window: None,
+                })
+                .ok_or(ApiError::InvalidInput("There is no game to launch."))?,
+        };
+        self.launch_goals(vec![(account, goal)])
     }
 
     async fn record_launch(&self, id: AccountId, tracker: BrowserTrackerId, target: &JoinTarget) {
@@ -361,6 +459,167 @@ impl Engine {
         clients.close(process).await
     }
 
+    /// A session of what is running now, not saved yet.
+    pub async fn session_from_running(&self, name: String) -> Result<Session, EngineError> {
+        let clients = self.clients()?;
+        let goals: Vec<_> = {
+            let watch = lock(&clients.watch);
+            let running = watch.snapshots().into_iter();
+            running
+                .filter_map(|s| {
+                    let account = s.account?;
+                    Some((s.process, account, watch.goal_of(account)?.target))
+                })
+                .collect()
+        };
+        let processes = Arc::clone(&clients.processes);
+        let entries = blocking(move || {
+            let entry = |(process, account, target)| SessionEntry {
+                account,
+                target,
+                window: processes.window_rect(process).ok(),
+            };
+            goals.into_iter().map(entry).collect()
+        });
+        Ok(Session {
+            id: Uuid::new_v4(),
+            name,
+            entries: entries.await?,
+            hotkey: None,
+        })
+    }
+
+    // -------------------------------------------------------------- windows
+
+    async fn with_window(
+        &self,
+        act: impl FnOnce(&dyn ProcessControl) -> Result<(), WatchError> + Send + 'static,
+    ) -> Result<(), EngineError> {
+        let processes = Arc::clone(&self.clients()?.processes);
+        Ok(blocking(move || act(&*processes)).await??)
+    }
+
+    pub async fn focus_client(&self, process: ProcessKey) -> Result<(), EngineError> {
+        self.with_window(move |windows| windows.focus(process))
+            .await
+    }
+
+    pub async fn minimise_client(&self, process: ProcessKey) -> Result<(), EngineError> {
+        self.with_window(move |windows| windows.minimise(process))
+            .await
+    }
+
+    /// Focuses the newest client of an account.
+    pub async fn focus_account(&self, account: AccountId) -> Result<(), EngineError> {
+        let mut running = self.instances()?.into_iter().rev();
+        let client = running.find(|s| s.account == Some(account));
+        self.focus_client(client.ok_or(WatchError::Gone)?.process)
+            .await
+    }
+
+    /// Work areas of all monitors, primary first.
+    pub async fn monitors(&self) -> Result<Vec<WindowRect>, EngineError> {
+        let processes = Arc::clone(&self.clients()?.processes);
+        Ok(blocking(move || processes.monitors()).await??)
+    }
+
+    /// Tiles the windows of all running clients, oldest first.
+    pub async fn arrange_windows(&self, spread: Spread) -> Result<(), EngineError> {
+        let running = self.instances()?;
+        self.with_window(move |windows| {
+            let keys = running.iter().map(|s| s.process);
+            let open: Vec<_> = keys.filter(|k| windows.window_rect(*k).is_ok()).collect();
+            let tiles = layout::arrange(&windows.monitors()?, open.len(), spread);
+            let mut result = Ok(());
+            for (process, tile) in open.into_iter().zip(tiles) {
+                // One window that fails does not stop the others.
+                result = result.and(windows.move_window(process, tile));
+            }
+            result
+        })
+        .await
+    }
+
+    async fn place_windows(
+        &self,
+        clients: &Clients,
+        moves: Vec<(ProcessKey, WindowRect)>,
+    ) -> Result<(), EngineError> {
+        if moves.is_empty() {
+            return Ok(());
+        }
+        let processes = Arc::clone(&clients.processes);
+        let failed = blocking(move || {
+            let monitors = processes.monitors()?;
+            let mut failed = Vec::new();
+            for (process, saved) in moves {
+                let Some(rect) = layout::clamp(saved, &monitors) else {
+                    continue;
+                };
+                if let Err(error) = processes.move_window(process, rect) {
+                    failed.push((process, saved, error));
+                }
+            }
+            Ok::<_, WatchError>(failed)
+        });
+        for (process, saved, error) in failed.await?? {
+            if matches!(error, WatchError::NoWindow) {
+                lock(&clients.watch).place_later(process, saved);
+            } else {
+                tracing::warn!(%error, "a window was not moved into place");
+            }
+        }
+        Ok(())
+    }
+
+    async fn remember_windows(
+        &self,
+        clients: &Clients,
+        rules: WatchRules,
+        now: OffsetDateTime,
+    ) -> Result<(), EngineError> {
+        let placed = lock(&clients.watch).placed();
+        if !rules.remember_windows || placed.is_empty() {
+            return Ok(());
+        }
+        let processes = Arc::clone(&clients.processes);
+        let look = move || {
+            let rect = |(account, key)| Some((account, key, processes.window_rect(key).ok()?));
+            let rects: Vec<_> = placed.into_iter().filter_map(rect).collect();
+            Ok::<_, WatchError>((processes.monitors()?, rects))
+        };
+        let (monitors, rects) = blocking(look).await??;
+        let settled: Vec<_> = {
+            let mut watch = lock(&clients.watch);
+            let still = rects.into_iter().filter(|r| watch.is_settled(r.1, r.2));
+            still.collect()
+        };
+        let seen: Vec<_> = self.store.read(|data| {
+            let seen = settled.into_iter().filter_map(|(account, process, rect)| {
+                Some(WindowSeen {
+                    account,
+                    process,
+                    is_tray: false,
+                    rect,
+                    saved: store::find(data, account)?.account.window,
+                })
+            });
+            seen.collect()
+        })?;
+        let changed = layout::to_remember(&rules, &monitors, &seen, now);
+        if changed.is_empty() {
+            return Ok(());
+        }
+        self.change(|data| {
+            for (account, rect) in changed {
+                if let Some(record) = store::find_mut(data, account) {
+                    record.account.window = Some(rect);
+                }
+            }
+        })
+        .await
+    }
+
     pub(crate) async fn scan(self: &Arc<Self>, now: OffsetDateTime) -> Result<(), EngineError> {
         let clients = self.clients()?;
         let known = lock(&clients.watch).known();
@@ -389,10 +648,11 @@ impl Engine {
                 self.warn(Severity::Warning, &error);
             }
         }
-        for (account, target) in plan.relaunch {
-            self.enqueue(clients, account, target, true);
+        for (account, goal) in plan.relaunch {
+            self.enqueue(clients, account, goal, true);
         }
-        Ok(())
+        self.place_windows(clients, plan.place).await?;
+        self.remember_windows(clients, settings.watch, now).await
     }
 }
 

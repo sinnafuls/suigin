@@ -3,13 +3,15 @@
 
 use std::collections::{HashMap, HashSet};
 
-use ram_core::instance::{ConnectionState, InstanceSnapshot, ProcessKey, RelaunchPolicy};
+use ram_core::instance::{
+    ConnectionState, InstanceSnapshot, ProcessKey, RelaunchPolicy, WindowRect,
+};
 use ram_core::settings::Settings;
 use ram_core::traits::ProcessSample;
 use ram_core::{AccountId, BrowserTrackerId, Event, JoinTarget, Severity};
 use ram_watch::logs::{LogSnapshot, exit_state, match_logs};
 use ram_watch::relaunch::{Decision, RelaunchTracker};
-use ram_watch::rules::{self, Observed};
+use ram_watch::rules::{self, Observed, START_GRACE};
 use time::OffsetDateTime;
 
 use crate::clients::multi_instance;
@@ -43,14 +45,27 @@ pub(crate) struct Watched {
 pub(crate) struct Plan {
     pub events: Vec<Event>,
     pub close: Vec<ProcessKey>,
-    pub relaunch: Vec<(AccountId, JoinTarget)>,
+    pub relaunch: Vec<(AccountId, Goal)>,
+    pub place: Vec<(ProcessKey, WindowRect)>,
+}
+
+/// What an account was last launched for.
+#[derive(Clone)]
+pub(crate) struct Goal {
+    pub target: JoinTarget,
+    /// Overrides the position saved with the account.
+    pub window: Option<WindowRect>,
 }
 
 pub(crate) struct Watch {
     since: OffsetDateTime,
     clients: HashMap<ProcessKey, Client>,
     launches: HashMap<BrowserTrackerId, AccountId>,
-    targets: HashMap<AccountId, JoinTarget>,
+    goals: HashMap<AccountId, Goal>,
+    /// Windows still to be moved into place, once.
+    placing: HashMap<BrowserTrackerId, WindowRect>,
+    /// Window positions at the previous scan.
+    positions: HashMap<ProcessKey, WindowRect>,
     /// Expected to end, so their exit is not a crash.
     closing: HashSet<ProcessKey>,
     relaunch: RelaunchTracker,
@@ -64,7 +79,9 @@ impl Watch {
             since,
             clients: HashMap::new(),
             launches: HashMap::new(),
-            targets: HashMap::new(),
+            goals: HashMap::new(),
+            placing: HashMap::new(),
+            positions: HashMap::new(),
             closing: HashSet::new(),
             relaunch: RelaunchTracker::new(),
             gave_up: HashSet::new(),
@@ -113,9 +130,40 @@ impl Watch {
     }
 
     /// Before the start, so that a scan during it recognises the client.
-    pub fn starting(&mut self, account: AccountId, tracker: BrowserTrackerId, target: JoinTarget) {
+    pub fn starting(
+        &mut self,
+        account: AccountId,
+        tracker: BrowserTrackerId,
+        goal: Goal,
+        window: Option<WindowRect>,
+    ) {
         self.launches.insert(tracker, account);
-        self.targets.insert(account, target);
+        self.goals.insert(account, goal);
+        if let Some(window) = window {
+            self.placing.insert(tracker, window);
+        }
+    }
+
+    /// The window was not there after all: try again at the next scan.
+    pub fn place_later(&mut self, process: ProcessKey, window: WindowRect) {
+        if let Some(tracker) = self.clients.get(&process).and_then(|c| c.tracker) {
+            self.placing.insert(tracker, window);
+        }
+    }
+
+    /// Clients whose window position may be worth remembering.
+    pub fn placed(&self) -> Vec<(AccountId, ProcessKey)> {
+        self.clients
+            .iter()
+            .filter(|(_, c)| !c.tray && c.tracker.is_none_or(|t| !self.placing.contains_key(&t)))
+            .filter_map(|(key, c)| Some((c.account?, *key)))
+            .collect()
+    }
+
+    /// Whether the window is where it was at the previous scan, so that a
+    /// window being dragged is not saved over and over.
+    pub fn is_settled(&mut self, process: ProcessKey, rect: WindowRect) -> bool {
+        self.positions.insert(process, rect) == Some(rect)
     }
 
     /// `replaces_others`: without multi-instance, Roblox closes the client that
@@ -175,7 +223,29 @@ impl Watch {
         self.running(scan, &policies, log_of, now, &mut plan);
         self.enforce(scan, settings, &policies, log_of, now, &mut plan);
         self.decide(settings, accounts, now, &mut plan);
+        self.place(scan, now, &mut plan);
         plan
+    }
+
+    /// Moves a window only once the client is past starting, because it may
+    /// still position itself until then.
+    fn place(&mut self, scan: &Scan, now: OffsetDateTime, plan: &mut Plan) {
+        for sample in scan.samples.iter().filter(|s| s.window_title.is_some()) {
+            let Some(client) = self.clients.get(&sample.key) else {
+                continue;
+            };
+            let starting = client
+                .last
+                .as_ref()
+                .is_none_or(|last| last.connection == ConnectionState::Starting);
+            let age = now - ram_watch::process_started_at(sample.key);
+            if starting && age < START_GRACE {
+                continue;
+            }
+            if let Some(window) = client.tracker.and_then(|t| self.placing.remove(&t)) {
+                plan.place.push((sample.key, window));
+            }
+        }
     }
 
     fn ended<'a>(
@@ -191,8 +261,18 @@ impl Watch {
             let Some(client) = self.clients.remove(&key) else {
                 continue;
             };
+            self.positions.remove(&key);
             let expected = self.closing.remove(&key);
-            let state = exit_state(log_of(key).map(|log| &log.state));
+            // Roblox can hand a launch to its tray process and end ours.
+            let handed_over = client.tracker.is_some()
+                && scan.samples.iter().any(|sample| {
+                    log_of(sample.key).is_some_and(|log| log.state.tracker == client.tracker)
+                });
+            let state = if expected || handed_over {
+                ConnectionState::Exited { crashed: false }
+            } else {
+                exit_state(log_of(key).map(|log| &log.state))
+            };
             if let Some(mut last) = client.last {
                 last.connection = state.clone();
                 plan.events.push(Event::Instance { instance: last });
@@ -204,11 +284,6 @@ impl Watch {
             let Some(account) = client.account else {
                 continue;
             };
-            // Roblox can hand a launch to its tray process and end ours.
-            let handed_over = client.tracker.is_some()
-                && scan.samples.iter().any(|sample| {
-                    log_of(sample.key).is_some_and(|log| log.state.tracker == client.tracker)
-                });
             if handed_over {
                 // The tray process is older, and the relaunch tracker ignores
                 // reports about older clients.
@@ -345,8 +420,8 @@ impl Watch {
             }
             self.gave_up.remove(id);
             if let Decision::Relaunch { .. } = decision {
-                match self.target_of(*id) {
-                    Some(target) => plan.relaunch.push((*id, target)),
+                match self.goal_of(*id) {
+                    Some(goal) => plan.relaunch.push((*id, goal)),
                     None => tracing::warn!(account = %id, "nowhere to relaunch to"),
                 }
             }
@@ -355,15 +430,18 @@ impl Watch {
 
     /// Where the account was sent, or after a restart of this app, where its
     /// client says it is.
-    fn target_of(&self, account: AccountId) -> Option<JoinTarget> {
-        self.targets.get(&account).cloned().or_else(|| {
+    pub fn goal_of(&self, account: AccountId) -> Option<Goal> {
+        self.goals.get(&account).cloned().or_else(|| {
             let mut clients = self.clients.values();
             let place = clients
                 .find(|c| c.account == Some(account))?
                 .last
                 .as_ref()?
                 .place?;
-            Some(JoinTarget::Place { place })
+            Some(Goal {
+                target: JoinTarget::Place { place },
+                window: None,
+            })
         })
     }
 }
