@@ -41,13 +41,15 @@ impl Environment for FakeEnv {
     }
 }
 
-/// `examples/launch_stub.rs`, which `cargo test` builds next to the test binary.
+/// `examples/launch_stub.rs`, which `cargo test` builds into the `examples`
+/// folder of the profile. How deep below that the test lies depends on Cargo's
+/// version.
 fn stub() -> PathBuf {
     let test = std::env::current_exe().unwrap();
-    test.parent()
-        .unwrap()
-        .with_file_name("examples")
-        .join("launch_stub.exe")
+    test.ancestors()
+        .map(|folder| folder.join("examples").join("launch_stub.exe"))
+        .find(|stub| stub.is_file())
+        .expect("build the launch_stub example first")
 }
 
 impl FakeEnv {

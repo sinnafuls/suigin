@@ -272,15 +272,18 @@ async fn import_quick_login_launch_and_reopen() {
     engine.approve_code(approval).await.unwrap();
     assert_eq!((sent(ENTER).await, sent(VALIDATE).await), (3, 1));
 
-    // Launch the stub, which `cargo test` builds beside this test.
-    let stub = std::env::current_exe().unwrap();
-    let stub = stub.parent().unwrap().with_file_name("examples");
+    // Launch the stub, which `cargo test` builds into the `examples` folder of
+    // the profile. How deep below that this test lies depends on Cargo's version.
+    let test = std::env::current_exe().unwrap();
+    let stub = test
+        .ancestors()
+        .map(|folder| folder.join("examples").join("client_stub.exe"))
+        .find(|stub| stub.is_file())
+        .expect("`--test end_to_end` alone does not build the stub, add `--examples`");
     let client = pc.path().join(r"Roblox\Versions\version-fake");
     std::fs::create_dir_all(&client).unwrap();
     let client = client.join("RobloxPlayerBeta.exe");
-    std::fs::copy(stub.join("client_stub.exe"), &client).unwrap_or_else(|error| {
-        panic!("{error}: `--test end_to_end` alone does not build the stub, add `--examples`")
-    });
+    std::fs::copy(stub, &client).unwrap();
     let place = PlaceId(1818);
     engine
         .launch(vec![(one, JoinTarget::Place { place })])

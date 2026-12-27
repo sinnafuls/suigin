@@ -251,15 +251,18 @@ mod tests {
 
     impl Stub {
         fn new(name: &str) -> Self {
-            // target/<profile>/deps/<test> -> target/<profile>/examples/stub.exe
+            // target/<profile>/examples/stub.exe. How deep below the profile
+            // this test lies depends on Cargo's version.
             let test = std::env::current_exe().unwrap();
-            let built = test.parent().unwrap().parent().unwrap();
-            let built = built.join("examples").join("stub.exe");
+            let built = test
+                .ancestors()
+                .map(|folder| folder.join("examples").join("stub.exe"))
+                .find(|stub| stub.is_file())
+                .expect("build the stub example first");
             let folder = tempfile::tempdir().unwrap();
             let image = format!("rwstub-{name}-{}.exe", std::process::id());
             let exe = folder.path().join(&image);
-            std::fs::copy(&built, &exe)
-                .unwrap_or_else(|e| panic!("build the stub example first ({built:?}): {e}"));
+            std::fs::copy(built, &exe).unwrap();
             Self {
                 children: Vec::new(),
                 exe,
