@@ -929,6 +929,8 @@ fn tab_goes_through_the_title_bar_from_left_to_right() {
     let mut rig = Rig::new();
     let order = [
         "Accounts",
+        "Running",
+        "Sessions",
         "Settings",
         "Filter accounts",
         "Sort",

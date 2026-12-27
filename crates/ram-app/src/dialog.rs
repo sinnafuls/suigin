@@ -174,4 +174,6 @@ pub(crate) enum Dialog {
     Restore(Restore),
     Risk(Risk),
     ExitFailed(Explanation),
+    CloseAll,
+    DeleteSession(uuid::Uuid),
 }

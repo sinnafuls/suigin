@@ -38,6 +38,8 @@ enum Act {
     AcceptRisk,
     CloseAnyway,
     TryClose,
+    CloseAll,
+    DeleteSession(uuid::Uuid),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -145,6 +147,32 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) -> Option<Rect> {
             buttons(ui, &mut act, Button::new("Sort").primary(), Act::Sort);
         }
         Dialog::Restore(d) => restore(ui, d, &mut act),
+        Dialog::CloseAll => {
+            let title = match app.running.len() {
+                1 => "Close the running client?".to_owned(),
+                count => format!("Close all {count} clients?"),
+            };
+            widgets::dialog_title(ui, &title);
+            widgets::text(
+                ui,
+                "They are not relaunched. Queued launches still start; cancel those in the \
+                 launch queue.",
+            );
+            let close = Button::new("Close all").danger();
+            buttons(ui, &mut act, close, Act::CloseAll);
+        }
+        Dialog::DeleteSession(id) => {
+            let name = app.sessions.list.iter().find(|s| s.id == *id);
+            let name = name.map_or("this session", |s| s.name.as_str());
+            widgets::dialog_title(ui, &format!("Delete {name}?"));
+            widgets::text(
+                ui,
+                "Its list of accounts, games, window positions and hotkey is deleted. The \
+                 accounts stay.",
+            );
+            let delete = Button::new("Delete").danger();
+            buttons(ui, &mut act, delete, Act::DeleteSession(*id));
+        }
         Dialog::Risk(risk) => {
             let focus = first_frame(ui.ctx(), "risk");
             let (what, risks) = risk.notice();
@@ -224,6 +252,14 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) -> Option<Rect> {
             app.sort_by_name();
         }
         Act::Restore => app.restore(),
+        Act::CloseAll => {
+            app.dialog = None;
+            app.close_all_clients();
+        }
+        Act::DeleteSession(id) => {
+            app.dialog = None;
+            app.delete_session(id);
+        }
         Act::AcceptRisk => app.accept_risk(),
         Act::CloseAnyway => {
             app.dialog = None;

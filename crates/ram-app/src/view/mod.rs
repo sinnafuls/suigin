@@ -10,6 +10,8 @@ mod frame;
 mod gate;
 mod launch_bar;
 mod list;
+mod running;
+mod sessions;
 mod settings;
 
 use eframe::egui::{self, Key, Modifiers, Ui};
@@ -21,9 +23,16 @@ use crate::theme::{self, Type};
 use crate::widgets::{self, Button};
 use crate::win;
 
+pub(crate) use running::Running;
+pub(crate) use sessions::Sessions;
+#[cfg(test)]
+pub(crate) use sessions::{Layout, hotkey_text, place_words};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Page {
     Accounts,
+    Running,
+    Sessions,
     Settings,
 }
 
@@ -44,11 +53,18 @@ pub(crate) struct PageDef {
 
 impl Page {
     /// In sidebar order. Ctrl+1 to Ctrl+4 pick the ones not at the foot.
-    pub const ALL: [Self; 2] = [Self::Accounts, Self::Settings];
+    pub const ALL: [Self; 4] = [
+        Self::Accounts,
+        Self::Running,
+        Self::Sessions,
+        Self::Settings,
+    ];
 
     pub fn def(self) -> &'static PageDef {
         match self {
             Self::Accounts => &accounts::PAGE,
+            Self::Running => &running::PAGE,
+            Self::Sessions => &sessions::PAGE,
             Self::Settings => &settings::PAGE,
         }
     }
@@ -87,7 +103,9 @@ impl App {
         self.menu_key = self.frame.as_ref().is_some_and(win::Frame::take_menu_key);
         self.narrow = ui.ctx().content_rect().width() < theme::NARROW;
         let open = matches!(self.phase, Phase::Open);
-        if open && self.dialog.is_none() && !self.exiting {
+        // The hotkey field takes every key while it records.
+        let recording = self.page == Page::Sessions && self.sessions.recording;
+        if open && self.dialog.is_none() && !self.exiting && !recording {
             self.shortcuts(ui.ctx());
         }
         let mut blocked = Vec::new();
