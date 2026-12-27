@@ -12,6 +12,23 @@ workspace = true
 
 [dependencies]
 ram-core.workspace = true
+ram-engine.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+form_urlencoded = "1.2"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+subtle = "2.6"
 
 [dev-dependencies]
 ram-core = { workspace = true, features = ["mock"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
