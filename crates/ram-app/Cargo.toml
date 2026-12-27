@@ -12,6 +12,18 @@ workspace = true
 
 [dependencies]
 ram-core.workspace = true
+ram-engine.workspace = true
+time.workspace = true
+tokio.workspace = true
+zeroize.workspace = true
+
+# No `default_fonts`: egui's bundled fonts are under licences GPL-3.0 cannot take
+# in. The fonts that ship with Windows are loaded at start instead.
+eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard", "glow", "system_fonts"] }
+arboard = { version = "3.6", default-features = false }
+rfd = { version = "0.18", default-features = false }
 
 [dev-dependencies]
+egui_kittest = { version = "0.38.1", default-features = false }
 ram-core = { workspace = true, features = ["mock"] }
+tokio = { workspace = true, features = ["test-util"] }
