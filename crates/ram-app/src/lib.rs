@@ -82,6 +82,12 @@ pub enum Scene {
     Sessions,
     /// A session just started, with its queue.
     SessionStarting,
+    Games,
+    /// A game with its servers.
+    GameServers,
+    GameFind,
+    Tools,
+    ToolsPassword,
 }
 
 /// Lets a measuring tool watch and drive the window. See `examples/demo.rs`.

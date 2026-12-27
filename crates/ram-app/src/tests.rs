@@ -24,6 +24,8 @@ use crate::draft::Draft;
 use crate::quick_login::{AddStep, POLL_EVERY, Step};
 use crate::theme;
 
+mod screens_games;
+
 #[derive(Default)]
 struct FlakyVault {
     inner: MemoryVault,
@@ -931,6 +933,7 @@ fn tab_goes_through_the_title_bar_from_left_to_right() {
         "Accounts",
         "Running",
         "Sessions",
+        "Games",
         "Settings",
         "Filter accounts",
         "Sort",

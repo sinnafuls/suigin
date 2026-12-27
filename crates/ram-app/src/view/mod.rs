@@ -7,12 +7,17 @@ mod accounts;
 mod detail;
 mod dialogs;
 mod frame;
+mod games;
 mod gate;
 mod launch_bar;
 mod list;
 mod running;
 mod sessions;
 mod settings;
+mod tools;
+
+pub(crate) use games::{GameDialog, GameTab, Games};
+pub(crate) use tools::{ToolDialog, Tools};
 
 use eframe::egui::{self, Key, Modifiers, Ui};
 
@@ -33,6 +38,7 @@ pub(crate) enum Page {
     Accounts,
     Running,
     Sessions,
+    Games,
     Settings,
 }
 
@@ -53,10 +59,11 @@ pub(crate) struct PageDef {
 
 impl Page {
     /// In sidebar order. Ctrl+1 to Ctrl+4 pick the ones not at the foot.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Accounts,
         Self::Running,
         Self::Sessions,
+        Self::Games,
         Self::Settings,
     ];
 
@@ -65,6 +72,7 @@ impl Page {
             Self::Accounts => &accounts::PAGE,
             Self::Running => &running::PAGE,
             Self::Sessions => &sessions::PAGE,
+            Self::Games => &games::PAGE,
             Self::Settings => &settings::PAGE,
         }
     }

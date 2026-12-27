@@ -29,7 +29,7 @@ use crate::dialog::{CookieEntry, Dialog, Gate, Import, ImportStep, Restore, Risk
 use crate::draft::Draft;
 use crate::launch::{LaunchForm, Mode, fields_of, game_target, user_target};
 pub(crate) use crate::view::Page;
-use crate::view::{Running, Sessions};
+use crate::view::{GameTab, Games, Running, Sessions, Tools};
 use crate::widgets::Face;
 use crate::{FrameReport, Probe, Scene, theme, win};
 
@@ -188,6 +188,10 @@ pub(crate) struct App {
     /// A list row had the keyboard in the last frame.
     pub row_focused: bool,
 
+    pub games: Games,
+    /// The account tools, while that subpage is open.
+    pub tools: Option<Tools>,
+
     pub backups: Option<Vec<Backup>>,
     pub new_key: Gate,
 
@@ -250,6 +254,8 @@ impl App {
             faces: HashMap::new(),
             stages: HashMap::new(),
             instances: HashMap::new(),
+            games: Games::default(),
+            tools: None,
             favourites: Vec::new(),
             recent: Vec::new(),
             monitors: Vec::new(),
@@ -834,6 +840,11 @@ impl App {
             Ok(jobs) => jobs,
             Err(why) => return self.notice(Severity::Warning, why),
         };
+        self.launch_jobs_now(jobs);
+    }
+
+    /// Starts these clients, with the notice that leads to multi-instance.
+    pub fn launch_jobs_now(&mut self, jobs: Vec<(AccountId, JoinTarget)>) {
         let count = jobs.len();
         self.running.will_launch(&jobs);
         let engine = Arc::clone(&self.engine);
@@ -1098,6 +1109,7 @@ impl App {
         self.commit_session();
         self.page = page;
         self.row_menu = false;
+        self.tools = None;
         self.theme_draft = None;
         self.new_key = Gate::default();
         self.editing = self.settings.clone();
@@ -1332,6 +1344,37 @@ impl App {
                 if let Some(id) = self.sessions.list.last().map(|s| s.id) {
                     self.select_session(id);
                     self.start_session(id);
+                }
+            }
+            Scene::Games => self.open_page(Page::Games),
+            Scene::GameServers | Scene::GameFind => {
+                self.open_page(Page::Games);
+                if let Some(id) = first {
+                    self.selection.set(id);
+                }
+                let find = scene == Scene::GameFind;
+                let tab = if find {
+                    GameTab::Find
+                } else {
+                    GameTab::Servers
+                };
+                if let Some(JoinTarget::Place { place }) =
+                    self.favourites.first().map(|f| f.target.clone())
+                {
+                    self.show_game(place, tab);
+                    if find {
+                        "FakeUser002".clone_into(&mut self.games.player);
+                        self.find_in_game();
+                    }
+                }
+            }
+            Scene::Tools | Scene::ToolsPassword => {
+                if let Some(id) = second {
+                    self.selection.set(id);
+                    self.open_tools(id);
+                    if scene == Scene::ToolsPassword {
+                        self.open_password_tool();
+                    }
                 }
             }
         }

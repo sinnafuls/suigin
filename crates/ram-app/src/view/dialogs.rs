@@ -40,6 +40,8 @@ enum Act {
     TryClose,
     CloseAll,
     DeleteSession(uuid::Uuid),
+    /// An action of a page's own dialog.
+    Run(Box<dyn FnOnce(&mut App)>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -173,6 +175,10 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) -> Option<Rect> {
             let delete = Button::new("Delete").danger();
             buttons(ui, &mut act, delete, Act::DeleteSession(*id));
         }
+        Dialog::Game(d) => {
+            act = super::games::dialog(ui, d).map(|run| Act::Run(Box::new(run)));
+        }
+        Dialog::Tool(d) => act = super::tools::dialog(app, ui, d).map(Act::Run),
         Dialog::Risk(risk) => {
             let focus = first_frame(ui.ctx(), "risk");
             let (what, risks) = risk.notice();
@@ -266,6 +272,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) -> Option<Rect> {
             app.may_close = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
+        Act::Run(run) => run(app),
         Act::TryClose => {
             app.dialog = None;
             app.start_exit();

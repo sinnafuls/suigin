@@ -6,7 +6,7 @@ use crate::account_list::ViewSort;
 use crate::app::{App, Zone};
 use crate::icons::Icon;
 use crate::theme;
-use crate::view::{PageDef, detail, launch_bar, list};
+use crate::view::{PageDef, detail, launch_bar, list, tools};
 use crate::widgets::{self, Button, Item};
 
 pub(super) const PAGE: PageDef = PageDef {
@@ -26,6 +26,13 @@ const SORTS: [(ViewSort, &str); 3] = [
 ];
 
 fn actions(app: &mut App, ui: &mut Ui) {
+    if app.tools.is_some() {
+        // Ctrl+F asks for the list again.
+        if !app.focus_search {
+            return;
+        }
+        app.tools = None;
+    }
     let narrow = app.narrow;
     let width = if narrow { 150.0 } else { 168.0 };
     let search = widgets::field(
@@ -114,6 +121,9 @@ fn actions(app: &mut App, ui: &mut Ui) {
 }
 
 fn keys(app: &mut App, ctx: &egui::Context) {
+    if app.tools.is_some() {
+        return tools::keys(app, ctx);
+    }
     let pressed = |modifiers, key| ctx.input_mut(|i| i.consume_key(modifiers, key));
     if pressed(Modifiers::CTRL, Key::L)
         && let Some(id) = app.selection.only()
@@ -183,6 +193,9 @@ fn keys(app: &mut App, ctx: &egui::Context) {
 }
 
 fn show(app: &mut App, ui: &mut Ui) {
+    if app.tools.is_some() {
+        return tools::show(app, ui);
+    }
     let p = widgets::palette(ui);
     let narrow = app.narrow;
     if !narrow {
