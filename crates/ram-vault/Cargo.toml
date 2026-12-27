@@ -13,5 +13,23 @@ workspace = true
 [dependencies]
 ram-core.workspace = true
 
+argon2 = { version = "0.5.3", features = ["zeroize"] }
+chacha20poly1305 = "0.10.1"
+crypto_secretbox = "0.1.1"
+getrandom = { version = "0.3", features = ["std"] }
+serde.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+sha2 = "0.10"
+time.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+] }
+
 [dev-dependencies]
+proptest.workspace = true
 ram-core = { workspace = true, features = ["mock"] }
+tempfile.workspace = true
