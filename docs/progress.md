@@ -6,7 +6,7 @@ Resume from here. Order of work: the brief's phases 0 to 3.
 |---|---|
 | 0 Recon | Done. `parity.md`, `legacy-formats.md`, `defects.md`, `roblox-api.md`, `platform.md` |
 | 0.5 Contracts | Done. `ram-core` frozen; only the lead changes it |
-| 1 Foundations | In progress. Merged: `ram-engine` (accounts, import, health, Quick Log In), `ram-launch`, `ram-api`, `ram-vault`, `ram-watch`. In a worktree: UI shell. Then the end-to-end gate |
+| 1 Foundations | All crates merged, including the `ram-app` shell. Left: wire the real parts in `main.rs`, then the end-to-end gate |
 | 2 Features | Not started |
 | 3 Adversarial review | Not started |
 
@@ -29,3 +29,7 @@ Nothing has been tested against live Roblox. Nothing has been pushed.
 - `ram-engine` launches, watches, closes by rule and relaunches
   (`Engine::with_clients`). Not wired yet: window layouts, remembered window
   positions, starting a saved session, server shuffle, notifications.
+- UI design comes from a separate design agent, working from `ui-features.md`.
+  Until it arrives, keep screens plain and functional; do not polish them.
+- UI needs from the engine: one atomic bulk edit plus reorder (moving N accounts
+  now saves N times), and setters for the API token and Discord webhook.
