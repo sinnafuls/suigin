@@ -75,6 +75,11 @@ impl Background {
         let _ = self.poster.window.set(window.clone());
     }
 
+    /// The window, once there is one.
+    pub fn window(&self) -> Option<egui::Context> {
+        self.poster.window.get().cloned()
+    }
+
     pub fn next(&self) -> Option<Update> {
         self.received.try_recv().ok()
     }

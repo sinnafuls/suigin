@@ -7,6 +7,8 @@ use ram_core::{Account, AccountId};
 
 use crate::account_list::{gives_away, group_names, last_used_text, profile_link, shown_name};
 use crate::app::{App, PanelTab, Zone};
+use crate::browser;
+use crate::clipboard::SecretKind;
 use crate::dialog::Dialog;
 use crate::draft::{Draft, Values};
 use crate::icons::Icon;
@@ -75,6 +77,14 @@ impl App {
         if launch.clicked() {
             self.launch_selected();
         }
+        let to = Item::new("Launch to\u{2026}")
+            .icon(Icon::Games)
+            .enabled(some);
+        if widgets::menu_item(ui, to).clicked() {
+            self.open_accounts();
+            self.zone = Zone::LaunchBar;
+            self.access.focus_target = true;
+        }
         let waiting: Vec<AccountId> = ids
             .iter()
             .copied()
@@ -106,6 +116,20 @@ impl App {
         );
         if widgets::menu_item(ui, again).clicked() {
             self.open_cookie(one);
+        }
+        let again = item(
+            "Sign in again with a browser\u{2026}",
+            Icon::Refresh,
+            one.is_some(),
+        );
+        if widgets::menu_item(ui, again).clicked() {
+            self.open_browser_sign_in(one);
+        }
+        let open = item("Open browser", Icon::External, one.is_some());
+        if widgets::menu_item(ui, open).clicked()
+            && let Some(id) = one
+        {
+            self.open_browser(id, browser::HOME);
         }
         if widgets::menu_item(ui, item("Check sign-in", Icon::OkCircle, some)).clicked() {
             self.check_health(ids.clone());
@@ -147,6 +171,18 @@ impl App {
                 let entry = Item::new(text).icon(Icon::Copy).end(end);
                 if widgets::menu_item(ui, entry).clicked() {
                     self.copy(ui.ctx(), what);
+                }
+            }
+            ui.separator();
+            for (kind, text) in [
+                (SecretKind::Password, "Password\u{2026}"),
+                (SecretKind::Cookie, "Session cookie\u{2026}"),
+            ] {
+                let entry = Item::new(text).icon(Icon::Lock).enabled(one.is_some());
+                if widgets::menu_item(ui, entry).clicked()
+                    && let Some(id) = one
+                {
+                    self.dialog = Some(Dialog::Secret(id, kind));
                 }
             }
         });
@@ -251,7 +287,7 @@ fn header(app: &mut App, ui: &mut Ui, id: AccountId, account: &Account) {
         widgets::face(
             ui,
             face,
-            app.faces.get(&account.user_id),
+            app.face(account.user_id),
             &name,
             app.is_offline(at),
             egui::CornerRadius::same(7),
@@ -292,13 +328,24 @@ fn header(app: &mut App, ui: &mut Ui, id: AccountId, account: &Account) {
         "1 selected".to_owned()
     };
     widgets::hint(ui, &words);
-    let quick = Button::new("Quick Log In")
-        .icon(Icon::Key)
-        .width(ui.available_width())
-        .enabled(app.selection.only().is_some());
-    if ui.add(quick).clicked() {
-        app.open_quick_login(id);
-    }
+    let one = app.selection.only().is_some();
+    ui.horizontal(|ui| {
+        let width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
+        let quick = Button::new("Quick Log In")
+            .icon(Icon::Key)
+            .width(width)
+            .enabled(one);
+        if ui.add(quick).clicked() {
+            app.open_quick_login(id);
+        }
+        let open = Button::new("Open browser")
+            .icon(Icon::External)
+            .width(width)
+            .enabled(one);
+        if ui.add(open).clicked() {
+            app.open_browser(id, browser::HOME);
+        }
+    });
 }
 
 fn body(app: &mut App, ui: &mut Ui, id: AccountId, account: &Account) {

@@ -10,9 +10,12 @@ mod frame;
 mod gate;
 mod launch_bar;
 mod list;
+mod palette;
 mod settings;
 
 use eframe::egui::{self, Key, Modifiers, Ui};
+
+pub(crate) use palette::PaletteState;
 
 use crate::app::{App, Phase};
 use crate::dialog::Dialog;
@@ -109,6 +112,7 @@ impl App {
         if self.exiting {
             self.saving_dialog(ui.ctx());
         }
+        self.load_pictures(ui.ctx());
         frame::report_regions(self, ui.ctx(), blocked);
     }
 
@@ -124,6 +128,9 @@ impl App {
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
         let pressed = |modifiers, key| ctx.input_mut(|i| i.consume_key(modifiers, key));
+        if pressed(Modifiers::CTRL, Key::K) {
+            self.open_palette();
+        }
         if pressed(Modifiers::CTRL, Key::F) {
             self.open_accounts();
             self.focus_search = true;

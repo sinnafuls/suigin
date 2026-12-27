@@ -8,14 +8,18 @@ use ram_core::AccountId;
 use time::OffsetDateTime;
 
 use crate::app::App;
+use crate::browser::{BrowserSignIn, SignInStep};
+use crate::clipboard::SecretKind;
 use crate::dialog::{CookieEntry, Dialog, Import, ImportStep, Restore};
 use crate::icons::{self, Icon};
+use crate::paste::Outcome;
 use crate::quick_login::{AddAccount, AddStep, QuickLogin, Step};
 use crate::theme::{self, Type};
 use crate::widgets::{self, Button, RiskAnswer, Status, Tone, Width};
 
 use super::forget;
 use super::gate::{error, password};
+use super::palette::{self, Choice};
 
 /// What the user did in a dialog this frame.
 enum Act {
@@ -38,11 +42,16 @@ enum Act {
     AcceptRisk,
     CloseAnyway,
     TryClose,
+    Browser,
+    SignInWindow,
+    Copy(AccountId, SecretKind),
+    Choose(Choice),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Method {
     QuickLogin,
+    Browser,
     Cookie,
     Original,
 }
@@ -63,6 +72,8 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) -> Option<Rect> {
     let width = match &dialog {
         Dialog::AddAccount(_) => 660.0,
         Dialog::Cookie(d) if d.account.is_none() => 660.0,
+        Dialog::Browser(d) if d.account.is_none() => 660.0,
+        Dialog::Palette(_) => 520.0,
         Dialog::Import(d) if matches!(d.step, ImportStep::Choose) => 660.0,
         Dialog::Import(_) => 600.0,
         Dialog::QuickLogin(_) => 360.0,
@@ -145,6 +156,24 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) -> Option<Rect> {
             buttons(ui, &mut act, Button::new("Sort").primary(), Act::Sort);
         }
         Dialog::Restore(d) => restore(ui, d, &mut act),
+        Dialog::Browser(d) => match d.account.map(|id| app.name_of(id)) {
+            Some(name) => {
+                widgets::dialog_title(ui, &format!("Sign in to {name} again"));
+                browser_sign_in(ui, d, &mut act);
+            }
+            None => add_pane(ui, Method::Browser, &mut act, |ui, act| {
+                browser_sign_in(ui, d, act);
+            }),
+        },
+        Dialog::Secret(id, kind) => secret(ui, &app.name_of(*id), *id, *kind, &mut act),
+        Dialog::Palette(d) => {
+            if let Some(choice) = palette::show(app, ui, d) {
+                act = Some(Act::Choose(choice));
+            }
+            if ui.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::K)) {
+                act = Some(Act::Close);
+            }
+        }
         Dialog::Risk(risk) => {
             let focus = first_frame(ui.ctx(), "risk");
             let (what, risks) = risk.notice();
@@ -225,6 +254,16 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) -> Option<Rect> {
         }
         Act::Restore => app.restore(),
         Act::AcceptRisk => app.accept_risk(),
+        Act::Browser => app.open_browser_sign_in(None),
+        Act::SignInWindow => app.start_browser_sign_in(),
+        Act::Copy(id, kind) => {
+            app.dialog = None;
+            app.copy_secret(id, kind);
+        }
+        Act::Choose(choice) => {
+            app.dialog = None;
+            app.choose(choice);
+        }
         Act::CloseAnyway => {
             app.dialog = None;
             app.may_close = true;
@@ -289,10 +328,16 @@ fn add_pane(
                     "No password needed",
                 ),
                 (
+                    Method::Browser,
+                    Icon::External,
+                    "Browser window",
+                    "Sign in on Roblox",
+                ),
+                (
                     Method::Cookie,
                     Icon::Copy,
-                    "Paste a cookie",
-                    "One account at a time",
+                    "Paste cookies",
+                    "One or many at once",
                 ),
                 (
                     Method::Original,
@@ -328,6 +373,7 @@ fn add_pane(
                 if response.clicked() && !on {
                     *act = Some(match method {
                         Method::QuickLogin => Act::NewCode,
+                        Method::Browser => Act::Browser,
                         Method::Cookie => Act::PasteCookie,
                         Method::Original => Act::OpenImport,
                     });
@@ -347,7 +393,7 @@ fn heading(app: &App, ui: &mut Ui, id: AccountId, title: &str, under: &str) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 12.0;
         let (face, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
-        let picture = app.account(id).and_then(|a| app.faces.get(&a.user_id));
+        let picture = app.account(id).and_then(|a| app.face(a.user_id));
         widgets::face(
             ui,
             face,
@@ -644,11 +690,143 @@ fn add_account(ui: &mut Ui, d: &mut AddAccount, added: &str, hide: bool, act: &m
     }
 }
 
-fn cookie(ui: &mut Ui, d: &mut CookieEntry, act: &mut Option<Act>) {
+fn browser_sign_in(ui: &mut Ui, d: &BrowserSignIn, act: &mut Option<Act>) {
     widgets::text(
         ui,
-        "Paste the .ROBLOSECURITY value of your own account. It is a full sign-in: never \
-         share it, and never paste one somebody sent you.",
+        "A window opens on Roblox\u{2019}s own sign-in page. Suigin keeps the sign-in, not \
+         your password.",
+    );
+    match d.step {
+        SignInStep::Ready => {}
+        SignInStep::Waiting => widgets::working(ui, "Waiting for you to sign in\u{2026}"),
+        SignInStep::Adding => widgets::working(ui, "Signing in and saving\u{2026}"),
+    }
+    error(ui, &d.error);
+    let idle = d.step == SignInStep::Ready;
+    let open = Button::new("Open the sign-in window").primary().busy(!idle);
+    choices(
+        ui,
+        act,
+        vec![
+            (Button::new("Cancel"), Act::Close),
+            (open, Act::SignInWindow),
+        ],
+    );
+}
+
+fn secret(ui: &mut Ui, name: &str, id: AccountId, kind: SecretKind, act: &mut Option<Act>) {
+    let (title, risk, yes) = match kind {
+        SecretKind::Password => (
+            format!("Copy the password of {name}?"),
+            "Anyone who gets it can try to sign in as this account. Never send it to anyone.",
+            "Copy password",
+        ),
+        SecretKind::Cookie => (
+            format!("Copy the session cookie for {name}?"),
+            "Anyone who gets it controls this account, without a password. Never send it to \
+             anyone.",
+            "Copy cookie",
+        ),
+    };
+    widgets::dialog_title(ui, &title);
+    widgets::text(ui, risk);
+    widgets::hint(
+        ui,
+        "It stays out of the clipboard history and is cleared after 60 seconds.",
+    );
+    let focus = first_frame(ui.ctx(), "secret");
+    let answers = widgets::footer(
+        ui,
+        &[],
+        &[Button::new("Cancel").primary(), Button::new(yes)],
+    );
+    if focus {
+        answers[0].request_focus();
+    }
+    if answers[0].clicked() {
+        *act = Some(Act::Close);
+    }
+    if answers[1].clicked() {
+        *act = Some(Act::Copy(id, kind));
+    }
+}
+
+/// The results of several pasted cookies.
+fn cookie_lines(ui: &mut Ui, d: &CookieEntry, act: &mut Option<Act>) {
+    let columns = [Width::Fixed(110.0), Width::Share(1.0)];
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        widgets::table_header(
+            ui,
+            &[("Line", columns[0], false), ("Result", columns[1], false)],
+        );
+        egui::ScrollArea::vertical()
+            .id_salt("cookie lines")
+            .max_height(200.0)
+            .show_rows(ui, theme::ACCOUNT_ROW, d.lines.len(), |ui, shown| {
+                let p = widgets::palette(ui);
+                for line in &d.lines[shown] {
+                    let size = vec2(ui.available_width(), theme::ACCOUNT_ROW);
+                    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+                    widgets::row_back(ui, rect, false, false);
+                    let cells = widgets::columns(rect, &columns);
+                    widgets::line(
+                        ui.painter(),
+                        cells[0].left_center(),
+                        Align2::LEFT_CENTER,
+                        cells[0].width() - 8.0,
+                        &line.label,
+                        Type::Body,
+                        p.text,
+                    );
+                    let status = match &line.outcome {
+                        Outcome::Waiting if d.busy => {
+                            Status::new(Icon::Clock, "Waiting", Tone::Plain)
+                        }
+                        Outcome::Waiting => Status::new(Icon::Pause, "Not tried", Tone::Warning),
+                        Outcome::Trying => Status::new(Icon::Refresh, "Checking", Tone::Plain),
+                        Outcome::Added { name, renewed } => {
+                            let words = if *renewed {
+                                format!("{name}: already here, sign-in renewed")
+                            } else {
+                                format!("{name}: added")
+                            };
+                            Status::new(Icon::OkCircle, words, Tone::Success)
+                        }
+                        Outcome::Failed(why) => {
+                            response.on_hover_text(why);
+                            Status::new(Icon::Error, why.clone(), Tone::Error)
+                        }
+                    };
+                    status.paint(ui, cells[1]);
+                }
+            });
+    });
+    error(ui, &d.error);
+    let left = d
+        .lines
+        .iter()
+        .any(|l| matches!(l.outcome, Outcome::Waiting));
+    let mut buttons = Vec::new();
+    if d.busy {
+        buttons.push((Button::new("Stop"), Act::Close));
+    } else if left {
+        buttons.push((Button::new("Close"), Act::Close));
+        buttons.push((Button::new("Try the rest").primary(), Act::Cookie));
+    } else {
+        buttons.push((Button::new("Done").primary(), Act::Close));
+    }
+    choices(ui, act, buttons);
+}
+
+fn cookie(ui: &mut Ui, d: &mut CookieEntry, act: &mut Option<Act>) {
+    if !d.lines.is_empty() {
+        return cookie_lines(ui, d, act);
+    }
+    widgets::text(
+        ui,
+        "Paste the .ROBLOSECURITY value of your own account, or several on separate lines. \
+         Each is a full sign-in: never share one, and never paste one somebody sent you.",
     );
     ui.add_enabled_ui(!d.busy, |ui| {
         if password(ui, "Cookie", &mut d.cookie.0) {
@@ -692,6 +870,18 @@ fn import(app: &App, ui: &mut Ui, d: &mut Import, hide: bool, act: &mut Option<A
                     *act = Some(Act::Browse);
                 }
             });
+            if !idle {
+                let now = ui.input(|i| i.time);
+                let since = *d.reading_since.get_or_insert(now);
+                if now - since >= 0.2 {
+                    skeleton_rows(ui);
+                } else {
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(200));
+                }
+            } else {
+                d.reading_since = None;
+            }
             if d.needs_password && password(ui, "Password of that file", &mut d.password.0) {
                 *act = Some(Act::Preview);
             }
@@ -734,6 +924,11 @@ fn import(app: &App, ui: &mut Ui, d: &mut Import, hide: bool, act: &mut Option<A
             let (ready, sign_in, here) =
                 (count(Icon::OkCircle), count(Icon::Warn), count(Icon::Info));
             let new = ready + sign_in;
+            // What the file holds but cannot be added at all.
+            let (refused, problems): (Vec<_>, Vec<_>) = preview
+                .problems
+                .iter()
+                .partition(|problem| problem.detail.starts_with("skipped: "));
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 16.0;
                 Status::new(Icon::OkCircle, format!("{ready} ready"), Tone::Plain).show(ui);
@@ -745,8 +940,12 @@ fn import(app: &App, ui: &mut Ui, d: &mut Import, hide: bool, act: &mut Option<A
                     let words = format!("{here} already here");
                     Status::new(Icon::Info, words, Tone::Plain).show(ui);
                 }
-                if !preview.problems.is_empty() {
-                    let words = format!("{} problems", preview.problems.len());
+                if !refused.is_empty() {
+                    let words = format!("{} cannot be added", refused.len());
+                    Status::new(Icon::Error, words, Tone::Error).show(ui);
+                }
+                if !problems.is_empty() {
+                    let words = format!("{} problems", problems.len());
                     Status::new(Icon::Error, words, Tone::Error).show(ui);
                 }
             });
@@ -770,40 +969,68 @@ fn import(app: &App, ui: &mut Ui, d: &mut Import, hide: bool, act: &mut Option<A
             egui::ScrollArea::vertical()
                 .id_salt("import accounts")
                 .max_height(180.0)
-                .show_rows(ui, theme::ACCOUNT_ROW, states.len(), |ui, shown| {
-                    let p = widgets::palette(ui);
-                    for at in shown {
-                        let account = &data.accounts[at].account;
-                        let name = if hide {
-                            format!("Account {}", at + 1)
-                        } else {
-                            account.username.clone()
-                        };
-                        let size = vec2(ui.available_width(), theme::ACCOUNT_ROW);
-                        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-                        widgets::row_back(ui, rect, false, false);
-                        let cells = widgets::columns(rect, &columns);
-                        for (cell, words) in cells.iter().zip([&name, &account.group]) {
-                            widgets::line(
-                                ui.painter(),
-                                cell.left_center(),
-                                Align2::LEFT_CENTER,
-                                cell.width() - 8.0,
-                                words,
-                                Type::Body,
-                                p.text,
+                .show_rows(
+                    ui,
+                    theme::ACCOUNT_ROW,
+                    states.len() + refused.len(),
+                    |ui, shown| {
+                        let p = widgets::palette(ui);
+                        for at in shown {
+                            let account = data.accounts.get(at).map(|record| &record.account);
+                            let refused = at.checked_sub(states.len()).map(|at| refused[at]);
+                            let name = match (account, refused) {
+                                _ if hide => format!("Account {}", at + 1),
+                                (Some(account), _) => account.username.clone(),
+                                (None, Some(problem)) => problem.item.clone(),
+                                (None, None) => continue,
+                            };
+                            let group = account.map_or("", |account| account.group.as_str());
+                            let size = vec2(ui.available_width(), theme::ACCOUNT_ROW);
+                            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                            widgets::row_back(ui, rect, false, false);
+                            let cells = widgets::columns(rect, &columns);
+                            let picture = account.and_then(|account| app.face(account.user_id));
+                            let side = theme::ACCOUNT_ROW - 8.0;
+                            let face = Rect::from_center_size(
+                                Pos2::new(cells[0].left() + side / 2.0, rect.center().y),
+                                vec2(side, side),
                             );
+                            widgets::face(ui, face, picture, &name, false, theme::RADIUS_CONTROL);
+                            let first = cells[0].with_min_x(face.right() + 8.0);
+                            for (cell, words) in [first, cells[1]].iter().zip([&name, group]) {
+                                widgets::line(
+                                    ui.painter(),
+                                    cell.left_center(),
+                                    Align2::LEFT_CENTER,
+                                    cell.width() - 8.0,
+                                    words,
+                                    Type::Body,
+                                    p.text,
+                                );
+                            }
+                            match states.get(at) {
+                                Some(state) => {
+                                    state.paint(ui, cells[2]);
+                                }
+                                None => {
+                                    let why = refused.map_or("", |problem| {
+                                        problem.detail.trim_start_matches("skipped: ")
+                                    });
+                                    let words = format!("Cannot be added: {why}");
+                                    Status::new(Icon::Error, words, Tone::Error)
+                                        .paint(ui, cells[2]);
+                                }
+                            }
                         }
-                        states[at].paint(ui, cells[2]);
-                    }
-                });
+                    },
+                );
             ui.spacing_mut().item_spacing.y = 8.0;
-            if !preview.problems.is_empty() {
+            if !problems.is_empty() {
                 egui::ScrollArea::vertical()
                     .id_salt("problems")
                     .max_height(90.0)
                     .show(ui, |ui| {
-                        for problem in &preview.problems {
+                        for problem in &problems {
                             // Both halves can carry a username.
                             let words = if hide {
                                 "An item could not be read. Show usernames to see which.".to_owned()
@@ -848,6 +1075,25 @@ fn import(app: &App, ui: &mut Ui, d: &mut Import, hide: bool, act: &mut Option<A
             choices(ui, act, vec![(Button::new("Close").primary(), Act::Close)]);
         }
     }
+}
+
+/// Holds the place of the table while the file is read.
+fn skeleton_rows(ui: &mut Ui) {
+    let p = widgets::palette(ui);
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        for row in 0..4 {
+            let size = vec2(ui.available_width(), theme::ACCOUNT_ROW);
+            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+            widgets::row_back(ui, rect, false, false);
+            let width = rect.width() * [0.45, 0.6, 0.35, 0.5][row];
+            let bar = Rect::from_min_size(
+                Pos2::new(rect.left(), rect.center().y - 4.0),
+                vec2(width, 8.0),
+            );
+            ui.painter().rect_filled(bar, 4, p.raised);
+        }
+    });
 }
 
 fn restore(ui: &mut Ui, d: &mut Restore, act: &mut Option<Act>) {

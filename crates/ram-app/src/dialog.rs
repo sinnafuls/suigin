@@ -7,7 +7,11 @@ use ram_core::{AccountId, Explanation, SecretString};
 use ram_engine::ImportSummary;
 use zeroize::Zeroize;
 
+use crate::browser::BrowserSignIn;
+use crate::clipboard::SecretKind;
+use crate::paste::CookieLine;
 use crate::quick_login::{AddAccount, QuickLogin};
+use crate::view::PaletteState;
 
 /// The text of a password or cookie field. Wiped when dropped.
 #[derive(Default)]
@@ -38,6 +42,7 @@ pub(crate) struct Gate {
     pub confirm: SecretInput,
     pub busy: bool,
     pub error: Option<Explanation>,
+    pub wrong_password: bool,
     /// The password field was given the keyboard once.
     pub focused: bool,
 }
@@ -48,6 +53,8 @@ pub(crate) struct CookieEntry {
     pub account: Option<AccountId>,
     pub serial: u64,
     pub cookie: SecretInput,
+    /// Several cookies being added one by one.
+    pub lines: Vec<CookieLine>,
     pub busy: bool,
     pub error: Option<Explanation>,
 }
@@ -68,6 +75,8 @@ pub(crate) struct Import {
     pub with_settings: bool,
     pub step: ImportStep,
     pub error: Option<Explanation>,
+    /// When the reading of the file was first drawn.
+    pub reading_since: Option<f64>,
 }
 
 impl Import {
@@ -80,6 +89,7 @@ impl Import {
             with_settings: false,
             step: ImportStep::Choose,
             error: None,
+            reading_since: None,
         }
     }
 
@@ -174,4 +184,8 @@ pub(crate) enum Dialog {
     Restore(Restore),
     Risk(Risk),
     ExitFailed(Explanation),
+    Browser(BrowserSignIn),
+    /// Asks before a password or cookie is copied.
+    Secret(AccountId, SecretKind),
+    Palette(PaletteState),
 }

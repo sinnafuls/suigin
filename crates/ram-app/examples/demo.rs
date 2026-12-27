@@ -7,6 +7,7 @@
 //!     --shots <folder>   save a picture of every screen, then close
 //!     --first-run        start without an account file
 //!     --locked           protect the file with the password `demo`
+//!     --damaged          start with an account file that cannot be read
 //!     --no-checks        leave the sign-in column unknown, for measuring
 //!     --light            start with the white theme
 //!     --size <w>x<h>     the window size for --shots
@@ -21,10 +22,58 @@ use ram_app::{FrameReport, FrameRequest, Probe, Scene};
 use ram_core::mock::{MemoryVault, MockApi};
 use ram_core::roblox::{Presence, PresenceKind};
 use ram_core::settings::{Colour, Theme};
-use ram_core::traits::{ImportPreview, LegacyImporter, Vault, VaultData, VaultKey};
+use ram_core::traits::{Backup, ImportPreview, LegacyImporter, Vault, VaultData, VaultKey};
 use ram_core::{Account, AccountRecord, SecretString, UserId, VaultError};
 use ram_engine::{Engine, Store};
 use time::OffsetDateTime;
+
+/// A file that cannot be read, with its backups.
+struct Damaged(MemoryVault);
+
+impl Vault for Damaged {
+    fn needs_password(&self) -> Result<bool, VaultError> {
+        Err(VaultError::Corrupt("not an account file"))
+    }
+    fn exists(&self) -> bool {
+        true
+    }
+    fn open(&self, key: &VaultKey) -> Result<VaultData, VaultError> {
+        self.0.open(key)
+    }
+    fn save(&self, data: &VaultData, key: &VaultKey) -> Result<(), VaultError> {
+        self.0.save(data, key)
+    }
+    fn backups(&self) -> Result<Vec<Backup>, VaultError> {
+        self.0.backups()
+    }
+    fn open_backup(&self, name: &str, key: &VaultKey) -> Result<VaultData, VaultError> {
+        self.0.open_backup(name, key)
+    }
+}
+
+/// A round shape on a colour, standing for a face.
+fn fake_picture() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let mut pixels = Vec::new();
+    for y in 0..150i32 {
+        for x in 0..150i32 {
+            let head = (x - 75).pow(2) + (y - 60).pow(2) < 34 * 34;
+            let body = (x - 75).pow(2) + (y - 160).pow(2) < 60 * 60;
+            let colour: [u8; 3] = if head || body {
+                [240, 200, 150]
+            } else {
+                [70, 110, 190]
+            };
+            pixels.extend_from_slice(&colour);
+        }
+    }
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, 150, 150);
+    encoder.set_color(png::ColorType::Rgb);
+    let mut writer = encoder.write_header()?;
+    writer.write_image_data(&pixels)?;
+    writer.finish()?;
+    Ok(bytes)
+}
 
 struct NoImport;
 
@@ -146,7 +195,7 @@ struct Demo {
     zoom: Option<f32>,
 }
 
-const SCENES: [(Scene, &str); 21] = [
+const SCENES: [(Scene, &str); 24] = [
     (Scene::Accounts, "accounts"),
     (Scene::Details, "details"),
     (Scene::Menu, "menu"),
@@ -168,6 +217,9 @@ const SCENES: [(Scene, &str); 21] = [
     (Scene::LightTheme, "theme-light"),
     (Scene::Backups, "backups"),
     (Scene::Password, "password"),
+    (Scene::Palette, "palette"),
+    (Scene::Browser, "add-browser"),
+    (Scene::CopyCookie, "copy-cookie"),
 ];
 
 /// Frames measured while scrolling.
@@ -299,6 +351,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut count = 100;
     let mut task = Task::Watch;
     let (mut first_run, mut locked, mut checks) = (false, false, true);
+    let mut damaged = false;
     let (mut light, mut size, mut zoom) = (false, None, None);
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -326,6 +379,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             "--first-run" => first_run = true,
             "--locked" => locked = true,
+            "--damaged" => damaged = true,
             "--no-checks" => checks = false,
             "--light" => light = true,
             "--zoom" => zoom = Some(args.next().ok_or("--zoom needs a factor")?.parse()?),
@@ -342,6 +396,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let only = [
             (first_run, "first-run"),
             (locked, "unlock"),
+            (damaged, "damaged"),
             (count == 0, "empty"),
         ];
         if let Some((_, name)) = only.into_iter().find(|(on, _)| *on) {
@@ -349,6 +404,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let (mut vault, api) = fakes(count, light)?;
+    if let Ok(mut picture) = api.picture.lock() {
+        *picture = Some(fake_picture()?);
+    }
     if first_run {
         vault = MemoryVault::default();
     } else if locked {
@@ -356,7 +414,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let engine = {
         let _inside = runtime.enter();
-        let store = Store::new(Arc::new(vault));
+        let vault: Arc<dyn Vault> = if damaged {
+            Arc::new(Damaged(vault))
+        } else {
+            Arc::new(vault)
+        };
+        let store = Store::new(vault);
         Engine::new(store, Arc::new(api), Arc::new(NoImport))
     };
     // Fills the sign-in column once the window has unlocked.
