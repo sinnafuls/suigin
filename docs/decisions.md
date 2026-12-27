@@ -81,3 +81,10 @@ lives in `ram-engine`, owned by the lead.
 With multi-instance off, Roblox closes the running client when another starts.
 So the engine refuses to queue several accounts at once, treats that exit as
 expected, and does not relaunch an account while another account's client runs.
+
+## D9. Updater in its own crate `ram-update` (lead, 2026-12-27)
+
+The brief puts the updater in `ram-app`. A separate crate lets it be built and
+attacked in tests without the GUI. The release repository and the public signing
+key are build-time values. A build without them has updates switched off, because
+no repository or key exists yet and only the owner can create them.

@@ -7,7 +7,7 @@ Resume from here. Order of work: the brief's phases 0 to 3.
 | 0 Recon | Done. `parity.md`, `legacy-formats.md`, `defects.md`, `roblox-api.md`, `platform.md` |
 | 0.5 Contracts | Done. `ram-core` frozen; only the lead changes it |
 | 1 Foundations | Done. `ram-app/src/main.rs` joins the real parts; the gate is `ram-app/tests/end_to_end.rs` (mock server, stub client) |
-| 2 Features | Not started |
+| 2 Features | In progress. In worktrees: `ram-browser`, `ram-update` with CI and packaging. Lead: engine methods. Then `ram-server`, `ram-cli`, plain UI screens |
 | 3 Adversarial review | Not started |
 
 Gates for every merge: `cargo fmt --all --check`,
