@@ -7,6 +7,8 @@ use ram_core::traits::{AuthApi, CookieSink, Vault};
 
 use super::*;
 
+mod safety;
+
 /// A vault whose saves can be made to fail.
 #[derive(Default)]
 struct FlakyVault {
@@ -158,7 +160,7 @@ async fn a_rotated_cookie_is_used_at_once_and_saved() {
     let id = rig.add("FAKE-COOKIE-1").await;
     rig.engine
         .store
-        .cookie_rotated(id, "FAKE-COOKIE-NEW".into());
+        .cookie_rotated(id, &"FAKE-COOKIE-1".into(), "FAKE-COOKIE-NEW".into());
     let now = rig.engine.store.credential(id).unwrap();
     assert_eq!(now.cookie.expose(), "FAKE-COOKIE-NEW");
     let saved = async {

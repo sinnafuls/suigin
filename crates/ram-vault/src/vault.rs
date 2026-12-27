@@ -12,6 +12,7 @@ use ram_core::traits::{Backup, Vault, VaultData, VaultKey};
 use time::format_description::BorrowedFormatItem;
 use time::macros::format_description;
 use time::{OffsetDateTime, PrimitiveDateTime};
+use zeroize::Zeroizing;
 
 use crate::format::{self, KdfParams};
 use crate::{disk, read_bounded, win};
@@ -20,6 +21,8 @@ const LIVE: &str = "vault.ram";
 const LOCK: &str = "vault.lock";
 const BACKUPS: &str = "backups";
 const TEMP_PREFIX: &str = "vault.ram.tmp-";
+const SET_ASIDE_PREFIX: &str = "vault.ram.set-aside-";
+const MISSING: &str = "the file is missing";
 const KEPT_BACKUPS: usize = 10;
 
 const STAMP: &[BorrowedFormatItem<'_>] = format_description!(
@@ -94,6 +97,56 @@ impl FileVault {
         Ok(found)
     }
 
+    /// The live file. Gone while backups exist is damage, not a first run.
+    fn read_live(&self) -> Result<Zeroizing<Vec<u8>>, VaultError> {
+        match read_bounded(&self.dir.join(LIVE)) {
+            Err(error)
+                if error.kind() == io::ErrorKind::NotFound && !self.backup_names()?.is_empty() =>
+            {
+                Err(VaultError::Corrupt(MISSING))
+            }
+            read => Ok(read?),
+        }
+    }
+
+    /// The path and bytes of one backup.
+    fn backup(&self, name: &str) -> Result<(PathBuf, Zeroizing<Vec<u8>>), VaultError> {
+        // Only names we write, so a name cannot point outside the folder.
+        if parse_stamp(name).is_none() {
+            return Err(VaultError::Corrupt("unknown backup"));
+        }
+        let path = self.dir.join(BACKUPS).join(name);
+        let bytes = read_bounded(&path)?;
+        Ok((path, bytes))
+    }
+
+    /// Seals one backup under `new`, over itself and only once the new file has
+    /// been read back. A backup already under `new` is left as it is.
+    fn reseal(&self, name: &str, old: &VaultKey, new: &VaultKey) -> Result<(), VaultError> {
+        let (path, file) = self.backup(name)?;
+        let plain = match format::open(&file, old) {
+            Ok(plain) => plain,
+            Err(error) => return format::open(&file, new).map(drop).map_err(|_| error),
+        };
+        disk::decode(&plain)?;
+        let (sealed, data_key) = format::seal(plain, new, self.kdf)?;
+        let temp = path.with_file_name(format!("{name}.tmp"));
+        // Left by an interrupted run; the backup itself is still in place.
+        discard(&temp);
+        let result = write_verified(&temp, &sealed, &data_key)
+            .and_then(|()| replace(&temp, &path).map_err(Into::into));
+        if result.is_err() {
+            discard(&temp);
+        }
+        result
+    }
+
+    /// A name for a new temporary or set-aside file that nothing else has.
+    fn unique(&self, prefix: &str) -> Result<PathBuf, VaultError> {
+        let suffix = u64::from_le_bytes(format::random()?);
+        Ok(self.dir.join(format!("{prefix}{suffix:016x}")))
+    }
+
     /// Copies the live bytes into a new backup and returns its path.
     fn back_up(&self, live: &[u8]) -> Result<PathBuf, VaultError> {
         let folder = self.dir.join(BACKUPS);
@@ -122,16 +175,17 @@ impl Vault for FileVault {
     fn exists(&self) -> bool {
         // "Cannot tell" counts as present, so nobody starts a new vault over it.
         self.dir.join(LIVE).try_exists().unwrap_or(true)
+            || self.backup_names().map_or(true, |names| !names.is_empty())
     }
 
     fn needs_password(&self) -> Result<bool, VaultError> {
         let _lock = self.locked()?;
-        format::needs_password(&read_bounded(&self.dir.join(LIVE))?)
+        format::needs_password(&self.read_live()?)
     }
 
     fn open(&self, key: &VaultKey) -> Result<VaultData, VaultError> {
         let _lock = self.locked()?;
-        disk::decode(&format::open(&read_bounded(&self.dir.join(LIVE))?, key)?)
+        disk::decode(&format::open(&self.read_live()?, key)?)
     }
 
     fn save(&self, data: &VaultData, key: &VaultKey) -> Result<(), VaultError> {
@@ -142,21 +196,21 @@ impl Vault for FileVault {
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => return Err(error.into()),
         };
-        if let Some(live) = &live {
-            format::check_not_newer(live)?;
+        match &live {
+            Some(live) => format::check_not_newer(live)?,
+            // Would look like a fresh start and, save by save, push out the
+            // backups that still hold the accounts.
+            None if data.accounts.is_empty() && !self.backup_names()?.is_empty() => {
+                return Err(VaultError::Corrupt(MISSING));
+            }
+            None => {}
         }
 
         let (sealed, data_key) = format::seal(disk::encode(data)?, key, self.kdf)?;
-        let suffix = u64::from_le_bytes(format::random()?);
-        let temp = self.dir.join(format!("{TEMP_PREFIX}{suffix:016x}"));
+        let temp = self.unique(TEMP_PREFIX)?;
 
         let result = (|| {
-            write_new(&temp, &sealed)?;
-            let read_back = read_bounded(&temp)?;
-            let plain = format::open_with(&read_back, &data_key);
-            if *read_back != sealed || plain.is_none_or(|plain| disk::decode(&plain).is_err()) {
-                return Err(VaultError::VerifyFailed);
-            }
+            write_verified(&temp, &sealed, &data_key)?;
             let backup = live.as_ref().map(|live| self.back_up(live)).transpose()?;
             if let Err(error) = replace(&temp, &live_path) {
                 // Nothing changed, so this backup would only push out an older one.
@@ -197,12 +251,58 @@ impl Vault for FileVault {
 
     fn open_backup(&self, name: &str, key: &VaultKey) -> Result<VaultData, VaultError> {
         let _lock = self.locked()?;
-        // Only names we write, so a name cannot point outside the folder.
-        if parse_stamp(name).is_none() {
-            return Err(VaultError::Corrupt("unknown backup"));
+        disk::decode(&format::open(&self.backup(name)?.1, key)?)
+    }
+
+    fn recover(&self, name: &str, key: &VaultKey) -> Result<(), VaultError> {
+        let _lock = self.locked()?;
+        let file = self.backup(name)?.1;
+        disk::decode(&format::open(&file, key)?)?;
+        let live_path = self.dir.join(LIVE);
+        let live_there = live_path.try_exists()?;
+        if live_there {
+            format::check_not_newer(&read_bounded(&live_path)?)?;
         }
-        let file = read_bounded(&self.dir.join(BACKUPS).join(name))?;
-        disk::decode(&format::open(&file, key)?)
+        let temp = self.unique(TEMP_PREFIX)?;
+        let result = (|| {
+            write_new(&temp, &file)?;
+            if *read_bounded(&temp)? != *file {
+                return Err(VaultError::VerifyFailed);
+            }
+            // With no live file left, nothing is backed up or rotated. Stopping
+            // here leaves a missing file beside backups, which is reported.
+            if live_there {
+                fs::rename(&live_path, self.unique(SET_ASIDE_PREFIX)?)?;
+            }
+            Ok(replace(&temp, &live_path)?)
+        })();
+        if result.is_err() {
+            discard(&temp);
+        }
+        result
+    }
+
+    fn set_aside(&self) -> Result<(), VaultError> {
+        let _lock = self.locked()?;
+        // The live file first: stopping in between is still reported as damage.
+        let live = self.dir.join(LIVE);
+        if live.try_exists()? {
+            fs::rename(&live, self.unique(SET_ASIDE_PREFIX)?)?;
+        }
+        let backups = self.dir.join(BACKUPS);
+        if backups.try_exists()? {
+            fs::rename(&backups, self.unique("backups-set-aside-")?)?;
+        }
+        Ok(())
+    }
+
+    fn reseal_backups(&self, old: &VaultKey, new: &VaultKey) -> Result<Vec<String>, VaultError> {
+        let _lock = self.locked()?;
+        Ok(self
+            .backup_names()?
+            .into_iter()
+            .filter_map(|(name, _)| self.reseal(&name, old, new).is_err().then_some(name))
+            .collect())
     }
 }
 
@@ -215,6 +315,17 @@ fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
     file.write_all(bytes)?;
     file.sync_all()
+}
+
+/// Writes a new file and checks that what is on disk opens again.
+fn write_verified(path: &Path, sealed: &[u8], key: &format::DataKey) -> Result<(), VaultError> {
+    write_new(path, sealed)?;
+    let read_back = read_bounded(path)?;
+    let plain = format::open_with(&read_back, key);
+    if *read_back != *sealed || plain.is_none_or(|plain| disk::decode(&plain).is_err()) {
+        return Err(VaultError::VerifyFailed);
+    }
+    Ok(())
 }
 
 /// Virus scanners and indexers can hold the target open for a moment.

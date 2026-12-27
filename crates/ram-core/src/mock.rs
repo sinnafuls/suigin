@@ -370,7 +370,7 @@ pub struct MockCookieSink {
 }
 
 impl CookieSink for MockCookieSink {
-    fn cookie_rotated(&self, account: AccountId, cookie: SecretString) {
+    fn cookie_rotated(&self, account: AccountId, _sent: &SecretString, cookie: SecretString) {
         lock(&self.rotated).push((account, cookie));
     }
 }
@@ -409,11 +409,7 @@ impl Vault for MemoryVault {
         self.read(0, key)
     }
     fn save(&self, data: &VaultData, key: &VaultKey) -> Result<(), VaultError> {
-        let password = match key {
-            VaultKey::WindowsUser => None,
-            VaultKey::Password(password) => Some(password.expose().clone()),
-        };
-        lock(&self.versions).push((data.clone(), password));
+        lock(&self.versions).push((data.clone(), password_of(key)));
         Ok(())
     }
     fn backups(&self) -> Result<Vec<Backup>, VaultError> {
@@ -431,6 +427,26 @@ impl Vault for MemoryVault {
             .parse()
             .map_err(|_| VaultError::Corrupt("unknown backup"))?;
         self.read(back, key)
+    }
+    fn reseal_backups(&self, old: &VaultKey, new: &VaultKey) -> Result<Vec<String>, VaultError> {
+        let (old, new) = (password_of(old), password_of(new));
+        let mut kept = Vec::new();
+        let mut versions = lock(&self.versions);
+        for (back, (_, password)) in versions.iter_mut().rev().enumerate().skip(1) {
+            if password.is_none() || *password == old || *password == new {
+                password.clone_from(&new);
+            } else {
+                kept.push(back.to_string());
+            }
+        }
+        Ok(kept)
+    }
+}
+
+fn password_of(key: &VaultKey) -> Option<String> {
+    match key {
+        VaultKey::WindowsUser => None,
+        VaultKey::Password(password) => Some(password.expose().clone()),
     }
 }
 

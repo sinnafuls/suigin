@@ -183,8 +183,26 @@ impl Engine {
         Ok(())
     }
 
+    /// Protects the file and its backups with `key`. Backups that cannot be
+    /// moved to it are kept as they are and reported as a notice.
     pub async fn change_key(&self, key: VaultKey) -> Result<(), EngineError> {
-        self.store.change_key(key).await
+        let message = match self.store.change_key(key).await? {
+            Ok(kept) if kept.is_empty() => return Ok(()),
+            Ok(kept) => format!(
+                "These backups still have their old protection: {}.",
+                kept.join(", ")
+            ),
+            Err(error) => format!(
+                "The backups still have their old protection. {}",
+                error.explain().message
+            ),
+        };
+        self.emit(Event::Notice {
+            severity: Severity::Warning,
+            message,
+            next_step: Some("Keep the old password while you may need them.".to_owned()),
+        });
+        Ok(())
     }
 
     /// Retries unsaved changes. Call before exit.
@@ -203,6 +221,23 @@ impl Engine {
             .blocking(move |vault| vault.open_backup(&name, &key))
             .await??;
         self.change(|current| *current = data).await
+    }
+
+    /// Gets out of a damaged or missing account file: moves it aside, makes the
+    /// backup the account file and unlocks it.
+    pub async fn recover(&self, name: String, key: VaultKey) -> Result<(), EngineError> {
+        if !self.store.recover(name.clone(), key.clone()).await? {
+            return self.restore_backup(name, key).await;
+        }
+        self.apply_settings();
+        self.emit(Event::DataChanged);
+        Ok(())
+    }
+
+    /// Puts an unreadable account file and its backups aside, deleting nothing,
+    /// so that a new file can be made. Only while locked.
+    pub async fn set_aside(&self) -> Result<(), EngineError> {
+        self.store.set_aside().await
     }
 
     // --------------------------------------------------------------- import

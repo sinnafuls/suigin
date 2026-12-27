@@ -35,7 +35,7 @@ impl Sink {
 }
 
 impl CookieSink for Sink {
-    fn cookie_rotated(&self, account: AccountId, cookie: SecretString) {
+    fn cookie_rotated(&self, account: AccountId, _sent: &SecretString, cookie: SecretString) {
         self.0
             .lock()
             .unwrap()

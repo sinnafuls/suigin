@@ -19,6 +19,8 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 /// Where thumbnail addresses point (assumed).
 const PICTURE_HOSTS: &str = ".rbxcdn.com";
 const LARGEST_PICTURE: usize = 2 * 1024 * 1024;
+/// Far above any real reply.
+const LARGEST_REPLY: usize = 16 * 1024 * 1024;
 const COOKIE_PREFIX: &str = ".ROBLOSECURITY=";
 const CSRF_HEADER: &str = "x-csrf-token";
 const CHALLENGE_ID: &str = "rblx-challenge-id";
@@ -259,11 +261,15 @@ impl RobloxClient {
                 Ok(reply) => reply,
                 Err(failure) => {
                     // Only a GET is safe to repeat: a write may have arrived.
-                    if !writes && !connection_retried && failure != NetworkFailure::Timeout {
+                    let repeatable = matches!(
+                        failure,
+                        ApiError::Network(kind) if kind != NetworkFailure::Timeout
+                    );
+                    if !writes && !connection_retried && repeatable {
                         connection_retried = true;
                         continue;
                     }
-                    return Err(ApiError::Network(failure));
+                    return Err(failure);
                 }
             };
             if writes
@@ -303,7 +309,7 @@ impl RobloxClient {
         call: &Call<'_>,
         url: Url,
         token: Option<&SecretString>,
-    ) -> Result<Reply, NetworkFailure> {
+    ) -> Result<Reply, ApiError> {
         let method = call.route.method.clone();
         let path = call.route.path;
         let mut request = self.http.request(method.clone(), url.clone());
@@ -342,15 +348,22 @@ impl RobloxClient {
                 NetworkFailure::Interrupted
             };
             tracing::warn!(%method, path, %failure, "request failed");
-            failure
+            ApiError::Network(failure)
         };
-        let response = request.send().await.map_err(failed)?;
+        let mut response = request.send().await.map_err(failed)?;
         let status = response.status();
         let headers = response.headers().clone();
         tracing::debug!(%method, path, status = status.as_u16(), "roblox");
         // Before reading the body: the old cookie may already be dead.
         self.rotate(actor, &headers);
-        let body = response.text().await.map_err(failed)?;
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(failed)? {
+            if body.len() + chunk.len() > LARGEST_REPLY {
+                return Err(ApiError::Malformed { what: "reply" });
+            }
+            body.extend_from_slice(&chunk);
+        }
+        let body = String::from_utf8_lossy(&body).into_owned();
         Ok(Reply {
             status,
             headers,
@@ -371,8 +384,8 @@ impl RobloxClient {
             return;
         }
         let fresh = SecretString::from(fresh);
-        if let Some(account) = actor.account {
-            self.sink.cookie_rotated(account, fresh.clone());
+        if let (Some(account), Some(sent)) = (actor.account, &actor.cookie) {
+            self.sink.cookie_rotated(account, sent, fresh.clone());
         }
         actor.replaced.extend(actor.cookie.replace(fresh));
         actor.rotated = true;

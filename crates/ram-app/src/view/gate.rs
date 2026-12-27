@@ -5,7 +5,7 @@ use eframe::egui::{
 };
 use ram_core::traits::Backup;
 
-use crate::app::{App, Phase};
+use crate::app::{App, Damaged, Phase};
 use crate::dialog::Gate;
 use crate::icons::Icon;
 use crate::theme::{self, Type};
@@ -105,24 +105,63 @@ pub(super) fn protection(ui: &mut Ui, gate: &mut Gate) -> bool {
     entered
 }
 
-/// The saved copies, and how to go back to one by hand.
-// shortcut: restoring is manual; add a button when the engine can restore
-// while the file is locked.
-fn damaged(ui: &mut Ui, backups: Option<&[Backup]>) {
+/// What was asked for on the damaged-file screen.
+enum Ask {
+    Recover(String),
+    StartFresh,
+}
+
+/// The saved copies, each with a button that brings it back.
+fn damaged(ui: &mut Ui, screen: &mut Damaged, backups: Option<&[Backup]>) -> Option<Ask> {
     let Some(backups) = backups else {
         widgets::working(ui, "Looking for saved copies\u{2026}");
-        return;
+        return None;
     };
+    let mut ask = None;
     if backups.is_empty() {
         widgets::hint(ui, "There is no saved copy.");
-        return;
+    } else {
+        password(ui, "Password, if the copy has one", &mut screen.password.0);
+        saved_copies(ui, screen.busy, backups, &mut ask);
+        widgets::hint(
+            ui,
+            "Restoring keeps the present file in the folder under another name.",
+        );
     }
-    let columns = [Width::Share(1.0), Width::Fixed(80.0)];
+    error(ui, &screen.error);
+    if screen.confirm_fresh {
+        widgets::text(
+            ui,
+            "A new file starts with no accounts. The old file and its backups stay in the \
+             folder under other names.",
+        );
+        ui.horizontal(|ui| {
+            if ui
+                .add(Button::new("Start with no accounts").danger())
+                .clicked()
+            {
+                ask = Some(Ask::StartFresh);
+            }
+            screen.confirm_fresh = !ui.add(Button::new("Cancel")).clicked();
+        });
+    } else {
+        let button = Button::new("Start a new account file\u{2026}").enabled(!screen.busy);
+        screen.confirm_fresh = ui.add(button).clicked();
+    }
+    ask
+}
+
+fn saved_copies(ui: &mut Ui, busy: bool, backups: &[Backup], ask: &mut Option<Ask>) {
+    let columns = [Width::Share(1.0), Width::Fixed(70.0), Width::Fixed(90.0)];
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         widgets::table_header(
             ui,
-            &[("Backup", columns[0], false), ("Size", columns[1], false)],
+            &[
+                ("Backup", columns[0], false),
+                ("Size", columns[1], false),
+                ("", columns[2], false),
+            ],
         );
         egui::ScrollArea::vertical()
             .id_salt("damaged backups")
@@ -134,10 +173,8 @@ fn damaged(ui: &mut Ui, backups: Option<&[Backup]>) {
                     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
                     widgets::row_back(ui, rect, false, false);
                     let cells = widgets::columns(rect, &columns);
-                    let words = [
-                        super::settings::when(backup.taken_at),
-                        format!("{} KB", backup.bytes.div_ceil(1024)),
-                    ];
+                    let taken = super::settings::when(backup.taken_at);
+                    let words = [taken.clone(), format!("{} KB", backup.bytes.div_ceil(1024))];
                     for (cell, words) in cells.iter().zip(&words) {
                         widgets::line(
                             ui.painter(),
@@ -149,110 +186,134 @@ fn damaged(ui: &mut Ui, backups: Option<&[Backup]>) {
                             p.text,
                         );
                     }
+                    let name = format!("Restore the copy from {taken}");
+                    let button = Button::new("Restore").name(&name).enabled(!busy);
+                    let response = ui.put(cells[2], button);
+                    if response.gained_focus() {
+                        response.scroll_to_me(None);
+                    }
+                    if response.clicked() {
+                        *ask = Some(Ask::Recover(backup.name.clone()));
+                    }
                 }
             });
     });
-    widgets::text(
-        ui,
-        "To go back to a copy: close Suigin, open its folder, rename vault.ram, then copy a \
-         file from backups there and name it vault.ram. Keep the renamed file.",
-    );
 }
 
 pub(super) fn show(app: &mut App, ui: &mut Ui) {
     let mut submit = false;
     let mut retry = false;
     let mut import = false;
+    let mut ask = None;
+    let mut use_copy = None;
     egui::CentralPanel::default().show(ui, |ui| {
-        ui.add_space((ui.available_height() * 0.18).min(110.0));
-        ui.vertical_centered(|ui| {
-            ui.allocate_ui_with_layout(
-                vec2(WIDTH, 0.0),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    ui.spacing_mut().item_spacing.y = 10.0;
-                    let title = |ui: &mut Ui, words: &str| {
-                        ui.add(egui::Label::new(Type::FirstRun.text(words)).wrap());
-                    };
-                    match &mut app.phase {
-                        Phase::Checking => {
-                            widgets::working(ui, "Looking for your account file\u{2026}");
-                        }
-                        Phase::CheckFailed(why) => {
-                            title(ui, "The account file could not be checked");
-                            error(ui, &Some(why.clone()));
-                            retry = ui.add(Button::new("Try again").primary()).clicked();
-                        }
-                        Phase::Create(gate) => {
-                            title(ui, "Choose how to protect your accounts");
-                            widgets::hint(
-                                ui,
-                                "Suigin keeps your accounts in one encrypted file on this PC.",
-                            );
-                            submit |= protection(ui, gate);
-                            error(ui, &gate.error);
-                            let go = Button::new("Continue")
-                                .primary()
-                                .width(WIDTH)
-                                .busy(gate.busy);
-                            submit |= ui.add(go).clicked();
-                            widgets::rule(ui);
-                            ui.horizontal(|ui| {
-                                widgets::hint(ui, "Coming from Roblox Account Manager?");
-                                let button = Button::new("Import accounts")
-                                    .icon(Icon::Folder)
-                                    .enabled(!gate.busy);
-                                ui.add_space((ui.available_width() - button.size(ui).x).max(0.0));
-                                import = ui.add(button).clicked();
-                            });
-                        }
-                        Phase::Unlock(gate) => {
-                            title(ui, "Unlock your accounts");
-                            // Busy without a password means Windows is opening it.
-                            if gate.busy && gate.password.0.is_empty() && !gate.focused {
-                                widgets::working(ui, "Opening\u{2026}");
-                                return;
+        // The damaged-file screen is taller than the smallest window.
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.add_space((ui.available_height() * 0.18).min(110.0));
+            ui.vertical_centered(|ui| {
+                ui.allocate_ui_with_layout(
+                    vec2(WIDTH, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.y = 10.0;
+                        let title = |ui: &mut Ui, words: &str| {
+                            ui.add(egui::Label::new(Type::FirstRun.text(words)).wrap());
+                        };
+                        match &mut app.phase {
+                            Phase::Checking => {
+                                widgets::working(ui, "Looking for your account file\u{2026}");
                             }
-                            let field = secret_field(ui, "Password", &mut gate.password.0);
-                            submit |= entered(ui, &field);
-                            if gate.wrong_password {
-                                let red = widgets::palette(ui).error;
-                                ui.painter().rect_stroke(
-                                    field.rect,
-                                    theme::RADIUS_CONTROL,
-                                    Stroke::new(1.0, red),
-                                    StrokeKind::Inside,
+                            Phase::CheckFailed(why) => {
+                                title(ui, "The account file could not be checked");
+                                error(ui, &Some(why.clone()));
+                                retry = ui.add(Button::new("Try again").primary()).clicked();
+                            }
+                            Phase::Create(gate) => {
+                                title(ui, "Choose how to protect your accounts");
+                                widgets::hint(
+                                    ui,
+                                    "Suigin keeps your accounts in one encrypted file on this PC.",
                                 );
+                                submit |= protection(ui, gate);
+                                error(ui, &gate.error);
+                                let go = Button::new("Continue")
+                                    .primary()
+                                    .width(WIDTH)
+                                    .busy(gate.busy);
+                                submit |= ui.add(go).clicked();
+                                widgets::rule(ui);
+                                ui.horizontal(|ui| {
+                                    widgets::hint(ui, "Coming from Roblox Account Manager?");
+                                    let button = Button::new("Import accounts")
+                                        .icon(Icon::Folder)
+                                        .enabled(!gate.busy);
+                                    ui.add_space(
+                                        (ui.available_width() - button.size(ui).x).max(0.0),
+                                    );
+                                    import = ui.add(button).clicked();
+                                });
                             }
-                            if !std::mem::replace(&mut gate.focused, true) {
-                                field.request_focus();
-                            }
-                            error(ui, &gate.error);
-                            let go = Button::new("Unlock").primary().width(WIDTH).busy(gate.busy);
-                            submit |= ui.add(go).clicked();
-                            if gate.error.is_some() {
-                                retry = ui.add(Button::new("Check the file again")).clicked();
-                            }
-                        }
-                        Phase::Damaged(why) => {
-                            title(ui, "Your account file is damaged");
-                            widgets::hint(ui, "The app has not changed it.");
-                            error(ui, &Some(why.clone()));
-                            damaged(ui, app.backups.as_deref());
-                            ui.horizontal(|ui| {
-                                if ui
-                                    .add(Button::new("Show folder").icon(Icon::Folder))
-                                    .clicked()
-                                {
-                                    (app.platform.show_folder)();
+                            Phase::Unlock(gate) => {
+                                title(ui, "Unlock your accounts");
+                                // Busy without a password means Windows is opening it.
+                                if gate.busy && gate.password.0.is_empty() && !gate.focused {
+                                    widgets::working(ui, "Opening\u{2026}");
+                                    return;
                                 }
-                                retry = ui.add(Button::new("Check again").primary()).clicked();
-                            });
+                                let field = secret_field(ui, "Password", &mut gate.password.0);
+                                submit |= entered(ui, &field);
+                                if gate.wrong_password {
+                                    let red = widgets::palette(ui).error;
+                                    ui.painter().rect_stroke(
+                                        field.rect,
+                                        theme::RADIUS_CONTROL,
+                                        Stroke::new(1.0, red),
+                                        StrokeKind::Inside,
+                                    );
+                                }
+                                if !std::mem::replace(&mut gate.focused, true) {
+                                    field.request_focus();
+                                }
+                                error(ui, &gate.error);
+                                let go =
+                                    Button::new("Unlock").primary().width(WIDTH).busy(gate.busy);
+                                submit |= ui.add(go).clicked();
+                                if gate.error.is_some() {
+                                    retry = ui.add(Button::new("Check the file again")).clicked();
+                                }
+                                if let Some(why) = &gate.error
+                                    && ui.add(Button::new("Use a saved copy")).clicked()
+                                {
+                                    use_copy = Some(why.clone());
+                                }
+                            }
+                            Phase::Damaged(screen) => {
+                                title(
+                                    ui,
+                                    if screen.asked {
+                                        "Go back to a saved copy"
+                                    } else {
+                                        "Your account file is damaged"
+                                    },
+                                );
+                                widgets::hint(ui, "The app has not changed it.");
+                                error(ui, &Some(screen.why.clone()));
+                                ask = damaged(ui, screen, app.backups.as_deref());
+                                ui.horizontal(|ui| {
+                                    if ui
+                                        .add(Button::new("Show folder").icon(Icon::Folder))
+                                        .clicked()
+                                    {
+                                        (app.platform.show_folder)();
+                                    }
+                                    retry = ui.add(Button::new("Check again").primary()).clicked();
+                                });
+                            }
+                            Phase::Open => {}
                         }
-                        Phase::Open => {}
-                    }
-                },
-            );
+                    },
+                );
+            });
         });
     });
     if import {
@@ -265,4 +326,18 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
     if retry {
         app.check_vault();
     }
+    if let Some(why) = use_copy {
+        app.damaged(why);
+        if let Phase::Damaged(screen) = &mut app.phase {
+            screen.asked = true;
+        }
+    }
+    match ask {
+        Some(Ask::Recover(name)) => app.recover(name),
+        Some(Ask::StartFresh) => app.start_fresh(),
+        None => {}
+    }
 }
+
+#[cfg(test)]
+mod tests;

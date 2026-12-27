@@ -1,9 +1,10 @@
 //! The open vault: in-memory state plus saving.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use ram_core::traits::{CookieSink, Vault, VaultData, VaultKey};
-use ram_core::{AccountId, AccountRecord, ApiError, Credential, SecretString};
+use ram_core::{AccountId, AccountRecord, ApiError, Credential, SecretString, VaultError};
 use tokio::sync::Notify;
 
 use crate::EngineError;
@@ -13,6 +14,24 @@ struct Open {
     key: VaultKey,
     /// Changed since the last successful save.
     dirty: bool,
+    /// The last rotation of each account.
+    rotations: HashMap<AccountId, Rotation>,
+}
+
+struct Rotation {
+    sent: SecretString,
+    fresh: SecretString,
+}
+
+impl Open {
+    fn new(data: VaultData, key: VaultKey) -> Self {
+        Self {
+            data,
+            key,
+            dirty: false,
+            rotations: HashMap::new(),
+        }
+    }
 }
 
 /// Create this first and pass it to the web client as its [`CookieSink`], so
@@ -21,7 +40,7 @@ pub struct Store {
     vault: Arc<dyn Vault>,
     open: Mutex<Option<Open>>,
     /// Saves run one at a time, each taking its snapshot after the last ended.
-    saving: tokio::sync::Mutex<()>,
+    saving: Arc<tokio::sync::Mutex<()>>,
     pub(crate) rotated: Notify,
 }
 
@@ -30,7 +49,7 @@ impl Store {
         Arc::new(Self {
             vault,
             open: Mutex::new(None),
-            saving: tokio::sync::Mutex::new(()),
+            saving: Arc::default(),
             rotated: Notify::new(),
         })
     }
@@ -60,18 +79,54 @@ impl Store {
             .blocking(move |vault| {
                 if vault.exists() {
                     vault.open(&used)
+                } else if !vault.backups()?.is_empty() {
+                    // Never an empty file over accounts that a backup still has.
+                    Err(VaultError::Corrupt("the file is missing"))
                 } else {
                     let data = VaultData::default();
                     vault.save(&data, &used).map(|()| data)
                 }
             })
             .await??;
-        *self.state() = Some(Open {
-            data,
-            key,
-            dirty: false,
-        });
+        *self.state() = Some(Open::new(data, key));
         Ok(())
+    }
+
+    /// Makes a backup the live file and opens it. `false` when a file is open
+    /// already, which is what restoring a backup is for.
+    pub(crate) async fn recover(
+        self: &Arc<Self>,
+        name: String,
+        key: VaultKey,
+    ) -> Result<bool, EngineError> {
+        let _saving = self.saving.lock().await;
+        if self.state().is_some() {
+            return Ok(false);
+        }
+        let (data, key) = self
+            .blocking(move |vault| {
+                vault.recover(&name, &key)?;
+                // A password typed for a copy that has none must not end up
+                // protecting it.
+                let key = if vault.needs_password()? {
+                    key
+                } else {
+                    VaultKey::WindowsUser
+                };
+                vault.open(&key).map(|data| (data, key))
+            })
+            .await??;
+        *self.state() = Some(Open::new(data, key));
+        Ok(true)
+    }
+
+    /// Puts an unreadable file and its backups aside, for a fresh start.
+    pub(crate) async fn set_aside(self: &Arc<Self>) -> Result<(), EngineError> {
+        let _saving = self.saving.lock().await;
+        if self.state().is_some() {
+            return Err(VaultError::InUse.into());
+        }
+        Ok(self.blocking(|vault| vault.set_aside()).await??)
     }
 
     pub(crate) fn read<T>(&self, look: impl FnOnce(&VaultData) -> T) -> Result<T, EngineError> {
@@ -97,47 +152,76 @@ impl Store {
         Ok(result)
     }
 
-    /// Writes unsaved changes, if there are any.
-    pub(crate) async fn save(self: &Arc<Self>) -> Result<(), EngineError> {
-        let _saving = self.saving.lock().await;
-        let (data, key) = {
-            let mut state = self.state();
-            let open = state.as_mut().ok_or(EngineError::Locked)?;
-            if !open.dirty {
-                return Ok(());
+    /// Runs a write on a blocking thread that keeps the save lock until it is
+    /// done, so a caller that gives up cannot lose the outcome or let an older
+    /// write finish after a newer one.
+    async fn write<T: Send + 'static>(
+        self: &Arc<Self>,
+        work: impl FnOnce(&Self) -> Result<T, EngineError> + Send + 'static,
+    ) -> Result<T, EngineError> {
+        let saving = Arc::clone(&self.saving).lock_owned().await;
+        let store = Arc::clone(self);
+        let task = tokio::task::spawn_blocking(move || {
+            let _saving = saving;
+            work(&store)
+        });
+        task.await.unwrap_or_else(|_| {
+            // It may have stopped between taking the changes and writing them.
+            if let Some(open) = self.state().as_mut() {
+                open.dirty = true;
             }
-            open.dirty = false;
-            (open.data.clone(), open.key.clone())
-        };
-        let saved = self.blocking(move |vault| vault.save(&data, &key)).await;
-        let saved = saved.and_then(|result| result.map_err(Into::into));
-        if saved.is_err()
-            && let Some(open) = self.state().as_mut()
-        {
-            open.dirty = true;
-        }
-        saved
+            Err(EngineError::TaskFailed)
+        })
     }
 
-    /// Re-encrypts under a new key. The old key stays in use if that fails.
-    pub(crate) async fn change_key(self: &Arc<Self>, key: VaultKey) -> Result<(), EngineError> {
-        let _saving = self.saving.lock().await;
-        let data = {
-            let mut state = self.state();
-            let open = state.as_mut().ok_or(EngineError::Locked)?;
-            open.dirty = false;
-            open.data.clone()
-        };
-        let used = key.clone();
-        let saved = self.blocking(move |vault| vault.save(&data, &used)).await;
-        let saved = saved.and_then(|result| result.map_err(Into::into));
-        if let Some(open) = self.state().as_mut() {
-            match saved {
-                Ok(()) => open.key = key,
-                Err(_) => open.dirty = true,
+    /// Writes unsaved changes, if there are any.
+    pub(crate) async fn save(self: &Arc<Self>) -> Result<(), EngineError> {
+        self.write(|store| {
+            let (data, key) = {
+                let mut state = store.state();
+                let open = state.as_mut().ok_or(EngineError::Locked)?;
+                if !open.dirty {
+                    return Ok(());
+                }
+                open.dirty = false;
+                (open.data.clone(), open.key.clone())
+            };
+            let saved = store.vault.save(&data, &key);
+            if saved.is_err()
+                && let Some(open) = store.state().as_mut()
+            {
+                open.dirty = true;
             }
-        }
-        saved
+            Ok(saved?)
+        })
+        .await
+    }
+
+    /// Re-encrypts the file and its backups under a new key. The old key stays
+    /// in use if the file cannot be written. Returns the backups that are still
+    /// under their old protection.
+    pub(crate) async fn change_key(
+        self: &Arc<Self>,
+        key: VaultKey,
+    ) -> Result<Result<Vec<String>, VaultError>, EngineError> {
+        self.write(move |store| {
+            let (data, old) = {
+                let mut state = store.state();
+                let open = state.as_mut().ok_or(EngineError::Locked)?;
+                open.dirty = false;
+                (open.data.clone(), open.key.clone())
+            };
+            let saved = store.vault.save(&data, &key);
+            if let Some(open) = store.state().as_mut() {
+                match saved {
+                    Ok(()) => open.key = key.clone(),
+                    Err(_) => open.dirty = true,
+                }
+            }
+            saved?;
+            Ok(store.vault.reseal_backups(&old, &key))
+        })
+        .await
     }
 
     pub(crate) fn credential(&self, id: AccountId) -> Result<Credential, EngineError> {
@@ -153,16 +237,38 @@ impl Store {
 }
 
 impl CookieSink for Store {
-    fn cookie_rotated(&self, account: AccountId, cookie: SecretString) {
+    fn cookie_rotated(&self, account: AccountId, sent: &SecretString, cookie: SecretString) {
         let mut state = self.state();
         let Some(open) = state.as_mut() else {
             return;
         };
-        if let Some(record) = find_mut(&mut open.data, account) {
-            record.cookie = Some(cookie);
-            open.dirty = true;
-            self.rotated.notify_one();
+        let Some(record) = find_mut(&mut open.data, account) else {
+            return;
+        };
+        let Some(current) = &record.cookie else {
+            return;
+        };
+        let same = |a: &SecretString, b: &SecretString| a.expose() == b.expose();
+        // Either the reply is for the current cookie, or for the one that the
+        // current cookie itself replaced: of two replies to parallel requests
+        // the later one wins. Anything older, or from before a sign-in, is
+        // dropped.
+        let applies = same(current, sent)
+            || open
+                .rotations
+                .get(&account)
+                .is_some_and(|last| same(&last.fresh, current) && same(&last.sent, sent));
+        if !applies {
+            return;
         }
+        let rotation = Rotation {
+            sent: sent.clone(),
+            fresh: cookie.clone(),
+        };
+        open.rotations.insert(account, rotation);
+        record.cookie = Some(cookie);
+        open.dirty = true;
+        self.rotated.notify_one();
     }
 }
 

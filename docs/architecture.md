@@ -37,7 +37,11 @@ Constructors the engine and front ends rely on. Errors are the `ram-core` types.
   tokio runtime, and render from `Event`s.
 - `Account` has no secrets. `AccountRecord` and `Credential` do, and stay inside
   the engine, vault and API client.
-- A rotated cookie reaches the engine through `CookieSink` and is saved at once.
+- A rotated cookie reaches the engine through `CookieSink`, with the cookie its
+  request was sent with, and is saved at once. A reply that is older than the
+  stored cookie is dropped.
+- A missing `vault.ram` beside backups is damage, never a first run. Recovering
+  and starting over move files aside and delete nothing.
 - Endpoints live in `ram-api/src/endpoints.rs`, log patterns in
   `ram-watch/src/patterns.rs`. A Roblox change should touch one of them.
 - `unsafe` only in modules named `win`, which carry `#![allow(unsafe_code)]`;

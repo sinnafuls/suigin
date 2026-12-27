@@ -27,7 +27,7 @@ use crate::account_list::{
 use crate::background::{Background, update};
 use crate::browser::Access;
 use crate::clipboard::{self, ClearSecret, CopySecret, SecretKind};
-use crate::dialog::{CookieEntry, Dialog, Gate, Import, ImportStep, Restore, Risk};
+use crate::dialog::{CookieEntry, Dialog, Gate, Import, ImportStep, Restore, Risk, SecretInput};
 use crate::draft::Draft;
 use crate::launch::{LaunchForm, Mode, fields_of, game_target, user_target};
 use crate::services::Services;
@@ -93,8 +93,21 @@ pub(crate) enum Phase {
     Create(Gate),
     Unlock(Gate),
     /// The account file cannot be read.
-    Damaged(Explanation),
+    Damaged(Damaged),
     Open,
+}
+
+/// The screen that gets out of an unreadable account file.
+pub(crate) struct Damaged {
+    pub why: Explanation,
+    /// Opened from Unlock by choice: the file may be fine.
+    pub asked: bool,
+    /// For a backup that has one.
+    pub password: SecretInput,
+    pub busy: bool,
+    pub error: Option<Explanation>,
+    /// Starting over was asked for and waits for the second press.
+    pub confirm_fresh: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -568,14 +581,7 @@ impl App {
         self.background.write(async move {
             let opened = engine.unlock(key).await;
             update(move |app| match opened {
-                Ok(()) => {
-                    app.phase = Phase::Open;
-                    app.refetch();
-                    app.load_monitors();
-                    if std::mem::take(&mut app.import_next) {
-                        app.open_import();
-                    }
-                }
+                Ok(()) => app.opened(),
                 Err(error @ EngineError::Vault(VaultError::Corrupt(_))) => {
                     app.damaged(error.explain());
                 }
@@ -591,10 +597,75 @@ impl App {
         });
     }
 
-    fn damaged(&mut self, why: Explanation) {
-        self.phase = Phase::Damaged(why);
+    fn opened(&mut self) {
+        self.phase = Phase::Open;
+        self.refetch();
+        self.load_monitors();
+        if std::mem::take(&mut self.import_next) {
+            self.open_import();
+        }
+    }
+
+    pub fn damaged(&mut self, why: Explanation) {
+        self.phase = Phase::Damaged(Damaged {
+            why,
+            asked: false,
+            password: SecretInput::default(),
+            busy: false,
+            error: None,
+            confirm_fresh: false,
+        });
         self.backups = None;
         self.load_backups();
+    }
+
+    /// Replaces the unreadable file with a backup and opens it.
+    pub fn recover(&mut self, name: String) {
+        let Phase::Damaged(screen) = &mut self.phase else {
+            return;
+        };
+        if std::mem::replace(&mut screen.busy, true) {
+            return;
+        }
+        screen.error = None;
+        let key = if screen.password.0.is_empty() {
+            VaultKey::WindowsUser
+        } else {
+            VaultKey::Password(screen.password.take())
+        };
+        let engine = Arc::clone(&self.engine);
+        self.background.write(async move {
+            let recovered = engine.recover(name, key).await;
+            update(move |app| match recovered {
+                Ok(()) => app.opened(),
+                Err(error) => app.recovery_failed(&error),
+            })
+        });
+    }
+
+    /// Puts the file and its backups aside and goes to the first run.
+    pub fn start_fresh(&mut self) {
+        let Phase::Damaged(screen) = &mut self.phase else {
+            return;
+        };
+        if std::mem::replace(&mut screen.busy, true) {
+            return;
+        }
+        let engine = Arc::clone(&self.engine);
+        self.background.write(async move {
+            let done = engine.set_aside().await;
+            update(move |app| match done {
+                Ok(()) => app.check_vault(),
+                Err(error) => app.recovery_failed(&error),
+            })
+        });
+    }
+
+    fn recovery_failed(&mut self, error: &EngineError) {
+        if let Phase::Damaged(screen) = &mut self.phase {
+            screen.busy = false;
+            screen.error = Some(error.explain());
+        }
     }
 
     /// The Unlock or Create button.
