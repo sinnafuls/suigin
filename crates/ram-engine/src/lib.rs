@@ -1,1 +1,521 @@
 //! Orchestration shared by the GUI, CLI and local API.
+//!
+//! Front ends talk only to [`Engine`]. Its methods return errors to the caller
+//! and announce changes as [`Event`]s.
+
+mod error;
+mod store;
+#[cfg(test)]
+mod tests;
+
+use std::path::PathBuf;
+use std::sync::{Arc, Weak};
+
+use ram_core::quick_login::{DeviceInfo, LoginOffer, OfferStatus, PendingApproval, QuickLoginCode};
+use ram_core::roblox::{NewLogin, User};
+use ram_core::settings::{FavouriteGame, Session, Settings};
+use ram_core::traits::{Backup, ImportPreview, LegacyImporter, RobloxApi, VaultData, VaultKey};
+use ram_core::{
+    Account, AccountId, AccountRecord, ApiError, Event, Explain, SecretString, SessionHealth,
+    Severity, UserId,
+};
+use time::{Duration, OffsetDateTime};
+use tokio::sync::broadcast;
+
+pub use error::EngineError;
+pub use store::Store;
+use store::find_mut;
+
+/// A working cookie older than this is flagged. Our own choice: Roblox does not
+/// publish a lifetime.
+const STALE_AFTER: Duration = Duration::days(30);
+const EVENT_BUFFER: usize = 1024;
+
+/// A code that was looked up as one account. Approving consumes it, and always
+/// uses that same account.
+#[derive(Debug)]
+#[must_use = "show the device and let the user approve or decline"]
+pub struct Approval {
+    account: AccountId,
+    pending: PendingApproval,
+}
+
+impl Approval {
+    pub fn account(&self) -> AccountId {
+        self.account
+    }
+
+    pub fn device(&self) -> &DeviceInfo {
+        self.pending.device()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ImportSummary {
+    pub added: usize,
+    /// Already present, so left as they were.
+    pub skipped: usize,
+}
+
+pub struct Engine {
+    store: Arc<Store>,
+    api: Arc<dyn RobloxApi>,
+    importer: Arc<dyn LegacyImporter>,
+    events: broadcast::Sender<Event>,
+}
+
+impl Engine {
+    /// `store` must be the cookie sink that `api` was built with. Call inside a
+    /// tokio runtime.
+    pub fn new(
+        store: Arc<Store>,
+        api: Arc<dyn RobloxApi>,
+        importer: Arc<dyn LegacyImporter>,
+    ) -> Arc<Self> {
+        let (events, _) = broadcast::channel(EVENT_BUFFER);
+        let engine = Arc::new(Self {
+            store,
+            api,
+            importer,
+            events,
+        });
+        tokio::spawn(save_rotated_cookies(
+            Arc::clone(&engine.store),
+            Arc::downgrade(&engine),
+        ));
+        engine
+    }
+
+    pub fn events(&self) -> broadcast::Receiver<Event> {
+        self.events.subscribe()
+    }
+
+    /// Direct access for reads that need no account.
+    pub fn api(&self) -> &dyn RobloxApi {
+        &*self.api
+    }
+
+    fn emit(&self, event: Event) {
+        // An error only means that nobody is listening.
+        let _ = self.events.send(event);
+    }
+
+    async fn change<T>(&self, change: impl FnOnce(&mut VaultData) -> T) -> Result<T, EngineError> {
+        let result = self.store.update(change).await;
+        self.emit(Event::DataChanged);
+        result
+    }
+
+    // ---------------------------------------------------------------- vault
+
+    /// `None` when there is no vault yet, otherwise whether it needs a password.
+    pub async fn vault_needs_password(&self) -> Result<Option<bool>, EngineError> {
+        let answer = self.store.blocking(|vault| {
+            if vault.exists() {
+                vault.needs_password().map(Some)
+            } else {
+                Ok(None)
+            }
+        });
+        Ok(answer.await??)
+    }
+
+    /// Opens the vault, or creates it on first run.
+    pub async fn unlock(&self, key: VaultKey) -> Result<(), EngineError> {
+        self.store.unlock(key).await?;
+        self.emit(Event::DataChanged);
+        Ok(())
+    }
+
+    pub async fn change_key(&self, key: VaultKey) -> Result<(), EngineError> {
+        self.store.change_key(key).await
+    }
+
+    /// Retries unsaved changes. Call before exit.
+    pub async fn flush(&self) -> Result<(), EngineError> {
+        self.store.save().await
+    }
+
+    pub async fn backups(&self) -> Result<Vec<Backup>, EngineError> {
+        Ok(self.store.blocking(|vault| vault.backups()).await??)
+    }
+
+    /// Replaces the current data. The version it replaces becomes a backup.
+    pub async fn restore_backup(&self, name: String, key: VaultKey) -> Result<(), EngineError> {
+        let data = self
+            .store
+            .blocking(move |vault| vault.open_backup(&name, &key))
+            .await??;
+        self.change(|current| *current = data).await
+    }
+
+    // --------------------------------------------------------------- import
+
+    /// Reads the original app's files. Saves nothing.
+    pub async fn preview_import(
+        &self,
+        file: PathBuf,
+        password: Option<SecretString>,
+    ) -> Result<ImportPreview, EngineError> {
+        let importer = Arc::clone(&self.importer);
+        let preview =
+            tokio::task::spawn_blocking(move || importer.preview(&file, password.as_ref()));
+        Ok(preview.await.map_err(|_| EngineError::TaskFailed)??)
+    }
+
+    /// Adds what is new. Existing accounts and games are never changed.
+    /// Settings are taken only when `with_settings` is set.
+    pub async fn commit_import(
+        &self,
+        preview: ImportPreview,
+        with_settings: bool,
+    ) -> Result<ImportSummary, EngineError> {
+        self.change(|data| {
+            let mut summary = ImportSummary {
+                added: 0,
+                skipped: 0,
+            };
+            for record in preview.data.accounts {
+                if data.accounts.iter().any(|have| same_user(have, &record)) {
+                    summary.skipped += 1;
+                } else {
+                    data.accounts.push(record);
+                    summary.added += 1;
+                }
+            }
+            for game in preview.data.favourites {
+                if !data.favourites.contains(&game) {
+                    data.favourites.push(game);
+                }
+            }
+            for game in preview.data.recent {
+                if !data.recent.iter().any(|have| have.place == game.place) {
+                    data.recent.push(game);
+                }
+            }
+            if with_settings {
+                data.settings = preview.data.settings;
+            }
+            summary
+        })
+        .await
+    }
+
+    // ------------------------------------------------------------- accounts
+
+    /// In display order, without secrets.
+    pub fn accounts(&self) -> Result<Vec<Account>, EngineError> {
+        self.store
+            .read(|data| data.accounts.iter().map(|r| r.account.clone()).collect())
+    }
+
+    pub async fn edit_account(
+        &self,
+        id: AccountId,
+        edit: impl FnOnce(&mut Account),
+    ) -> Result<(), EngineError> {
+        self.change(|data| {
+            let record = find_mut(data, id).ok_or(EngineError::NoSuchAccount)?;
+            edit(&mut record.account);
+            record.account.id = id;
+            Ok(())
+        })
+        .await?
+    }
+
+    pub async fn remove_accounts(&self, ids: &[AccountId]) -> Result<(), EngineError> {
+        self.change(|data| data.accounts.retain(|r| !ids.contains(&r.account.id)))
+            .await
+    }
+
+    /// Accounts missing from `order` keep their relative order at the end.
+    pub async fn reorder_accounts(&self, order: &[AccountId]) -> Result<(), EngineError> {
+        self.change(|data| {
+            data.accounts.sort_by_key(|record| {
+                order
+                    .iter()
+                    .position(|id| *id == record.account.id)
+                    .unwrap_or(usize::MAX)
+            });
+        })
+        .await
+    }
+
+    /// Checks the cookie with Roblox, then adds the account, or renews the
+    /// cookie of the one with the same user.
+    pub async fn add_by_cookie(&self, cookie: SecretString) -> Result<AccountId, EngineError> {
+        let user = self.api.validate(&cookie).await?;
+        self.save_login(NewLogin { user, cookie }).await
+    }
+
+    /// Renews the cookie of one account. Refuses a different user's cookie.
+    pub async fn sign_in_again(
+        &self,
+        id: AccountId,
+        cookie: SecretString,
+    ) -> Result<(), EngineError> {
+        let user = self.api.validate(&cookie).await?;
+        self.change(|data| {
+            let record = find_mut(data, id).ok_or(EngineError::NoSuchAccount)?;
+            if !belongs_to(&record.account, &user) {
+                return Err(EngineError::WrongUser);
+            }
+            renew(record, NewLogin { user, cookie });
+            Ok(())
+        })
+        .await??;
+        self.emit(Event::Health {
+            account: id,
+            health: SessionHealth::Healthy,
+        });
+        Ok(())
+    }
+
+    async fn save_login(&self, login: NewLogin) -> Result<AccountId, EngineError> {
+        let id = self
+            .change(|data| {
+                let existing = data
+                    .accounts
+                    .iter_mut()
+                    .find(|r| belongs_to(&r.account, &login.user));
+                if let Some(record) = existing {
+                    renew(record, login);
+                    return record.account.id;
+                }
+                let mut record = AccountRecord {
+                    account: Account::default(),
+                    cookie: None,
+                    password: None,
+                };
+                renew(&mut record, login);
+                let id = record.account.id;
+                data.accounts.push(record);
+                id
+            })
+            .await?;
+        self.emit(Event::Health {
+            account: id,
+            health: SessionHealth::Healthy,
+        });
+        Ok(id)
+    }
+
+    /// Checks accounts one after another. A failure affects only its own
+    /// account, except that a rate limit ends the run early.
+    pub async fn check_health(&self, ids: &[AccountId]) -> Result<(), EngineError> {
+        for &id in ids {
+            let health = match self.check_one(id).await {
+                Ok(health) => health,
+                Err(
+                    error @ (EngineError::Locked
+                    | EngineError::Vault(_)
+                    | EngineError::Api(ApiError::RateLimited { .. })),
+                ) => return Err(error),
+                Err(error) => {
+                    tracing::warn!(account = %id, %error, "session check failed");
+                    SessionHealth::Unknown
+                }
+            };
+            self.emit(Event::Health {
+                account: id,
+                health,
+            });
+        }
+        Ok(())
+    }
+
+    async fn check_one(&self, id: AccountId) -> Result<SessionHealth, EngineError> {
+        let answer = match self.store.credential(id) {
+            Ok(who) => self.api.validate(&who.cookie).await,
+            Err(EngineError::Api(error)) => Err(error),
+            Err(error) => return Err(error),
+        };
+        let user = match answer {
+            Ok(user) => user,
+            Err(ApiError::SessionExpired) => return Ok(SessionHealth::Expired),
+            Err(ApiError::Moderated) => return Ok(SessionHealth::Moderated),
+            Err(error) => return Err(error.into()),
+        };
+        let account = self
+            .store
+            .read(|data| store::find(data, id).map(|r| r.account.clone()))?
+            .ok_or(EngineError::NoSuchAccount)?;
+        if !belongs_to(&account, &user) {
+            return Err(EngineError::WrongUser);
+        }
+        let mut updated = account.clone();
+        set_user(&mut updated, user.clone());
+        if updated != account {
+            self.edit_account(id, |current| set_user(current, user))
+                .await?;
+        }
+        let old = account
+            .last_refresh_attempt
+            .is_some_and(|at| OffsetDateTime::now_utc() - at > STALE_AFTER);
+        Ok(if old {
+            SessionHealth::Stale
+        } else {
+            SessionHealth::Healthy
+        })
+    }
+
+    /// Signs out every other session and keeps the replacement cookie.
+    pub async fn sign_out_others(&self, id: AccountId) -> Result<(), EngineError> {
+        let who = self.store.credential(id)?;
+        let cookie = self.api.sign_out_others(&who).await?;
+        self.change(|data| {
+            let record = find_mut(data, id).ok_or(EngineError::NoSuchAccount)?;
+            record.cookie = Some(cookie);
+            record.account.last_refresh_attempt = Some(OffsetDateTime::now_utc());
+            Ok(())
+        })
+        .await?
+    }
+
+    pub async fn refresh_presence(&self) -> Result<(), EngineError> {
+        let users: Vec<UserId> = self.store.read(|data| {
+            let ids = data.accounts.iter().map(|r| r.account.user_id);
+            ids.filter(|id| id.0 != 0).collect()
+        })?;
+        if users.is_empty() {
+            return Ok(());
+        }
+        let presences = self.api.presence(None, &users).await?;
+        self.emit(Event::Presence { presences });
+        Ok(())
+    }
+
+    // --------------------------------------------------------- Quick Log In
+
+    /// Asks Roblox which device a code belongs to. Approves nothing.
+    pub async fn look_up_code(
+        &self,
+        id: AccountId,
+        code: QuickLoginCode,
+    ) -> Result<Approval, EngineError> {
+        let who = self.store.credential(id)?;
+        let pending = self.api.look_up(&who, code).await?;
+        Ok(Approval {
+            account: id,
+            pending,
+        })
+    }
+
+    /// Call only because the user just pressed Approve. To decline, drop the
+    /// [`Approval`]; the code then expires by itself.
+    pub async fn approve_code(&self, approval: Approval) -> Result<(), EngineError> {
+        let who = self.store.credential(approval.account)?;
+        Ok(self.api.approve(&who, approval.pending).await?)
+    }
+
+    pub async fn create_offer(&self) -> Result<LoginOffer, EngineError> {
+        Ok(self.api.create_offer().await?)
+    }
+
+    /// Poll every 3 to 5 seconds.
+    pub async fn poll_offer(&self, offer: &LoginOffer) -> Result<OfferStatus, EngineError> {
+        if offer.expires_at <= OffsetDateTime::now_utc() {
+            return Ok(OfferStatus::Expired);
+        }
+        Ok(self.api.poll_offer(offer).await?)
+    }
+
+    pub async fn cancel_offer(&self, offer: LoginOffer) -> Result<(), EngineError> {
+        Ok(self.api.cancel_offer(offer).await?)
+    }
+
+    /// After [`OfferStatus::Validated`]: signs in and saves the account.
+    pub async fn finish_offer(&self, offer: LoginOffer) -> Result<AccountId, EngineError> {
+        let login = self.api.redeem_offer(offer).await?;
+        self.save_login(login).await
+    }
+
+    // ------------------------------------------------------ everything else
+
+    pub fn settings(&self) -> Result<Settings, EngineError> {
+        self.store.read(|data| data.settings.clone())
+    }
+
+    pub async fn set_settings(&self, settings: Settings) -> Result<(), EngineError> {
+        self.change(|data| data.settings = settings).await
+    }
+
+    pub fn sessions(&self) -> Result<Vec<Session>, EngineError> {
+        self.store.read(|data| data.sessions.clone())
+    }
+
+    /// Adds the session, or replaces the one with the same ID.
+    pub async fn save_session(&self, session: Session) -> Result<(), EngineError> {
+        self.change(
+            |data| match data.sessions.iter_mut().find(|s| s.id == session.id) {
+                Some(existing) => *existing = session,
+                None => data.sessions.push(session),
+            },
+        )
+        .await
+    }
+
+    pub fn favourites(&self) -> Result<Vec<FavouriteGame>, EngineError> {
+        self.store.read(|data| data.favourites.clone())
+    }
+
+    pub async fn set_favourites(&self, games: Vec<FavouriteGame>) -> Result<(), EngineError> {
+        self.change(|data| data.favourites = games).await
+    }
+}
+
+/// Runs until the engine is dropped.
+async fn save_rotated_cookies(store: Arc<Store>, engine: Weak<Engine>) {
+    loop {
+        store.rotated.notified().await;
+        let result = store.save().await;
+        let Some(engine) = engine.upgrade() else {
+            return;
+        };
+        if let Err(error) = result {
+            let why = error.explain();
+            engine.emit(Event::Notice {
+                severity: Severity::Error,
+                message: format!("A renewed sign-in could not be saved. {}", why.message),
+                next_step: Some(why.next_step),
+            });
+        }
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        // Wakes the saver so that it can see the engine is gone.
+        self.store.rotated.notify_one();
+    }
+}
+
+fn same_user(a: &AccountRecord, b: &AccountRecord) -> bool {
+    let (a, b) = (&a.account, &b.account);
+    if a.user_id.0 != 0 && b.user_id.0 != 0 {
+        a.user_id == b.user_id
+    } else {
+        !a.username.is_empty() && a.username.eq_ignore_ascii_case(&b.username)
+    }
+}
+
+/// An account imported without a user ID is matched by name.
+fn belongs_to(account: &Account, user: &User) -> bool {
+    if account.user_id.0 != 0 {
+        account.user_id == user.id
+    } else {
+        account.username.eq_ignore_ascii_case(&user.name)
+    }
+}
+
+fn set_user(account: &mut Account, user: User) {
+    account.user_id = user.id;
+    account.username = user.name;
+    account.display_name = Some(user.display_name);
+}
+
+fn renew(record: &mut AccountRecord, login: NewLogin) {
+    set_user(&mut record.account, login.user);
+    record.cookie = Some(login.cookie);
+    record.account.last_refresh_attempt = Some(OffsetDateTime::now_utc());
+}

@@ -144,7 +144,12 @@ Password and email failures can carry challenge headers (MA auth.rs:818-888).
 ## 8. Gaps and conflicts
 - **Sign-out-all version:** MA uses `/v1/logoutfromallsessionsandreauthenticate`, RA uses `/v2/…`. Neither is proven here.
 - **Server list version:** MA uses v1, RA uses v2. Both have recorded or client evidence.
-- **Not covered:** `AccountManager.cs`, `AccountBrowser.cs`, `ImportForm.cs`, `Forms/AccountUtils.cs`, `Forms/MissingAssets.cs`, `Utilities.cs` and `AvatarControl.cs`. I read some but kept no line numbers or contents, so any endpoint used only there is missing. Grep them for `RestRequest(` and `MakeRequest(`.
+- **Remaining C# files**, searched by the lead on 2026-12-27 for `RestRequest(`, `MakeRequest(` and `RestClient(`. All `assumed`:
+  - `GET avatar.roblox.com/v1/outfits/{outfitId}/details`, no cookie. Its JSON is what "wear outfit" applies (AvatarControl.cs:27, 35).
+  - Block, unblock and the blocked list use the host `accountsettings.roblox.com` (AccountManager.cs:661; Account.cs:415-433).
+  - `gamejoin.roblox.com` calls send the User-Agent `Roblox/WinInet` (AccountManager.cs:662).
+  - The place name comes from `economy.roblox.com/v2/assets/{placeId}/details` (AccountManager.cs:1734).
+  - Server shuffle uses the v1 server list with `sortOrder=Asc&limit=100` and skips full and empty servers (Utilities.cs:128).
 - **Official docs:** I fetched https://create.roblox.com/docs/cloud/reference/domains/auth but kept nothing from it.
 
 ## 9. Only a live account can prove

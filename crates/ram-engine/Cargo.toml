@@ -12,6 +12,10 @@ workspace = true
 
 [dependencies]
 ram-core.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tokio.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 ram-core = { workspace = true, features = ["mock"] }
