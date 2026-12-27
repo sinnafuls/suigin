@@ -1,0 +1,347 @@
+//! The window on in-memory fakes. Nothing here reaches Roblox or the disk
+//! unless a flag asks for output.
+//!
+//! ```text
+//! cargo run --release -p ram-app --example demo -- [accounts]
+//!     --measure          print start-up and scrolling frame times, then close
+//!     --shots <folder>   save a picture of every screen, then close
+//!     --first-run        start without an account file
+//!     --locked           protect the file with the password `demo`
+//!     --no-checks        leave the sign-in column unknown, for measuring
+//! ```
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use ram_app::{FrameReport, FrameRequest, Probe, Scene};
+use ram_core::mock::{MemoryVault, MockApi};
+use ram_core::roblox::{Presence, PresenceKind};
+use ram_core::traits::{ImportPreview, LegacyImporter, Vault, VaultData, VaultKey};
+use ram_core::{Account, AccountRecord, SecretString, UserId, VaultError};
+use ram_engine::{Engine, Store};
+use time::OffsetDateTime;
+
+struct NoImport;
+
+impl LegacyImporter for NoImport {
+    fn needs_password(&self, _: &Path) -> Result<bool, VaultError> {
+        Ok(false)
+    }
+    fn preview(&self, _: &Path, _: Option<&SecretString>) -> Result<ImportPreview, VaultError> {
+        Err(VaultError::Corrupt("the demo cannot read files"))
+    }
+}
+
+fn fake_account(number: usize, now: OffsetDateTime) -> AccountRecord {
+    let group = ["1 Main", "2 Trading", "3 Farming", "Default"][number % 4];
+    let mut account = Account {
+        user_id: UserId(9_000_000 + number as u64),
+        username: format!("FakeUser{number:03}"),
+        display_name: Some(format!("Demo Player {number:03}")),
+        group: group.to_owned(),
+        last_used: (!number.is_multiple_of(7))
+            .then(|| now - time::Duration::hours((number * 11 % 900) as i64)),
+        ..Account::default()
+    };
+    if number.is_multiple_of(3) {
+        account.alias = format!("Sample alias {number}");
+        account.description = "A made-up account for the demo.".to_owned();
+        account
+            .fields
+            .insert("Game".to_owned(), "Fake Tycoon".to_owned());
+    }
+    AccountRecord {
+        account,
+        cookie: Some(format!("FAKE-COOKIE-{number}").into()),
+        password: None,
+    }
+}
+
+fn fakes(count: usize) -> Result<(MemoryVault, MockApi), VaultError> {
+    let now = OffsetDateTime::now_utc();
+    let data = VaultData {
+        accounts: (1..=count).map(|n| fake_account(n, now)).collect(),
+        ..VaultData::default()
+    };
+    let vault = MemoryVault::default();
+    // Twice, so that there is a backup to show.
+    vault.save(&data, &VaultKey::WindowsUser)?;
+    vault.save(&data, &VaultKey::WindowsUser)?;
+    let mut api = MockApi::default();
+    let mut presences = Vec::new();
+    for (at, record) in data.accounts.iter().enumerate() {
+        let user = record.account.user_id;
+        // Every thirteenth sign-in is left unknown, so it shows as expired.
+        if let Some(cookie) = &record.cookie
+            && at % 13 != 5
+        {
+            api = api.with_user(cookie.expose(), user.0, &record.account.username);
+        }
+        let kind = match at % 5 {
+            0 => PresenceKind::InGame,
+            1 => PresenceKind::Online,
+            _ => PresenceKind::Offline,
+        };
+        presences.push(Presence {
+            user,
+            kind,
+            place: None,
+            universe: None,
+            job: None,
+            last_location: None,
+        });
+    }
+    if let Ok(mut known) = api.presences.lock() {
+        *known = presences;
+    }
+    Ok((vault, api))
+}
+
+enum Task {
+    Watch,
+    Measure {
+        usable: bool,
+        offset: f32,
+        frames: Vec<f32>,
+        gaps: Vec<f32>,
+        last: Instant,
+        settle: u32,
+    },
+    Shots {
+        folder: PathBuf,
+        next: usize,
+        since: Option<Instant>,
+        asked: bool,
+        screens: Vec<(Scene, &'static str)>,
+    },
+}
+
+struct Demo {
+    started: Instant,
+    task: Task,
+    /// The screen to open on the next frame.
+    opening: Option<Scene>,
+}
+
+const SCENES: [(Scene, &str); 17] = [
+    (Scene::Accounts, "accounts"),
+    (Scene::Details, "details"),
+    (Scene::Menu, "menu"),
+    (Scene::Search, "search-empty"),
+    (Scene::HideNames, "hide-names"),
+    (Scene::QuickLogin, "quick-login"),
+    (Scene::AddAccount, "add-account"),
+    (Scene::Import, "import"),
+    (Scene::Remove, "remove"),
+    (Scene::General, "settings-general"),
+    (Scene::MultiInstance, "settings-multi"),
+    (Scene::MultiInstanceRisk, "multi-risk"),
+    (Scene::LocalApi, "settings-api"),
+    (Scene::Themes, "theme"),
+    (Scene::LightTheme, "theme-light"),
+    (Scene::Backups, "backups"),
+    (Scene::Password, "password"),
+];
+
+/// Frames measured while scrolling.
+const SAMPLES: usize = 600;
+
+fn percentile(sorted: &[f32], part: f32) -> f32 {
+    let at = ((sorted.len() as f32 - 1.0) * part).round() as usize;
+    sorted.get(at).copied().unwrap_or_default()
+}
+
+fn summary(what: &str, mut seconds: Vec<f32>) {
+    seconds.sort_by(f32::total_cmp);
+    println!(
+        "{what}: median {:.2} ms, 95th {:.2} ms, 99th {:.2} ms, worst {:.2} ms ({} frames)",
+        percentile(&seconds, 0.5) * 1000.0,
+        percentile(&seconds, 0.95) * 1000.0,
+        percentile(&seconds, 0.99) * 1000.0,
+        percentile(&seconds, 1.0) * 1000.0,
+        seconds.len()
+    );
+}
+
+impl Probe for Demo {
+    fn frame(&mut self, report: FrameReport) -> FrameRequest {
+        let mut request = FrameRequest::default();
+        match &mut self.task {
+            Task::Watch => {}
+            Task::Measure {
+                usable,
+                offset,
+                frames,
+                gaps,
+                last,
+                settle,
+            } => {
+                // Scrolling also keeps frames coming.
+                request.scroll_to = Some(*offset);
+                if !*usable {
+                    if report.rows > 0 {
+                        *usable = true;
+                        println!(
+                            "usable {:.0}",
+                            self.started.elapsed().as_secs_f64() * 1000.0
+                        );
+                    }
+                } else if *settle > 0 {
+                    *settle -= 1;
+                } else {
+                    frames.extend(report.cpu_seconds);
+                    gaps.push(last.elapsed().as_secs_f32());
+                    // Three rows a frame, wrapping before the end.
+                    let end = (report.rows.saturating_sub(30) as f32 * 24.0).max(1.0);
+                    *offset = (*offset + 72.0) % end;
+                    if frames.len() >= SAMPLES {
+                        println!("rows {}", report.rows);
+                        summary("frame cpu time", std::mem::take(frames));
+                        summary("time between frames", std::mem::take(gaps));
+                        request.close = true;
+                    }
+                }
+                *last = Instant::now();
+            }
+            Task::Shots {
+                next,
+                since,
+                asked,
+                screens,
+                ..
+            } => {
+                request.scroll_to = Some(0.0);
+                match since {
+                    // Screens without a list are ready after a moment.
+                    None if report.rows > 0 || self.started.elapsed() > Duration::from_secs(2) => {
+                        *since = Some(Instant::now());
+                    }
+                    Some(at) if !*asked && at.elapsed() > Duration::from_millis(900) => {
+                        match screens.get(*next) {
+                            Some(_) => {
+                                request.screenshot = true;
+                                *asked = true;
+                            }
+                            None => request.close = true,
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        request.open = self.opening.take();
+        request
+    }
+
+    fn screenshot(&mut self, size: [usize; 2], rgba: &[u8]) {
+        let Task::Shots {
+            folder,
+            next,
+            since,
+            asked,
+            screens,
+        } = &mut self.task
+        else {
+            return;
+        };
+        if let Some((_, name)) = screens.get(*next) {
+            let mut bytes = Vec::with_capacity(8 + rgba.len());
+            for side in size {
+                bytes.extend_from_slice(&(side as u32).to_le_bytes());
+            }
+            bytes.extend_from_slice(rgba);
+            let path = folder.join(format!("{name}.rgba"));
+            if let Err(error) = std::fs::write(&path, bytes) {
+                eprintln!("could not write {}: {error}", path.display());
+            }
+        }
+        *next += 1;
+        *asked = false;
+        *since = Some(Instant::now());
+        self.opening = screens.get(*next).map(|(scene, _)| *scene);
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let started = Instant::now();
+    let mut count = 100;
+    let mut task = Task::Watch;
+    let (mut first_run, mut locked, mut checks) = (false, false, true);
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--measure" => {
+                task = Task::Measure {
+                    usable: false,
+                    offset: 0.0,
+                    frames: Vec::new(),
+                    gaps: Vec::new(),
+                    last: Instant::now(),
+                    settle: 60,
+                };
+            }
+            "--shots" => {
+                let folder = PathBuf::from(args.next().ok_or("--shots needs a folder")?);
+                std::fs::create_dir_all(&folder)?;
+                task = Task::Shots {
+                    folder,
+                    next: 0,
+                    since: None,
+                    asked: false,
+                    screens: SCENES.to_vec(),
+                };
+            }
+            "--first-run" => first_run = true,
+            "--locked" => locked = true,
+            "--no-checks" => checks = false,
+            number => count = number.parse()?,
+        }
+    }
+    let runtime = tokio::runtime::Runtime::new()?;
+    if let Task::Shots { screens, .. } = &mut task {
+        let only = [
+            (first_run, "first-run"),
+            (locked, "unlock"),
+            (count == 0, "empty"),
+        ];
+        if let Some((_, name)) = only.into_iter().find(|(on, _)| *on) {
+            *screens = vec![(Scene::Accounts, name)];
+        }
+    }
+    let (mut vault, api) = fakes(count)?;
+    if first_run {
+        vault = MemoryVault::default();
+    } else if locked {
+        vault.save(&VaultData::default(), &VaultKey::Password("demo".into()))?;
+    }
+    let engine = {
+        let _inside = runtime.enter();
+        let store = Store::new(Arc::new(vault));
+        Engine::new(store, Arc::new(api), Arc::new(NoImport))
+    };
+    // Fills the sign-in column once the window has unlocked.
+    let checking = Arc::clone(&engine);
+    runtime.spawn(async move {
+        if !checks {
+            return;
+        }
+        loop {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            if let Ok(accounts) = checking.accounts() {
+                for account in accounts {
+                    let _ = checking.check_health(&[account.id]).await;
+                    tokio::task::yield_now().await;
+                }
+                return;
+            }
+        }
+    });
+    let demo = Demo {
+        started,
+        task,
+        opening: None,
+    };
+    ram_app::run_with(engine, runtime.handle().clone(), Some(Box::new(demo)))?;
+    Ok(())
+}

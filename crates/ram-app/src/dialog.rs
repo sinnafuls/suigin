@@ -1,0 +1,164 @@
+//! State of the dialogs. The actions on it are in `app` and `quick_login`.
+
+use std::path::PathBuf;
+
+use ram_core::traits::{Backup, ImportPreview};
+use ram_core::{AccountId, Explanation, SecretString};
+use ram_engine::ImportSummary;
+use zeroize::Zeroize;
+
+use crate::quick_login::{AddAccount, QuickLogin};
+
+/// The text of a password or cookie field. Wiped when dropped.
+#[derive(Default)]
+pub(crate) struct SecretInput(pub String);
+
+impl SecretInput {
+    /// Moves the text out, leaving the field empty.
+    pub fn take(&mut self) -> SecretString {
+        SecretString::new(std::mem::take(&mut self.0))
+    }
+
+    pub fn clear(&mut self) {
+        self.0.zeroize();
+    }
+}
+
+impl Drop for SecretInput {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
+}
+
+/// Choosing how the account file is protected, or unlocking it.
+#[derive(Default)]
+pub(crate) struct Gate {
+    pub use_password: bool,
+    pub password: SecretInput,
+    pub confirm: SecretInput,
+    pub busy: bool,
+    pub error: Option<Explanation>,
+    /// The password field was given the keyboard once.
+    pub focused: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct CookieEntry {
+    /// `None` adds an account; otherwise it signs this one in again.
+    pub account: Option<AccountId>,
+    pub serial: u64,
+    pub cookie: SecretInput,
+    pub busy: bool,
+    pub error: Option<Explanation>,
+}
+
+pub(crate) enum ImportStep {
+    Choose,
+    Reading,
+    Preview(Box<ImportPreview>),
+    Adding,
+    Done(ImportSummary),
+}
+
+pub(crate) struct Import {
+    pub serial: u64,
+    pub path: String,
+    pub password: SecretInput,
+    pub needs_password: bool,
+    pub with_settings: bool,
+    pub step: ImportStep,
+    pub error: Option<Explanation>,
+}
+
+impl Import {
+    pub fn new(serial: u64) -> Self {
+        Self {
+            serial,
+            path: String::new(),
+            password: SecretInput::default(),
+            needs_password: false,
+            with_settings: false,
+            step: ImportStep::Choose,
+            error: None,
+        }
+    }
+
+    pub fn file(&self) -> Option<PathBuf> {
+        let path = self.path.trim().trim_matches('"');
+        (!path.is_empty()).then(|| PathBuf::from(path))
+    }
+}
+
+pub(crate) struct Restore {
+    pub serial: u64,
+    pub backup: Backup,
+    pub password: SecretInput,
+    pub busy: bool,
+    pub error: Option<Explanation>,
+}
+
+/// Settings that need a notice before they are turned on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Risk {
+    MultiInstance,
+    CookieFile,
+    LocalApi,
+    ReadCookies,
+}
+
+impl Risk {
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::MultiInstance => "Run more than one Roblox client?",
+            Self::CookieFile => "Hold the client cookie file open?",
+            Self::LocalApi => "Turn on the local API?",
+            Self::ReadCookies => "Let the local API read cookies?",
+        }
+    }
+
+    pub fn notice(self) -> &'static [&'static str] {
+        match self {
+            Self::MultiInstance => &[
+                "DevForum posts of 2025-07-30 say: \u{201c}Multi-instance is considered an \
+                 exploit, but we don\u{2019}t ban for it (this doesn\u{2019}t mean that won\u{2019}t \
+                 change in the future).\u{201d}",
+                "We have not confirmed that the poster is Roblox staff.",
+                "It may stop working with any Roblox update, and your accounts are at your \
+                 own risk. It has not yet been confirmed to work on current builds.",
+                "The app only holds a named Windows object from its own process. It never \
+                 changes, reads or closes Roblox. If Roblox is already running, including \
+                 its tray icon, you have to close it yourself first.",
+            ],
+            Self::CookieFile => &[
+                "While held, Roblox clients cannot write their RobloxCookies.dat file. This \
+                 is meant to avoid error 773 when several accounts teleport.",
+                "Its side effects are not known. Roblox may behave differently or forget \
+                 sign-ins made in the client.",
+                "The app never reads, moves or edits the file.",
+            ],
+            Self::LocalApi => &[
+                "Other programs on this PC that have the API token will be able to act on \
+                 your accounts, within the permissions you give below.",
+                "Only turn this on if you run a tool that needs it.",
+            ],
+            Self::ReadCookies => &[
+                "A cookie is a full sign-in. Any program with the API token could take over \
+                 your accounts, and no password or two-step code would stop it.",
+                "Every use is recorded in the log. Leave this off unless you are certain.",
+            ],
+        }
+    }
+}
+
+pub(crate) enum Dialog {
+    QuickLogin(QuickLogin),
+    AddAccount(AddAccount),
+    Cookie(CookieEntry),
+    Import(Import),
+    Remove(Vec<AccountId>),
+    SignOutOthers(AccountId),
+    SortByName,
+    Restore(Restore),
+    Risk(Risk),
+    ExitFailed(Explanation),
+}
