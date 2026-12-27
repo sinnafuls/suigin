@@ -1,0 +1,42 @@
+name: Bug report
+description: Something is broken or behaves wrongly
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not post cookies (`.ROBLOSECURITY`), login or Quick Log In codes, passwords, tokens, webhook addresses, `vault.ram`, or any file from an account manager.** Anyone who reads them can take your account, and editing the issue later does not remove them from its history.
+
+        Read a log file line by line before you attach any of it. Remove usernames and anything you are not sure about.
+
+        Security problems are reported privately: see SECURITY.md.
+  - type: input
+    attributes:
+      label: Suigin version
+      description: Or the commit, if you built it yourself.
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Windows version
+  - type: dropdown
+    attributes:
+      label: How was it installed?
+      options: [Installer, Portable zip, Built from source]
+  - type: textarea
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what happened. Include the message on screen.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Log lines (checked)
+      description: Only lines you have read and cleaned. Leave empty if unsure.
+      render: text
+  - type: checkboxes
+    attributes:
+      label: Before you submit
+      options:
+        - label: There are no cookies, codes, passwords or tokens in this report or its attachments.
+          required: true
