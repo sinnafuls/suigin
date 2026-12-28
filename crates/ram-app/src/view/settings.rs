@@ -241,7 +241,7 @@ fn general(app: &mut App, ui: &mut Ui) {
         flag(
             ui,
             "Save passwords",
-            "When you change a password here. Encrypted with your accounts.",
+            "When you paste one or change it here. Encrypted with your accounts.",
             &mut general.save_passwords,
         );
     });
