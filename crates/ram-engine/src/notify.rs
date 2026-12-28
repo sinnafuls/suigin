@@ -15,6 +15,16 @@ use tokio::sync::broadcast::error::RecvError;
 
 use crate::{Engine, store};
 
+/// What became of one post of an error report.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Delivery {
+    Sent,
+    /// The server or the connection failed; worth another try.
+    Retry,
+    /// The address is not allowed, or the server said no.
+    Refused,
+}
+
 #[async_trait]
 pub trait Notifier: Send + Sync {
     fn toast(&self, title: &str, body: &str);
@@ -31,6 +41,16 @@ pub trait Notifier: Send + Sync {
     /// [`Self::completion`]. `None` when no usable answer came.
     async fn condition(&self, _url: &SecretString, _body: &str) -> Option<bool> {
         None
+    }
+    /// Posts the error report `body` once, under the same rules as
+    /// [`Self::completion`], with `token` as a bearer token.
+    async fn report(
+        &self,
+        _url: &SecretString,
+        _token: Option<&SecretString>,
+        _body: &str,
+    ) -> Delivery {
+        Delivery::Refused
     }
     /// Posts `body`, which holds a cookie, to the user's captcha solver under
     /// the same rules as [`Self::completion`], with `token` as a bearer token,

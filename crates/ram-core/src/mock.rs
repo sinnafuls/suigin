@@ -689,6 +689,8 @@ pub struct MockProcesses {
     pub resume_fails: Mutex<bool>,
     /// Programs that `runs` finds.
     pub programs: Mutex<Vec<std::path::PathBuf>>,
+    /// Makes `start` fail.
+    pub start_fails: Mutex<bool>,
     pub memory_load: Mutex<u8>,
 }
 
@@ -729,6 +731,9 @@ impl ProcessControl for MockProcesses {
         Ok(lock(&self.programs).iter().any(|p| p == program))
     }
     fn start(&self, program: &std::path::Path) -> Result<(), WatchError> {
+        if *lock(&self.start_fails) {
+            return Err(WatchError::AccessDenied);
+        }
         lock(&self.programs).push(program.to_owned());
         Ok(())
     }

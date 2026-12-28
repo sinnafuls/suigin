@@ -133,6 +133,8 @@ pub(crate) enum Risk {
     Solver,
     MemoryScan,
     Proxies,
+    Unlocker,
+    Reports,
     Remote,
     RemoteScripts,
     RemoteCookies,
@@ -155,6 +157,8 @@ impl Risk {
             Self::Solver => "Send cookies to your solver?",
             Self::MemoryScan => "Read the memory of clients?",
             Self::Proxies => "Check sessions through proxies?",
+            Self::Unlocker => "Start an FPS unlocker of another maker?",
+            Self::Reports => "Send error reports to your address?",
             Self::Remote => "Let a server send commands to this app?",
             Self::RemoteScripts => "Let the server write scripts?",
             Self::RemoteCookies => "Let the server read cookies?",
@@ -269,6 +273,26 @@ impl Risk {
                 "Lets the server restart or shut down this PC. Windows gives 60 seconds of \
                  notice, in which you can cancel.",
                 &["Programs are closed by force. Unsaved work in any of them is lost."],
+            ),
+            Self::Unlocker => (
+                "While clients run, Suigin starts the program you choose if it is not running. \
+                 It passes no frame rate or other argument and never closes it.",
+                &[
+                    "The program is not part of Suigin and Suigin does not check what it does. \
+                     It may change Roblox\u{2019}s memory: that Suigin never writes there says \
+                     nothing about it.",
+                    "Roblox may treat that as cheating. Your accounts are at your own risk.",
+                ],
+            ),
+            Self::Reports => (
+                "Every 30 seconds, new warnings and errors are sent to the address you save: \
+                 the Suigin version, the Windows build and, for each entry, its time, level and \
+                 place in the code, with a few fixed sentences.",
+                &[
+                    "These reports leave this PC. Whoever runs the address also sees your IP \
+                     address and when you use Suigin.",
+                    "No account, cookie, password, path or PC detail is put in them.",
+                ],
             ),
             Self::Proxies => (
                 "Session checks are sent through the proxies you list instead of directly.",

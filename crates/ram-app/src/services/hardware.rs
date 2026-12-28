@@ -10,15 +10,19 @@ pub(crate) struct Pc {
     pub memory: String,
     pub windows: String,
     pub graphics: String,
+    pub mainboard: String,
+    pub disk: String,
 }
 
 impl Pc {
-    pub fn rows(&self) -> [(&'static str, &str); 4] {
+    pub fn rows(&self) -> [(&'static str, &str); 6] {
         [
             ("Processor", &self.processor),
             ("Memory", &self.memory),
             ("Windows", &self.windows),
             ("Graphics card", &self.graphics),
+            ("Mainboard", &self.mainboard),
+            ("First disk", &self.disk),
         ]
     }
 
@@ -37,6 +41,8 @@ pub(crate) fn read() -> Pc {
         memory: known(win::memory_bytes().map(gigabytes)),
         windows: windows_build(),
         graphics: known(win::graphics()),
+        mainboard: known(win::mainboard()),
+        disk: known(win::disk()),
     }
 }
 
@@ -143,6 +149,22 @@ mod win {
         };
         // SAFETY: `status` states its own size.
         (unsafe { GlobalMemoryStatusEx(&mut status) } != 0).then_some(status.ullTotalPhys)
+    }
+
+    /// Maker and model, as the firmware names them. No serial number.
+    pub(super) fn mainboard() -> Option<String> {
+        const BIOS: &str = r"HARDWARE\DESCRIPTION\System\BIOS";
+        let maker = text(BIOS, "BaseBoardManufacturer");
+        let model = text(BIOS, "BaseBoardProduct");
+        let both: Vec<_> = [maker, model].into_iter().flatten().collect();
+        (!both.is_empty()).then(|| both.join(" "))
+    }
+
+    /// The model of disk 0.
+    pub(super) fn disk() -> Option<String> {
+        let device = text(r"SYSTEM\CurrentControlSet\Services\disk\Enum", "0")?;
+        let key = format!(r"SYSTEM\CurrentControlSet\Enum\{device}");
+        text(&key, "FriendlyName")
     }
 
     /// The adapter of the primary monitor.

@@ -7,6 +7,7 @@ mod local_api;
 mod notifications;
 pub(crate) mod proxies;
 pub(crate) mod remote;
+pub(crate) mod reports;
 pub(crate) mod scripts;
 mod watcher;
 mod windows;

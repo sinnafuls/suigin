@@ -40,6 +40,10 @@ pub trait ClientTuning: Send + Sync {
     fn remember_muted(&self, apps: &HashSet<String>);
     /// Must return soon even when the window is hung.
     fn set_title(&self, process: ProcessKey, title: &str) -> Result<(), WatchError>;
+    /// Shows or takes away the minimise and maximise buttons of the client's
+    /// window. Says whether the window was changed. A window without a title
+    /// bar is left as it is.
+    fn window_buttons(&self, process: ProcessKey, shown: bool) -> Result<bool, WatchError>;
     /// The process that owns the foreground window.
     fn foreground(&self) -> Option<u32>;
     /// Idle and total processor time of the PC since it started.

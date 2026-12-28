@@ -73,6 +73,12 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
             "The alias instead while usernames are hidden.",
             &mut settings.name_in_title,
         );
+        flag(
+            ui,
+            "Hide minimise and maximise buttons",
+            "On client windows, so that a click does not undo the arrangement.",
+            &mut settings.hide_window_buttons,
+        );
     });
     section(ui, "Hotkeys", |ui| {
         flag(

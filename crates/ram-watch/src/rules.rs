@@ -33,6 +33,9 @@ pub struct Observed<'a> {
     pub unjoined: bool,
     /// Hours between restarts, only while it could be started again at once.
     pub restart_hours: Option<u32>,
+    /// Its account is left out of the rules. It still counts towards
+    /// `max_instances`.
+    pub exempt: bool,
 }
 
 /// What a scan says about the PC rather than about one client.
@@ -191,7 +194,8 @@ pub fn evaluate(
     let mut restarting = false;
     for seen in clients {
         let process = seen.sample.key;
-        if rules.ignore_existing && crate::process_started_at(process) < watching_since {
+        let existed = rules.ignore_existing && crate::process_started_at(process) < watching_since;
+        if seen.exempt || existed {
             continue;
         }
         let restart = seen.restart_hours.filter(|&hours| {
@@ -265,6 +269,7 @@ mod tests {
             hung: Duration::ZERO,
             unjoined: false,
             restart_hours: None,
+            exempt: false,
         }
     }
 
@@ -507,5 +512,25 @@ mod tests {
             [(3, CloseReason::TooMany { limit: 2 })]
         );
         assert!(reasons(&rules, &clients[..2]).is_empty());
+    }
+
+    #[test]
+    fn an_account_left_out_is_never_closed_but_still_counts() {
+        let rules = WatchRules {
+            enabled: true,
+            close_not_responding: true,
+            max_instances: Some(1),
+            ..WatchRules::default()
+        };
+        let (old, new) = (sample(1, 600), sample(2, 60));
+        let kept = Observed {
+            hung: HUNG_LIMIT,
+            restart_hours: Some(0),
+            exempt: true,
+            ..observe(&new)
+        };
+        // The excess is taken from the other one, though it is older.
+        let closed = reasons(&rules, &[observe(&old), kept]);
+        assert_eq!(closed, [(1, CloseReason::TooMany { limit: 1 })]);
     }
 }

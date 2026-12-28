@@ -1,5 +1,5 @@
 //! The completion webhook, condition endpoint, captcha solver and status
-//! reports. The user types any `https` address, so it must not
+//! and error reports. The user types any `https` address, so it must not
 //! be possible to aim it at this PC or its network: the name is resolved here,
 //! every address is checked, and the connection goes to the checked ones only.
 
@@ -7,6 +7,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
 
 use ram_core::SecretString;
+use ram_engine::Delivery;
 use reqwest::Url;
 use reqwest::header::CONTENT_TYPE;
 use reqwest::redirect::Policy;
@@ -177,6 +178,34 @@ impl Completion {
             }
         }
         None
+    }
+
+    /// Posts an error report once. The caller retries. Nothing is logged: it
+    /// would be in the next report.
+    pub async fn report(
+        &self,
+        address: &SecretString,
+        token: Option<&SecretString>,
+        body: &str,
+    ) -> Delivery {
+        let Some((http, url)) = self.client(address, TIME_LIMIT).await else {
+            return Delivery::Refused;
+        };
+        let mut request = http
+            .post(url)
+            .header(CONTENT_TYPE, "application/json")
+            .body(body.to_owned());
+        if let Some(token) = token {
+            request = request.bearer_auth(token.expose());
+        }
+        match request.send().await {
+            Ok(reply) if reply.status().is_success() => Delivery::Sent,
+            Ok(reply) if reply.status().is_server_error() || reply.status().as_u16() == 429 => {
+                Delivery::Retry
+            }
+            Ok(_) => Delivery::Refused,
+            Err(_) => Delivery::Retry,
+        }
     }
 
     /// Posts `body`, once more after a server error. Nothing is logged: errors

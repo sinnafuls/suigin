@@ -71,6 +71,11 @@ impl ClientTuning for WindowsTuning {
         }
     }
 
+    fn window_buttons(&self, process: ProcessKey, shown: bool) -> Result<bool, WatchError> {
+        let window = main_window(process)?;
+        win::set_window_buttons(window.hwnd(), shown).map_err(watch_error)
+    }
+
     fn set_title(&self, process: ProcessKey, title: &str) -> Result<(), WatchError> {
         let window = main_window(process)?;
         if window.is_hung() {

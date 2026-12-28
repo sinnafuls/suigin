@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use ram_core::SecretString;
-use ram_engine::Notifier;
+use ram_engine::{Delivery, Notifier};
 use reqwest::Url;
 use reqwest::header::CONTENT_TYPE;
 use reqwest::redirect::Policy;
@@ -75,6 +75,17 @@ impl Notifier for Outside {
     async fn condition(&self, url: &SecretString, body: &str) -> Option<bool> {
         super::completion::Completion::default()
             .condition(url, body)
+            .await
+    }
+
+    async fn report(
+        &self,
+        url: &SecretString,
+        token: Option<&SecretString>,
+        body: &str,
+    ) -> Delivery {
+        super::completion::Completion::default()
+            .report(url, token, body)
             .await
     }
 

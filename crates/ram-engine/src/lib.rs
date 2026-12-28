@@ -15,6 +15,7 @@ mod place_files;
 mod proxies;
 mod refresh;
 mod remote;
+mod reports;
 #[cfg(test)]
 mod state_tests;
 mod status_post;
@@ -48,8 +49,9 @@ pub use challenges::CaptchaSecret;
 pub use clients::ClientParts;
 use clients::Clients;
 pub use clients::helper::Helper;
+pub use clients::unlocker::Unlocker;
 pub use error::EngineError;
-pub use notify::Notifier;
+pub use notify::{Delivery, Notifier};
 pub use place_files::PlacesImported;
 pub use ram_watch::layout::Spread;
 pub use remote::ScriptChange;

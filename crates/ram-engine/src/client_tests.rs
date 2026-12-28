@@ -21,10 +21,12 @@ mod finished;
 mod helper;
 mod memory;
 mod place_files;
+mod reports;
 mod schedules;
 mod servers;
 mod states;
 mod suspend;
+mod unlocker;
 mod watching;
 
 const NOW: OffsetDateTime = datetime!(2026-12-27 12:00 UTC);

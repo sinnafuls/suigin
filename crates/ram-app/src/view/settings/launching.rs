@@ -4,9 +4,11 @@ use std::time::Duration;
 
 use eframe::egui::{self, Ui};
 use ram_core::settings::{LONGEST_SUSPEND, LaunchSettings};
+use ram_engine::Unlocker;
 
-use super::{flag, number, optional, seconds};
+use super::{flag, number, optional, risky, seconds};
 use crate::app::App;
+use crate::dialog::Risk;
 use crate::theme::Type;
 use crate::widgets::{self, Button, Item, section, setting_row};
 
@@ -122,5 +124,52 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
     }
     if choose {
         app.choose_client_settings();
+    }
+    unlocker(app, ui);
+}
+
+fn unlocker(app: &mut App, ui: &mut Ui) {
+    let on = app.editing.unlocker.on();
+    let state = app.engine.unlocker();
+    let mut choose = false;
+    section(ui, "FPS unlocker of another maker", |ui| {
+        let about = match (on, state) {
+            (false, _) => "Off. The frame rate cap above needs no other program.",
+            (true, None) => "On. Looked for every 30 seconds while clients run.",
+            (true, Some(Unlocker::Running)) => "Running.",
+            (true, Some(Unlocker::Stopped)) => {
+                "Not running. Started again once all clients were closed."
+            }
+            (true, Some(Unlocker::Missing)) => "The program is not there.",
+            (true, Some(Unlocker::Failed)) => "Windows did not start it.",
+        };
+        let title = "Start it while clients run";
+        risky(app, ui, Risk::Unlocker, on, title, about);
+        let settings = &mut app.editing.unlocker;
+        let folder = settings.folder.as_ref().map_or_else(
+            || "No folder chosen.".to_owned(),
+            |path| path.display().to_string(),
+        );
+        setting_row(ui, "Its folder", &folder, |ui, _| {
+            let button = Button::new("Choose\u{2026}").name("Choose the unlocker folder");
+            choose = ui.add(button).clicked();
+        });
+        setting_row(
+            ui,
+            "Program name",
+            "An .exe in that folder.",
+            |ui, label| {
+                ui.set_min_width(160.0);
+                let edit = egui::TextEdit::singleline(&mut settings.program)
+                    .hint_text("unlocker.exe")
+                    .char_limit(128)
+                    .desired_width(160.0)
+                    .min_size(egui::vec2(160.0, 0.0));
+                widgets::field(ui, edit).labelled_by(label);
+            },
+        );
+    });
+    if choose {
+        app.choose_unlocker_folder();
     }
 }

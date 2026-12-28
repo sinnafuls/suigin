@@ -21,8 +21,10 @@ use windows_sys::Win32::System::SystemInformation::{
 };
 use windows_sys::Win32::System::Threading::{GetSystemTimes, SetProcessDefaultCpuSets};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetWindowThreadProcessId, SMTO_ABORTIFHUNG, SMTO_BLOCK,
-    SendMessageTimeoutW, WM_SETTEXT,
+    GWL_STYLE, GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId, IsHungAppWindow,
+    SMTO_ABORTIFHUNG, SMTO_BLOCK, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_NOZORDER, SendMessageTimeoutW, SetWindowLongPtrW, SetWindowPos, WM_SETTEXT,
+    WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
 };
 
 use super::Process;
@@ -119,6 +121,51 @@ pub fn set_title(window: HWND, title: &str) -> io::Result<()> {
     } else {
         Ok(())
     }
+}
+
+/// The style with the minimise and maximise buttons shown or taken away, or
+/// `None` to leave the window alone: it is so already, or it has no title bar,
+/// as in full screen.
+fn restyled(style: u32, shown: bool) -> Option<u32> {
+    const BUTTONS: u32 = WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
+    if style & WS_CAPTION != WS_CAPTION {
+        return None;
+    }
+    let wanted = if shown {
+        style | BUTTONS
+    } else {
+        style & !BUTTONS
+    };
+    (wanted != style).then_some(wanted)
+}
+
+/// Says whether the window was changed.
+pub fn set_window_buttons(window: HWND, shown: bool) -> io::Result<bool> {
+    // SAFETY: both calls take any handle and keep nothing.
+    if unsafe { IsHungAppWindow(window) } != 0 {
+        // Changing the style waits for the window to answer.
+        return Err(io::Error::other("the window does not respond"));
+    }
+    // SAFETY: as above; a window that is gone answers 0, which has no caption.
+    let style = unsafe { GetWindowLongPtrW(window, GWL_STYLE) } as u32;
+    let Some(style) = restyled(style, shown) else {
+        return Ok(false);
+    };
+    // SAFETY: only the style of a window is replaced; no pointer is passed.
+    if unsafe { SetWindowLongPtrW(window, GWL_STYLE, style as isize) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let redraw = SWP_FRAMECHANGED
+        | SWP_NOMOVE
+        | SWP_NOSIZE
+        | SWP_NOZORDER
+        | SWP_NOACTIVATE
+        | SWP_ASYNCWINDOWPOS;
+    // SAFETY: the position and size are ignored under these flags.
+    if unsafe { SetWindowPos(window, null_mut(), 0, 0, 0, 0, redraw) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(true)
 }
 
 /// The process of the foreground window.
@@ -240,4 +287,28 @@ pub fn set_mute(wanted: &AudioSession, muted: bool) -> windows::core::Result<()>
         }
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_two_buttons_of_a_titled_window_change() {
+        const BOTH: u32 = WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
+        const OTHER: u32 = 0x1408_0000;
+        const TITLED: u32 = WS_CAPTION | OTHER;
+        for (style, shown, wanted) in [
+            (TITLED | BOTH, false, Some(TITLED)),
+            (TITLED | WS_MINIMIZEBOX, false, Some(TITLED)),
+            (TITLED, false, None),
+            (TITLED, true, Some(TITLED | BOTH)),
+            (TITLED | BOTH, true, None),
+            // Full screen: no title bar.
+            (OTHER | BOTH, false, None),
+            (OTHER, true, None),
+        ] {
+            assert_eq!(restyled(style, shown), wanted, "{style:#x} {shown}");
+        }
+    }
 }

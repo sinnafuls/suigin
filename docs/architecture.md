@@ -180,6 +180,17 @@ Constructors the engine and front ends rely on. Errors are the `ram-core` types.
   launch; a ban fails that launch, which turns a group's switch off. It says
   nothing about the account elsewhere, so the account is not marked restricted.
 
+- The FPS unlocker (off by default) is looked for every 30 seconds while a client
+  runs, started if absent with no arguments, and never closed. One that the user
+  closes stays closed until no client runs. Its name must be an `.exe` right
+  inside the chosen local folder.
+- An account's `watch` choices only leave it out: of the closing rules, or of the
+  memory check. It still counts towards the most clients.
+- Error reports (off by default) are the entries of the report the user can copy,
+  taken every 30 seconds into one post from a queue of 100, with three retries. A
+  batch that fails is dropped, and sending is never logged. The address and token
+  are vault secrets, posted to under the completion webhook's rules.
+
 ## Script hosts and goals
 
 - Approved hosts and script switches are `ram_core::scripts`, in the settings. Goals are `ram_core::goals`, beside the

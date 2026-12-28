@@ -80,6 +80,9 @@ struct Tuning {
     mutes: Mutex<Vec<(u32, bool)>>,
     apps: Mutex<HashSet<String>>,
     front: Mutex<Option<u32>>,
+    /// Every `window_buttons` call that changed a window.
+    buttons: Mutex<Vec<(u32, bool)>>,
+    hidden: Mutex<HashSet<u32>>,
     broken: Mutex<bool>,
     times: Mutex<(u64, u64)>,
 }
@@ -114,6 +117,19 @@ impl Tuning {
 }
 
 impl ClientTuning for Tuning {
+    fn window_buttons(&self, process: ProcessKey, shown: bool) -> Result<bool, WatchError> {
+        self.check()?;
+        let mut hidden = self.hidden.lock().unwrap();
+        let changed = if shown {
+            hidden.remove(&process.pid)
+        } else {
+            hidden.insert(process.pid)
+        };
+        if changed {
+            self.buttons.lock().unwrap().push((process.pid, shown));
+        }
+        Ok(changed)
+    }
     fn cpus(&self) -> Result<Vec<Cpu>, WatchError> {
         // Four cores of two.
         Ok((0..8)
@@ -615,4 +631,24 @@ async fn the_grid_is_filled_in_the_chosen_order() {
         rig.engine.arrange_windows(Spread::All).await.unwrap();
         assert_eq!(rig.rect(amy).x < rig.rect(zed).x, amy_first, "{order:?}");
     }
+}
+
+#[tokio::test]
+async fn buttons_are_taken_away_while_asked_and_put_back_after() {
+    let mut rig = Rig::new().await;
+    let first = rig.launch(0).await;
+    rig.scan().await;
+    assert!(rig.tuning.buttons.lock().unwrap().is_empty());
+    rig.change(|s| s.system.hide_window_buttons = true).await;
+    rig.scan().await;
+    rig.scan().await;
+    // Full screen brought them back: taken away again.
+    rig.tuning.hidden.lock().unwrap().clear();
+    rig.scan().await;
+    rig.change(|s| s.system.hide_window_buttons = false).await;
+    rig.scan().await;
+    rig.scan().await;
+    let calls = rig.tuning.buttons.lock().unwrap().clone();
+    let pid = first.pid;
+    assert_eq!(calls, [(pid, false), (pid, false), (pid, true)]);
 }

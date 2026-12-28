@@ -81,6 +81,7 @@ pub(crate) struct PageState {
     pub has_webhook: bool,
     pub webhook_error: Option<Explanation>,
     pub captcha: crate::view::settings::captcha::Typed,
+    pub reports: crate::view::settings::reports::Typed,
     pub proxies: crate::view::settings::proxies::Typed,
     pub remote: crate::view::settings::remote::State,
     /// `None` while the log is read.
@@ -114,6 +115,8 @@ pub(crate) struct Services {
     pub updates: Option<Arc<dyn Source>>,
     /// Puts a secret on the clipboard, kept out of its history.
     pub copy: Option<CopySecret>,
+    /// Chooses the folder of the FPS unlocker. Blocks until the user is done.
+    pub pick_folder: Option<PickFile>,
     /// Chooses a client settings file. Blocks until the user is done.
     pub pick_file: Option<PickFile>,
     /// Chooses a place list to read, and where to write one. Both block.
@@ -131,6 +134,7 @@ pub(crate) struct Services {
     autostart_wanted: Arc<Mutex<bool>>,
     autostart_applied: Option<bool>,
     update_timer: Option<JoinHandle<()>>,
+    report_timer: Option<JoinHandle<()>>,
     sessions: Vec<(Uuid, String)>,
     /// The hotkeys as last registered.
     hotkeys: Vec<(Uuid, String)>,
@@ -144,7 +148,10 @@ pub(crate) struct Services {
 
 impl Drop for Services {
     fn drop(&mut self) {
-        if let Some(timer) = self.update_timer.take() {
+        for timer in [self.update_timer.take(), self.report_timer.take()]
+            .into_iter()
+            .flatten()
+        {
             timer.abort();
         }
         if let Some(desktop) = &self.desktop {
@@ -154,6 +161,8 @@ impl Drop for Services {
 }
 
 const ONE_HOUR: Duration = Duration::from_secs(60 * 60);
+/// Between two posts of error reports, so at most two a minute.
+const REPORT_EVERY: Duration = Duration::from_secs(30);
 const TEST_TEXT: &str = "This is a test notification.";
 
 fn explanation(message: &str, next_step: &str) -> Explanation {
@@ -216,6 +225,11 @@ impl App {
                         .text(secret.expose())
                 })
                 .is_ok()
+        }));
+        self.services.pick_folder = Some(Arc::new(|| {
+            rfd::FileDialog::new()
+                .set_title("Choose the folder of the FPS unlocker")
+                .pick_folder()
         }));
         self.services.pick_file = Some(Arc::new(|| {
             rfd::FileDialog::new()
@@ -326,6 +340,7 @@ impl App {
         }
         self.sync_autostart();
         self.sync_update_timer();
+        self.sync_report_timer();
         self.services.sessions = sessions
             .iter()
             .map(|session| (session.id, session.name.clone()))
@@ -433,6 +448,48 @@ impl App {
                 tokio::time::sleep(ONE_HOUR).await;
             }
         }));
+    }
+
+    fn sync_report_timer(&mut self) {
+        let wanted = self.services.notifier.is_some() && self.settings.reports.on();
+        if wanted == self.services.report_timer.is_some() {
+            return;
+        }
+        if let Some(timer) = self.services.report_timer.take() {
+            timer.abort();
+            return;
+        }
+        // Only what happens from now on is sent.
+        let _ = crate::report::take_unsent();
+        let engine = Arc::clone(&self.engine);
+        self.services.report_timer = Some(self.background.runtime.spawn(async move {
+            let windows = hardware::windows_build();
+            loop {
+                tokio::time::sleep(REPORT_EVERY).await;
+                let entries = crate::report::take_unsent();
+                if !entries.is_empty() {
+                    // A batch that cannot be sent is dropped.
+                    engine
+                        .send_report(&crate::report::batch(&windows, &entries))
+                        .await;
+                }
+            }
+        }));
+    }
+
+    pub(crate) fn choose_unlocker_folder(&mut self) {
+        let Some(pick) = self.services.pick_folder.clone() else {
+            return;
+        };
+        self.background.read(async move {
+            let picked = tokio::task::spawn_blocking(move || pick()).await;
+            apply(move |app| {
+                if let Ok(Some(path)) = picked {
+                    app.editing.unlocker.folder = Some(path);
+                    app.commit_settings();
+                }
+            })
+        });
     }
 
     /// `asked` is the button; otherwise at most once a day, and without the

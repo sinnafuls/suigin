@@ -540,6 +540,35 @@ values back.
 
 Update Suigin, then uninstall and install the service again. It starts the updated app.
 
+### 75. FPS unlocker
+
+With an unlocker you trust: accept the notice, choose its folder, type its name and launch a test account. Pass: it
+starts once, from that folder, within 30 s. Close it: it stays closed until all clients are closed and one is launched
+again. Type a wrong name: one warning, and nothing starts. Turn it off: it keeps running.
+
+### 76. Window buttons
+
+With a live client, turn **Hide minimise and maximise buttons** on. Pass: both go within one scan, and arranging still
+works. Enter and leave full screen: they stay hidden. Turn it off: both come back. Check the Store build too.
+
+### 77. An account left out, and a hung client
+
+1. Leave one account out of the rules, set **There are more clients than** to 1 and launch two. Pass: only the other one is closed.
+2. With **Its window stops responding** on, suspend a live client with Process Explorer. Note whether Windows
+   reports it as not responding. Pass: it is closed after the limit; the account left out is not.
+3. Turn the memory check on with one account left out. Pass: only the other client is read.
+
+### 78. Error reports
+
+1. Save an address of your own and a token, accept the notice and cause a warning. Pass: within 30 s one JSON post
+   arrives with the bearer token, holding no name, cookie, password or path.
+2. Stop the receiver. Pass: at most four tries for that batch, and the app stays responsive.
+3. Turn it off. Pass: nothing more arrives.
+
+### 79. PC details
+
+Compare Mainboard and First disk in Settings, About with Device Manager. Pass: they match, and **Copy** holds them.
+
 ## Not ready to run
 
 ### 17. Updates
