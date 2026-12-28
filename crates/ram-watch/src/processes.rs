@@ -2,7 +2,7 @@
 //!
 //! **Tray detection.** `is_tray` is true when the command line, read with
 //! `NtQueryInformationProcess(ProcessCommandLineInformation)` under limited
-//! query rights, contains `--launch-to-tray`. We read no process memory.
+//! query rights, contains `--launch-to-tray`. No process memory is read for it.
 //! Should Windows refuse that query, a client without a window counts as tray,
 //! so that doubt leads to leaving it alone.
 

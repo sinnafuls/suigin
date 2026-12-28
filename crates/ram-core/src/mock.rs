@@ -4,8 +4,9 @@
 //! make the next calls fail, one error per call, and read `calls` to see what
 //! was asked.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::IpAddr;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
@@ -16,8 +17,9 @@ use crate::account::{
     AccountId, Credential, JobId, JoinTarget, PlaceId, PrivateCode, UniverseId, UserId,
 };
 use crate::challenge::{Challenge, ChallengePass, ContinueResult, PowPuzzle, TicketReply};
-use crate::error::{ApiError, LaunchError, VaultError, WatchError};
+use crate::error::{ApiError, LaunchError, NetworkFailure, VaultError, WatchError};
 use crate::instance::{ProcessKey, ProcessPriority, WindowRect};
+use crate::memory::{Marker, MemoryScanner, ScanResult};
 use crate::quick_login::{DeviceInfo, LoginOffer, OfferStatus, PendingApproval, QuickLoginCode};
 use crate::roblox::{
     FollowPrivacy, Game, GameServer, JoinProbe, NewLogin, Outfit, Page, Picture, PinState,
@@ -28,7 +30,7 @@ use crate::settings::SingletonMode;
 use crate::traits::{
     AccountActionsApi, AuthApi, Backup, ChallengeApi, ClientLauncher, CookieSink, GamesApi,
     LaunchRequest, ProcessControl, ProcessSample, QuickLoginApi, SingletonGuard, UsersApi, Vault,
-    VaultData, VaultKey,
+    VaultData, VaultKey, ViaProxies,
 };
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -64,6 +66,10 @@ pub struct MockApi {
     /// Replaces the cookie of the next successful `validate`.
     pub rotate_on_validate: Mutex<Option<SecretString>>,
     pub calls: Mutex<Vec<&'static str>>,
+    /// The routes `validate_via` was given.
+    pub routes: Mutex<Vec<Vec<Option<String>>>>,
+    /// Proxy addresses that cannot be reached.
+    pub dead_proxies: Mutex<HashSet<String>>,
     /// The `validate` calls in flight, and the most there have been at once.
     pub validating: Mutex<(usize, usize)>,
     /// The address `probe_server` answers with, per server.
@@ -191,6 +197,31 @@ impl AuthApi for MockApi {
             .unwrap_or_else(|| cookie.clone());
         lock(&self.users).insert(cookie.expose().clone(), user.clone());
         Ok(NewLogin { user, cookie })
+    }
+    async fn validate_via(
+        &self,
+        cookie: &SecretString,
+        route: &[Option<SecretString>],
+    ) -> ViaProxies {
+        let shown = route
+            .iter()
+            .map(|hop| hop.as_ref().map(|u| u.expose().clone()));
+        lock(&self.routes).push(shown.collect());
+        let mut failed = Vec::new();
+        for (at, hop) in route.iter().enumerate() {
+            let dead = hop
+                .as_ref()
+                .is_some_and(|url| lock(&self.dead_proxies).contains(url.expose()));
+            if !dead {
+                let answer = self.validate(cookie).await;
+                return ViaProxies { answer, failed };
+            }
+            failed.push(at);
+        }
+        ViaProxies {
+            answer: Err(ApiError::Network(NetworkFailure::Connect)),
+            failed,
+        }
     }
     async fn auth_ticket(&self, who: &Credential) -> ApiResult<SecretString> {
         self.call_as("auth_ticket", &who.cookie)?;
@@ -734,6 +765,36 @@ impl ProcessControl for MockProcesses {
             width: 1920,
             height: 1040,
         }])
+    }
+}
+
+/// A scanner that reads nothing and answers what a test puts in.
+#[derive(Default)]
+pub struct MockScanner {
+    /// What a scan of this process finds.
+    pub found: Mutex<HashMap<ProcessKey, Marker>>,
+    /// The next scans are refused.
+    pub denied: Mutex<bool>,
+    /// Every process scanned, and where from.
+    pub scanned: Mutex<Vec<(ProcessKey, u64)>>,
+}
+
+impl MemoryScanner for MockScanner {
+    fn scan(
+        &self,
+        process: ProcessKey,
+        _: &[String],
+        from: u64,
+        _: &AtomicBool,
+    ) -> Result<ScanResult, WatchError> {
+        lock(&self.scanned).push((process, from));
+        if *lock(&self.denied) {
+            return Err(WatchError::AccessDenied);
+        }
+        Ok(ScanResult {
+            found: lock(&self.found).get(&process).copied(),
+            next: from + 1,
+        })
     }
 }
 

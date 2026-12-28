@@ -29,6 +29,7 @@ use uuid::Uuid;
 mod ban;
 mod finished;
 pub(crate) mod helper;
+mod memory;
 pub(crate) mod schedules;
 pub(crate) mod scripts;
 mod suspend;
@@ -65,6 +66,7 @@ pub(crate) struct Clients {
     bans: Mutex<ban::State>,
     frozen: suspend::Frozen,
     helper: Mutex<helper::State>,
+    memory: memory::State,
     /// Titles, CPU sets and sound. Without it those settings do nothing.
     tuning: OnceLock<Arc<dyn ClientTuning>>,
 }
@@ -140,6 +142,7 @@ impl Clients {
             bans: Mutex::default(),
             frozen: Arc::default(),
             helper: Mutex::default(),
+            memory: Default::default(),
             tuning: OnceLock::new(),
         }
     }
@@ -178,6 +181,7 @@ impl Clients {
 
     async fn close(&self, process: ProcessKey) -> Result<(), EngineError> {
         lock(&self.watch).expect_exit(process);
+        self.stop_reading(Some(process));
         self.thaw(process);
         let processes = Arc::clone(&self.processes);
         match blocking(move || processes.close(process)).await? {

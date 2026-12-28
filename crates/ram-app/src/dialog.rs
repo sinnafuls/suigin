@@ -131,6 +131,8 @@ pub(crate) enum Risk {
     Captcha,
     /// The third-party captcha solver.
     Solver,
+    MemoryScan,
+    Proxies,
 }
 
 impl Risk {
@@ -147,6 +149,8 @@ impl Risk {
             Self::GameChange => "Run the game change code?",
             Self::Captcha => "Answer security checks by itself?",
             Self::Solver => "Send cookies to your solver?",
+            Self::MemoryScan => "Read the memory of clients?",
+            Self::Proxies => "Check sessions through proxies?",
         }
     }
 
@@ -212,6 +216,29 @@ impl Risk {
                 &[
                     "Whoever runs that address can sign in as the account and take it over.",
                     "A service that charges per solve spends your credit.",
+                ],
+            ),
+            Self::MemoryScan => (
+                "Every few seconds Suigin reads part of the memory of each client it knows \
+                 the account of, looking for a ban message, a security check message and your \
+                 own messages. A client that shows one is closed and its schedule stops. \
+                 Nothing in Roblox is written or changed.",
+                &[
+                    "Reading another program\u{2019}s memory is what cheat tools do. Roblox or \
+                     your antivirus may treat it that way, and accounts are at your own risk.",
+                    "It has not been confirmed to work on live Roblox. A message can be missed, \
+                     and a game or a chat message that shows the same words would close its client.",
+                ],
+            ),
+            Self::Proxies => (
+                "Session checks are sent through the proxies you list instead of directly.",
+                &[
+                    "A session check carries the account\u{2019}s cookie. It is encrypted to \
+                     Roblox, but whoever runs a proxy sees your traffic pass and can block or \
+                     record it. Use only proxies you trust.",
+                    "Your password for an http proxy crosses to it unencrypted.",
+                    "Roblox sees each account come from another address, which may itself \
+                     prompt a security check.",
                 ],
             ),
             Self::Regions => (

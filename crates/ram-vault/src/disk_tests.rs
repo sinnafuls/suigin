@@ -36,3 +36,24 @@ fn schedules_and_the_address_survive_a_round_trip() {
         Some(Duration::from_secs(60))
     );
 }
+
+#[test]
+fn a_file_from_before_proxies_opens_with_them_and_the_scan_off() {
+    let mut data = VaultData::default();
+    data.secrets.proxies = Some("http://FAKE:FAKE@a.example:1".into());
+    let written = encode(&data).unwrap();
+    let read = decode(&written).unwrap();
+    assert_eq!(
+        read.secrets.proxies.unwrap().expose(),
+        "http://FAKE:FAKE@a.example:1"
+    );
+
+    let mut old: serde_json::Value = serde_json::from_slice(&written).unwrap();
+    assert!(old.as_object_mut().unwrap().remove("proxies").is_some());
+    let settings = old["settings"].as_object_mut().unwrap();
+    assert!(settings.remove("proxies").is_some());
+    assert!(settings.remove("memory").is_some());
+    let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
+    assert!(data.secrets.proxies.is_none());
+    assert!(!data.settings.proxies.on() && !data.settings.memory.on());
+}

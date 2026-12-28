@@ -5,6 +5,7 @@ use std::sync::{Arc, Weak};
 
 use async_trait::async_trait;
 use ram_core::instance::ConnectionState;
+use ram_core::memory::Marker;
 use ram_core::settings::NotificationSettings;
 use ram_core::traits::VaultData;
 use ram_core::{Account, AccountId, Event, SecretString, SessionHealth, Severity, StateKind};
@@ -148,6 +149,17 @@ impl Reporter {
                     disconnect: false,
                 })
             }
+            // A security check is said by the state change that comes with it.
+            Event::MemoryMarker { account, marker } if marker != Marker::Challenge => Some(News {
+                account,
+                text: if marker == Marker::Banned {
+                    "The client showed a ban message and was closed."
+                } else {
+                    "The client showed one of your error messages and was closed."
+                }
+                .to_owned(),
+                disconnect: true,
+            }),
             // Sent only when the state changes, so this is said once.
             Event::AccountState { account, state }
                 if state.kind == StateKind::NeedsSecurityCheck =>

@@ -12,6 +12,7 @@ mod error;
 mod health;
 mod notify;
 mod place_files;
+mod proxies;
 mod refresh;
 #[cfg(test)]
 mod state_tests;
@@ -96,6 +97,8 @@ pub struct Engine {
     scheduled: clients::schedules::State,
     /// Script hosts and what their files say.
     scripted: clients::scripts::State,
+    /// Which proxy session checks use next.
+    proxy_state: std::sync::Mutex<proxies::State>,
     /// The task that renews old sign-ins.
     refresher: OnceLock<AbortHandle>,
 }
@@ -154,6 +157,7 @@ impl Engine {
             stop_checks: signal::Sender::new(0),
             scheduled: Default::default(),
             scripted: Default::default(),
+            proxy_state: Default::default(),
             refresher: OnceLock::new(),
         });
         tokio::spawn(save_rotated_cookies(
@@ -214,9 +218,11 @@ impl Engine {
     fn apply_settings(&self) {
         if let Some(clients) = &self.clients
             && let Ok(settings) = self.settings()
-            && let Err(error) = clients.apply(&settings.launch)
         {
-            self.warn(Severity::Warning, &error);
+            self.heed_memory_setting(&settings);
+            if let Err(error) = clients.apply(&settings.launch) {
+                self.warn(Severity::Warning, &error);
+            }
         }
     }
 

@@ -237,7 +237,7 @@ impl Engine {
 
     /// Ends the group's schedule after a sign of Roblox's enforcement, or a
     /// failed launch, and says so. Another account is never started instead.
-    async fn stop_schedule(&self, group: &str, account: AccountId, why: &str) {
+    pub(super) async fn stop_schedule(&self, group: &str, account: AccountId, why: &str) {
         let on = self.schedules().is_ok_and(|s| {
             let switch = s.switch(group);
             switch.is_some_and(|s| s.enabled)
@@ -272,7 +272,7 @@ impl Engine {
         });
     }
 
-    fn group_of(&self, account: AccountId) -> Option<String> {
+    pub(super) fn group_of(&self, account: AccountId) -> Option<String> {
         let group = |data: &VaultData| Some(store::find(data, account)?.account.group.clone());
         self.store.read(group).ok().flatten()
     }

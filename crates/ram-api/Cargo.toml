@@ -14,7 +14,7 @@ workspace = true
 async-trait.workspace = true
 base64 = "0.22.1"
 ram-core.workspace = true
-reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "form", "system-proxy"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "form", "system-proxy", "socks"] }
 serde.workspace = true
 serde_json.workspace = true
 time.workspace = true

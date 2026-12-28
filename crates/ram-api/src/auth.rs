@@ -3,10 +3,10 @@
 use async_trait::async_trait;
 use ram_core::account::{Credential, UserId};
 use ram_core::challenge::{ChallengePass, TicketReply};
-use ram_core::error::ApiError;
+use ram_core::error::{ApiError, NetworkFailure};
 use ram_core::roblox::{NewLogin, User};
 use ram_core::secret::SecretString;
-use ram_core::traits::AuthApi;
+use ram_core::traits::{AuthApi, ViaProxies};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -120,6 +120,40 @@ impl AuthApi for RobloxClient {
         let user = self.authenticated(&mut actor).await?;
         let cookie = actor.cookie.unwrap_or_else(|| cookie.clone());
         Ok(NewLogin { user, cookie })
+    }
+
+    async fn validate_via(
+        &self,
+        cookie: &SecretString,
+        route: &[Option<SecretString>],
+    ) -> ViaProxies {
+        // One actor for the whole route: a cookie replaced on a try that then
+        // broke off is the one the next try must send.
+        let mut actor = Actor::unknown(cookie.clone());
+        let mut failed = Vec::new();
+        let mut answer = Err(ApiError::Network(NetworkFailure::Connect));
+        for (at, hop) in route.iter().enumerate() {
+            actor.via = None;
+            if let Some(proxy) = hop {
+                // Never the direct client in place of a proxy that cannot be made.
+                let Some(client) = self.through(proxy) else {
+                    failed.push(at);
+                    continue;
+                };
+                actor.via = Some(client);
+            }
+            answer = self.authenticated(&mut actor).await.map(|user| NewLogin {
+                user,
+                cookie: actor.cookie.clone().unwrap_or_else(|| cookie.clone()),
+            });
+            if !matches!(answer, Err(ApiError::Network(_))) {
+                break;
+            }
+            if hop.is_some() {
+                failed.push(at);
+            }
+        }
+        ViaProxies { answer, failed }
     }
 
     async fn auth_ticket(&self, who: &Credential) -> Result<SecretString, ApiError> {

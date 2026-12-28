@@ -1,8 +1,10 @@
 //! Every Windows call. Processes are opened with limited query rights, plus
-//! terminate or set-information for the one call that needs it. Nothing here
-//! asks for access to another process's memory.
+//! terminate or set-information for the one call that needs it. Only the
+//! opt-in memory scan in [`memory`] asks to read another process's memory.
+//! Nothing writes it.
 #![allow(unsafe_code)]
 
+pub(crate) mod memory;
 pub(crate) mod tuning;
 
 use std::io;
@@ -26,9 +28,10 @@ use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORY
 use windows_sys::Win32::System::Threading::{
     ABOVE_NORMAL_PRIORITY_CLASS, ALL_PROCESSOR_GROUPS, BELOW_NORMAL_PRIORITY_CLASS,
     GetActiveProcessorCount, GetExitCodeProcess, GetProcessTimes, IDLE_PRIORITY_CLASS,
-    NORMAL_PRIORITY_CLASS, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION,
-    PROCESS_SET_LIMITED_INFORMATION, PROCESS_SUSPEND_RESUME, PROCESS_TERMINATE,
-    QueryFullProcessImageNameW, SetPriorityClass, TerminateProcess,
+    NORMAL_PRIORITY_CLASS, OpenProcess, PROCESS_QUERY_INFORMATION,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION, PROCESS_SET_LIMITED_INFORMATION,
+    PROCESS_SUSPEND_RESUME, PROCESS_TERMINATE, PROCESS_VM_READ, QueryFullProcessImageNameW,
+    SetPriorityClass, TerminateProcess,
 };
 use windows_sys::Win32::System::WindowsProgramming::DRIVE_REMOTE;
 use windows_sys::Win32::UI::HiDpi::{
@@ -135,6 +138,8 @@ pub enum Access {
     /// For CPU sets, which need no more than this.
     SetLimited,
     SuspendResume,
+    /// What `VirtualQueryEx` and `ReadProcessMemory` are documented to need.
+    ReadMemory,
 }
 
 /// An open process handle, closed on drop.
@@ -159,6 +164,7 @@ impl Process {
                 Access::SetInformation => PROCESS_SET_INFORMATION,
                 Access::SetLimited => PROCESS_SET_LIMITED_INFORMATION,
                 Access::SuspendResume => PROCESS_SUSPEND_RESUME,
+                Access::ReadMemory => PROCESS_QUERY_INFORMATION | PROCESS_VM_READ,
             };
         // SAFETY: no pointers are passed; the result is checked below.
         let raw = unsafe { OpenProcess(rights, 0, pid) };
