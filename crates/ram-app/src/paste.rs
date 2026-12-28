@@ -24,6 +24,8 @@ pub(crate) struct CookieLine {
     pub cookie: Option<SecretString>,
     /// What stood before the cookie, if anything.
     pub password: Option<SecretString>,
+    /// Set for a `username:password` line, which is signed in to in a window.
+    pub username: Option<String>,
     pub outcome: Outcome,
 }
 
@@ -79,13 +81,35 @@ fn entry(text: &str) -> Option<(Option<&str>, &str)> {
     Some((password.filter(|p| !p.is_empty()), cookie))
 }
 
+/// At most this many `username:password` lines at a time, on purpose: each one
+/// is signed in to by hand.
+pub(crate) const MOST_LOGINS: usize = 20;
+
+/// `username:password`, where the password may hold colons and spaces. Refused
+/// when what follows the name could be a damaged cookie, so that one is never
+/// typed into the sign-in page as a password.
+fn login(text: &str) -> Option<(&str, &str)> {
+    let (name, password) = text.split_once(':')?;
+    let named = (3..=20).contains(&name.len())
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    let last = password.rsplit(':').next().unwrap_or(password);
+    let cookie_like = password.contains("_|")
+        || password.to_ascii_uppercase().contains("WARNING:")
+        || last.len() >= 64 && last.bytes().all(|b| b.is_ascii_hexdigit());
+    (named && !password.is_empty() && !cookie_like && !is_cookie(password))
+        .then_some((name, password))
+}
+
 /// The entries of one line: the line itself, or, when it holds several cookies
 /// or does not read as one entry, each word of it.
 fn entries(line: &str) -> Vec<&str> {
     let cookies = line
         .split_whitespace()
         .filter(|word| word.contains(MARKER) || is_cookie(word.rsplit(':').next().unwrap_or(word)));
-    if cookies.count() <= 1 && entry(line).is_some() {
+    let cookies = cookies.count();
+    // Only a whole line is read as a username and password, never a word of it.
+    let whole = cookies <= 1 && entry(line).is_some() || cookies == 0 && login(line).is_some();
+    if whole {
         vec![line]
     } else {
         line.split_whitespace().collect()
@@ -106,17 +130,39 @@ fn lines(pasted: &str) -> Vec<CookieLine> {
             continue;
         }
         number += 1;
-        for text in entries(row) {
+        let words = entries(row);
+        let split = words.len() > 1;
+        for text in words {
             // Its place only: no part of a secret is shown.
             let at = if written > 1 { number } else { found.len() + 1 };
             let mut line = CookieLine {
                 label: format!("Line {at}"),
                 cookie: None,
                 password: None,
+                username: None,
                 outcome: Outcome::Waiting,
             };
             match entry(text) {
-                None => line.outcome = Outcome::Failed("Not a Roblox cookie".to_owned()),
+                None => match login(text).filter(|_| !split) {
+                    Some((name, password)) => {
+                        let again = found.iter().find(|other| {
+                            let other = other.username.as_deref();
+                            other.is_some_and(|other| other.eq_ignore_ascii_case(name))
+                        });
+                        if let Some(first) = again {
+                            let why =
+                                format!("The same username as {}", first.label.to_lowercase());
+                            line.outcome = Outcome::Failed(why);
+                        } else {
+                            line.username = Some(name.to_owned());
+                            line.password = Some(SecretString::from(password));
+                        }
+                    }
+                    None => {
+                        let why = "Not a cookie or username:password";
+                        line.outcome = Outcome::Failed(why.to_owned());
+                    }
+                },
                 Some((password, cookie)) => {
                     let again = found
                         .iter()
@@ -144,7 +190,7 @@ fn refusal(message: &str) -> Explanation {
 }
 
 impl App {
-    fn cookie_entry(&mut self, serial: u64) -> Option<&mut CookieEntry> {
+    pub(crate) fn cookie_entry(&mut self, serial: u64) -> Option<&mut CookieEntry> {
         match &mut self.dialog {
             Some(Dialog::Cookie(dialog)) if dialog.serial == serial => Some(dialog),
             _ => None,
@@ -163,9 +209,29 @@ impl App {
         let serial = dialog.serial;
         if !dialog.lines.is_empty() {
             dialog.busy = true;
+            dialog.started = true;
             return self.add_next_cookie(serial);
         }
         let mut found = lines(&dialog.cookie.0);
+        let logins = found.iter().filter(|line| line.username.is_some()).count();
+        if logins > 0 {
+            if dialog.account.is_some() {
+                dialog.error = Some(refusal("Paste one cookie to sign this account in again."));
+            } else if logins > MOST_LOGINS {
+                dialog.error = Some(Explanation {
+                    message: format!(
+                        "That is {logins} username:password lines. {MOST_LOGINS} is the most."
+                    ),
+                    next_step: "Paste fewer lines.".to_owned(),
+                });
+            } else {
+                // Shown first: nothing starts until the user has seen how each
+                // line was read.
+                dialog.cookie.clear();
+                dialog.lines = found;
+            }
+            return;
+        }
         match found.len() {
             0 => {}
             1 => match found.pop() {
@@ -179,7 +245,9 @@ impl App {
                     let account = dialog.account;
                     self.add_one_cookie(serial, account, cookie, password);
                 }
-                _ => dialog.error = Some(refusal("That is not a Roblox cookie.")),
+                _ => {
+                    dialog.error = Some(refusal("That is not a cookie or username:password."));
+                }
             },
             _ if dialog.account.is_some() => {
                 dialog.error = Some(refusal("Paste one cookie to sign this account in again."));
@@ -188,6 +256,7 @@ impl App {
                 dialog.cookie.clear();
                 dialog.lines = found;
                 dialog.busy = true;
+                dialog.started = true;
                 self.add_next_cookie(serial);
             }
         }
@@ -234,15 +303,25 @@ impl App {
         });
     }
 
-    /// One request at a time. Closing the dialog leaves the rest unsent.
-    fn add_next_cookie(&mut self, serial: u64) {
+    /// One line at a time: one request, or one sign-in window. Closing the
+    /// dialog leaves the rest unsent.
+    pub(crate) fn add_next_cookie(&mut self, serial: u64) {
         let Some(dialog) = self.cookie_entry(serial) else {
             return;
         };
+        let trying = |line: &CookieLine| matches!(line.outcome, Outcome::Trying);
+        if dialog.lines.iter().any(trying) {
+            return;
+        }
         let next = dialog
             .lines
             .iter()
             .position(|line| matches!(line.outcome, Outcome::Waiting));
+        if let Some(at) = next
+            && dialog.lines[at].username.is_some()
+        {
+            return self.open_login_window(serial, at);
+        }
         let Some((at, cookie)) = next.and_then(|at| Some((at, dialog.lines[at].cookie.clone()?)))
         else {
             dialog.busy = false;
@@ -331,6 +410,48 @@ mod tests {
         // A cookie from before the warning prefix.
         let bare = "F".repeat(120);
         assert_eq!(read(&format!("zz_a:pw:{bare}")), [with("pw", &bare)]);
+    }
+
+    #[test]
+    fn username_and_password_lines_are_told_apart_from_cookies() {
+        let hex = "A1".repeat(40);
+        let long = "F".repeat(120);
+        // (line, the username and password it is read as)
+        let table = [
+            ("zz_a:pw".to_owned(), Some(("zz_a", "pw"))),
+            ("zz_a:p:a ss word".to_owned(), Some(("zz_a", "p:a ss word"))),
+            ("zz_a:\"');x()//".to_owned(), Some(("zz_a", "\"');x()//"))),
+            // A damaged cookie is never taken for a password.
+            ("zz_a:_|WARNING:-cut off".to_owned(), None),
+            ("zz_a:pw:_|warning-typo".to_owned(), None),
+            ("zz_a:WARNING:-DO-NOT-SHARE".to_owned(), None),
+            (format!("zz_a:{hex}"), None),
+            (format!("zz_a:pw:{hex}"), None),
+            // A whole cookie is a cookie.
+            (format!("zz_a:{COOKIE}"), None),
+            (format!("zz_a:pw:{long}"), None),
+            ("_|WARNING:-cut".to_owned(), None),
+            ("zz a:pw".to_owned(), None),
+            ("zz:pw".to_owned(), None),
+            ("name@example.invalid:pw".to_owned(), None),
+            ("zz_a:".to_owned(), None),
+            ("nonsense".to_owned(), None),
+        ];
+        for (text, expected) in table {
+            let found: Vec<_> = lines(&text)
+                .into_iter()
+                .filter_map(|line| Some((line.username?, line.password?.expose().clone())))
+                .collect();
+            let expected: Vec<_> = expected
+                .map(|(name, password)| (name.to_owned(), password.to_owned()))
+                .into_iter()
+                .collect();
+            assert_eq!(found, expected, "{text}");
+        }
+        // The same name twice opens one window.
+        let twice = lines("zz_a:one\nZZ_A:two");
+        assert!(matches!(twice[1].outcome, Outcome::Failed(_)));
+        assert_eq!(twice[1].username, None);
     }
 
     #[test]

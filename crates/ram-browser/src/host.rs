@@ -13,7 +13,7 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, timeout, timeout_at};
 
 use crate::error::BrowserError;
-use crate::protocol::{self, Failure, ReadError, Reply, Request, Task};
+use crate::protocol::{self, Failure, Fill, ReadError, Reply, Request, Task};
 use crate::{policy, profile};
 
 /// File name of the helper, which ships beside the app's executable.
@@ -70,10 +70,35 @@ impl BrowserHost {
     /// Opens the Roblox sign-in page and waits, with no time limit, for the
     /// user to sign in or close the window. Dropping the future closes it.
     pub async fn sign_in(&self) -> Result<SignIn, BrowserError> {
-        let mut session = self.start(profile::SIGN_IN, Task::SignIn)?;
+        self.sign_in_window(None, || {}).await
+    }
+
+    /// [`Self::sign_in`] with the username and password typed into the page.
+    /// The user presses Log in. `unfilled` is called when the fields were not
+    /// found, so the user has to type.
+    pub async fn sign_in_filled(
+        &self,
+        username: &str,
+        password: &SecretString,
+        unfilled: impl Fn() + Send,
+    ) -> Result<SignIn, BrowserError> {
+        let fill = Fill {
+            username: username.to_owned(),
+            password: password.clone(),
+        };
+        self.sign_in_window(Some(fill), unfilled).await
+    }
+
+    async fn sign_in_window(
+        &self,
+        fill: Option<Fill>,
+        unfilled: impl Fn() + Send,
+    ) -> Result<SignIn, BrowserError> {
+        let mut session = self.start(profile::SIGN_IN, Task::SignIn { fill })?;
         loop {
             match session.next().await? {
                 Step::Ready => {}
+                Step::Unfilled => unfilled(),
                 Step::SignedIn(cookie) => return Ok(SignIn::Cookie(cookie)),
                 Step::Closed => return Ok(SignIn::Closed),
             }
@@ -102,6 +127,7 @@ impl BrowserHost {
         };
         let mut session = self.start(&account.to_string(), task)?;
         let ended = match session.next().await? {
+            Step::Unfilled => return Err(BrowserError::Protocol("unexpected message")),
             Step::Ready => None,
             // Closed before it finished opening.
             Step::Closed => Some(Ok(())),
@@ -236,6 +262,7 @@ fn read_replies(mut stdout: ChildStdout) -> mpsc::Receiver<Result<Reply, ReadErr
 
 enum Step {
     Ready,
+    Unfilled,
     SignedIn(SecretString),
     Closed,
 }
@@ -282,6 +309,12 @@ impl Supervisor {
                     let _ = steps.send(Ok(Step::Ready)).await;
                 }
                 Some(Ok(Reply::Ready)) => return Err(BrowserError::Protocol("repeated message")),
+                Some(Ok(Reply::Unfilled)) if ready => {
+                    let _ = steps.send(Ok(Step::Unfilled)).await;
+                }
+                Some(Ok(Reply::Unfilled)) => {
+                    return Err(BrowserError::Protocol("unexpected message"));
+                }
                 Some(Ok(Reply::SignedIn { cookie })) => return Ok(Step::SignedIn(cookie)),
                 Some(Ok(Reply::Closed)) => return Ok(Step::Closed),
                 Some(Ok(Reply::Failed(failure))) => return Err(failure.into()),

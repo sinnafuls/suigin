@@ -124,6 +124,15 @@ Password and email failures can carry challenge headers (MA auth.rs:818-888).
 - The rate limit's numbers are unknown. MA spaces calls 1.5 to 2 s and caps a batch at 12.
 - The required User-Agent is unconfirmed.
 
+**Server regions**
+- The address from the join response is sent to an IP lookup service the user chooses (`https`, with `<ip>` in it).
+- The original's default, `http://ip-api.com/json/<ip>` (AccountManager.cs:130), is plain `http`, so Suigin has no
+  default service. No service was contacted while writing this.
+- The reply is read as one JSON object, and `<name>` in the region format stands for its field `name`. **assumed**:
+  the fields `city` and `countryCode` of the default format come only from the original (AccountManager.cs:126;
+  ServerList.cs:728-740), and another service may name them differently.
+- A 429 from the service stops the run.
+
 Creating a private server is not offered. `POST games.roblox.com/v1/games/vip-servers/{universeId}` takes
 `{name, expectedPrice}` (project owner, unconfirmed), but no source gives a way to read the price, and it can cost Robux.
 

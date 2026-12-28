@@ -19,6 +19,7 @@ mod report;
 #[cfg(test)]
 mod screen_tests;
 mod services;
+mod signin_list;
 #[cfg(test)]
 mod tests;
 mod theme;

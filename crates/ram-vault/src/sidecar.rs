@@ -6,7 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use ram_core::settings::{Colour, FavouriteGame, RecentGame, Settings, Theme};
+use ram_core::settings::{Colour, FavouriteGame, RecentGame, RegionSettings, Settings, Theme};
 use ram_core::traits::{ImportProblem, VaultData};
 use ram_core::{JoinTarget, PlaceId};
 use serde::Deserialize;
@@ -114,6 +114,9 @@ fn set<T>(target: &mut T, value: Option<T>) {
     }
 }
 
+/// The original's default. It is plain `http`, so it is left out silently.
+const ORIGINAL_LOOKUP: &str = "http://ip-api.com/json/<ip>";
+
 fn settings(ini: &Ini, folder: &Path, out: &mut Settings, problems: &mut Vec<ImportProblem>) {
     const G: &str = "General";
     let general = &mut out.general;
@@ -122,6 +125,20 @@ fn settings(ini: &Ini, folder: &Path, out: &mut Settings, problems: &mut Vec<Imp
         ini.flag(G, "CheckForUpdates"),
     );
     set(&mut general.save_passwords, ini.flag(G, "SavePasswords"));
+    // Text only: the feature itself is never turned on by an import.
+    if let Some(format) = ini.get(G, "ServerRegionFormat") {
+        format.clone_into(&mut out.regions.format);
+    }
+    if let Some(address) = ini.get(G, "IPApiLink") {
+        if RegionSettings::usable_address(address) {
+            address.clone_into(&mut out.regions.lookup_address);
+        } else if address != ORIGINAL_LOOKUP {
+            problems.push(problem(
+                SETTINGS,
+                "the IP lookup address is not an https address with <ip> in it",
+            ));
+        }
+    }
     set(&mut general.show_presence, ini.flag(G, "ShowPresence"));
     set(&mut general.hide_usernames, ini.flag(G, "HideUsernames"));
     set(

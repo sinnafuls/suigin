@@ -30,6 +30,7 @@ mod browser_links;
 mod chaos;
 mod safety;
 mod screens_games;
+mod signin_list;
 mod states;
 
 #[derive(Default)]
@@ -146,6 +147,8 @@ impl Rig {
     fn open(vault: Arc<FlakyVault>) -> Self {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_time()
+            // The region lookup of the tests is a server on this PC.
+            .enable_io()
             .start_paused(true)
             .build()
             .unwrap();

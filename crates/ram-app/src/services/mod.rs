@@ -10,6 +10,7 @@ pub(crate) mod hardware;
 mod hotkeys;
 pub(crate) mod instance;
 mod notify;
+pub(crate) mod region;
 pub(crate) mod shell;
 pub(crate) mod system;
 mod update;

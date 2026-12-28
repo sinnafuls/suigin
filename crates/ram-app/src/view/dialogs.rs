@@ -31,6 +31,8 @@ enum Act {
     AnotherCode,
     NewCode,
     Cookie,
+    Skip,
+    AddOther,
     PasteCookie,
     OpenImport,
     Browse,
@@ -102,10 +104,10 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) -> Option<Rect> {
         Dialog::Cookie(d) => match d.account.map(|id| app.name_of(id)) {
             Some(name) => {
                 widgets::dialog_title(ui, &format!("Sign in to {name} again"));
-                cookie(ui, d, &mut act);
+                cookie(ui, d, hide, &mut act);
             }
             None => add_pane(ui, Method::Cookie, &mut act, |ui, act| {
-                cookie(ui, d, act);
+                cookie(ui, d, hide, act);
             }),
         },
         Dialog::Import(d) => {
@@ -280,6 +282,8 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) -> Option<Rect> {
         }
         Act::NewCode => app.open_add_account(),
         Act::Cookie => app.submit_cookie(),
+        Act::Skip => app.skip_login(),
+        Act::AddOther => app.add_other_login(),
         Act::PasteCookie => app.open_cookie(None),
         Act::OpenImport => app.open_import(),
         Act::Browse => app.browse(),
@@ -825,8 +829,17 @@ fn secret(ui: &mut Ui, name: &str, id: AccountId, kind: SecretKind, act: &mut Op
     }
 }
 
-/// The results of several pasted cookies.
-fn cookie_lines(ui: &mut Ui, d: &CookieEntry, act: &mut Option<Act>) {
+/// How each pasted line was read, and then how it went.
+fn cookie_lines(ui: &mut Ui, d: &CookieEntry, hide: bool, act: &mut Option<Act>) {
+    let logins = d.lines.iter().any(|line| line.username.is_some());
+    if !d.started {
+        widgets::text(
+            ui,
+            "Nothing has started. Check how each line was read. A username:password line \
+             opens Roblox's sign-in page, one at a time: you press Log in and complete any \
+             check.",
+        );
+    }
     let columns = [Width::Fixed(110.0), Width::Share(1.0)];
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -854,11 +867,31 @@ fn cookie_lines(ui: &mut Ui, d: &CookieEntry, act: &mut Option<Act>) {
                         p.text,
                     );
                     let status = match &line.outcome {
+                        Outcome::Waiting if !d.started => {
+                            let words = match &line.username {
+                                Some(name) if !hide => format!("Sign-in window for {name}"),
+                                Some(_) => "Sign-in window".to_owned(),
+                                None if line.password.is_some() => {
+                                    "Cookie with a password".to_owned()
+                                }
+                                None => "Cookie".to_owned(),
+                            };
+                            Status::new(Icon::Clock, words, Tone::Plain)
+                        }
                         Outcome::Waiting if d.busy => {
                             Status::new(Icon::Clock, "Waiting", Tone::Plain)
                         }
                         Outcome::Waiting => Status::new(Icon::Pause, "Not tried", Tone::Warning),
-                        Outcome::Trying => Status::new(Icon::Refresh, "Checking", Tone::Plain),
+                        Outcome::Trying => {
+                            let words = if d.window.is_some() {
+                                "Sign in in the window"
+                            } else if d.other.is_some() {
+                                "Waiting for your answer"
+                            } else {
+                                "Checking"
+                            };
+                            Status::new(Icon::Refresh, words, Tone::Plain)
+                        }
                         Outcome::Added { name, renewed } => {
                             let words = if *renewed {
                                 format!("{name}: already here, sign-in renewed")
@@ -877,13 +910,55 @@ fn cookie_lines(ui: &mut Ui, d: &CookieEntry, act: &mut Option<Act>) {
             });
     });
     error(ui, &d.error);
+    if let Some(window) = &d.window {
+        widgets::text(
+            ui,
+            if window.unfilled {
+                "The sign-in fields were not found. Type your username and password in the \
+                 window."
+            } else {
+                "Press Log in in the window and complete any check. To give up on this line, \
+                 close the window or press Skip."
+            },
+        );
+    }
+    let trying = d
+        .lines
+        .iter()
+        .find(|l| matches!(l.outcome, Outcome::Trying));
+    if let (Some(login), Some(line)) = (&d.other, trying) {
+        let named = line.username.as_deref().unwrap_or_default();
+        widgets::text(
+            ui,
+            &if hide {
+                "You signed in as another user than the line names. Add that account?".to_owned()
+            } else {
+                format!(
+                    "You signed in as {}, not {named}. Add {}?",
+                    login.user.name, login.user.name
+                )
+            },
+        );
+    }
+    if logins && !d.started {
+        widgets::hint(ui, "Passwords are kept only when Save passwords is on.");
+    }
     let left = d
         .lines
         .iter()
         .any(|l| matches!(l.outcome, Outcome::Waiting));
     let mut buttons = Vec::new();
-    if d.busy {
+    if !d.started {
+        buttons.push((Button::new("Cancel"), Act::Close));
+        buttons.push((Button::new("Start").primary(), Act::Cookie));
+    } else if d.busy {
         buttons.push((Button::new("Stop"), Act::Close));
+        if d.window.is_some() || d.other.is_some() {
+            buttons.push((Button::new("Skip"), Act::Skip));
+        }
+        if d.other.is_some() {
+            buttons.push((Button::new("Add it").primary(), Act::AddOther));
+        }
     } else if left {
         buttons.push((Button::new("Close"), Act::Close));
         buttons.push((Button::new("Try the rest").primary(), Act::Cookie));
@@ -893,15 +968,16 @@ fn cookie_lines(ui: &mut Ui, d: &CookieEntry, act: &mut Option<Act>) {
     choices(ui, act, buttons);
 }
 
-fn cookie(ui: &mut Ui, d: &mut CookieEntry, act: &mut Option<Act>) {
+fn cookie(ui: &mut Ui, d: &mut CookieEntry, hide: bool, act: &mut Option<Act>) {
     if !d.lines.is_empty() {
-        return cookie_lines(ui, d, act);
+        return cookie_lines(ui, d, hide, act);
     }
     widgets::text(
         ui,
         "Paste the .ROBLOSECURITY value of your own account, or several on separate lines, \
-         alone or after username: or username:password:. Each cookie is a full sign-in: never \
-         share one, and never paste one somebody sent you.",
+         alone or after username: or username:password:. A username:password line (20 at most) \
+         opens Roblox's sign-in page, where you press Log in. Each cookie is a full sign-in: \
+         never share one, and never paste one somebody sent you.",
     );
     crate::paste::keep_line_breaks(ui);
     ui.add_enabled_ui(!d.busy, |ui| {

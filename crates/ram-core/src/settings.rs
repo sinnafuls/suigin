@@ -23,6 +23,44 @@ pub struct Settings {
     pub notifications: NotificationSettings,
     pub theme: Theme,
     pub system: SystemSettings,
+    pub regions: RegionSettings,
+}
+
+/// Where the game servers in the list are. Off until the notice is accepted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RegionSettings {
+    pub enabled: bool,
+    /// Set when the user accepted the notice. Required for the above.
+    pub notice_accepted: bool,
+    /// The lookup service: an `https` address with `<ip>` in it. There is no
+    /// default.
+    pub lookup_address: String,
+    /// How a place is written. `<name>` stands for a field of the reply.
+    pub format: String,
+}
+
+impl Default for RegionSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            notice_accepted: false,
+            lookup_address: String::new(),
+            // The original's default.
+            format: "<city>, <countryCode>".to_owned(),
+        }
+    }
+}
+
+impl RegionSettings {
+    pub fn on(&self) -> bool {
+        self.enabled && self.notice_accepted
+    }
+
+    /// Whether `address` can be used as the lookup service.
+    pub fn usable_address(address: &str) -> bool {
+        address.starts_with("https://") && address.contains("<ip>")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -261,6 +299,30 @@ mod tests {
         assert!(!settings.launch.hold_client_cookie_file);
         assert!(!settings.api.enabled);
         assert!(settings.api.scopes.is_empty());
+        assert!(!settings.regions.on());
+        assert_eq!(settings.regions.lookup_address, "");
+    }
+
+    #[test]
+    fn settings_from_before_server_regions_still_open() {
+        let mut old = serde_json::to_value(Settings::default()).unwrap();
+        old.as_object_mut().unwrap().remove("regions");
+        let settings: Settings = serde_json::from_value(old).unwrap();
+        assert_eq!(settings.regions, RegionSettings::default());
+    }
+
+    #[test]
+    fn lookup_addresses_are_https_with_a_place_for_the_ip() {
+        for (address, usable) in [
+            ("https://lookup.example/<ip>", true),
+            ("https://lookup.example/?q=<ip>&x=1", true),
+            ("http://lookup.example/<ip>", false),
+            ("https://lookup.example/", false),
+            ("lookup.example/<ip>", false),
+            ("", false),
+        ] {
+            assert_eq!(RegionSettings::usable_address(address), usable, "{address}");
+        }
     }
 
     #[test]

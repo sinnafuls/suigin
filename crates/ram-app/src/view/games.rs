@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Align2, Key, Rect, Sense, Ui, WidgetInfo, accesskit::Role, pos2, vec2};
 use ram_core::account::{JoinTarget, PrivateCode};
 use ram_core::roblox::{Game, GameServer, Page as Found, PrivateServer, ServerOrder, User};
-use ram_core::settings::FavouriteGame;
+use ram_core::settings::{FavouriteGame, RegionSettings};
 use ram_core::{AccountId, ApiError, Explain, Explanation, PlaceId, UniverseId};
 use ram_engine::EngineError;
 use tokio::sync::oneshot;
@@ -21,6 +21,7 @@ use crate::launch::game_target;
 use crate::theme::{self, Type};
 use crate::view::PageDef;
 use crate::view::ScheduleDialog;
+use crate::view::regions::Regions;
 use crate::widgets::{self, Button, Item, Tone, Width, checkbox, columns, row_back, table_header};
 
 pub(super) const PAGE: PageDef = PageDef {
@@ -185,6 +186,9 @@ pub(crate) struct Games {
     places: Listing<Game>,
     pub player: String,
     finding: Finding,
+    pub regions: Regions,
+    /// The server list is ordered by region.
+    by_region: bool,
     /// "Join fewest players" is waiting for the server list.
     quietest: Option<u64>,
     /// `None` follows the selection on the accounts page.
@@ -346,6 +350,8 @@ impl App {
         games.places = Listing::default();
         games.finding = Finding::Idle;
         games.quietest = None;
+        games.regions.leave();
+        games.by_region = false;
         let Some(place) = place.filter(|_| !known && games.held().is_none()) else {
             return;
         };
@@ -374,6 +380,20 @@ impl App {
                 }
             })
         });
+    }
+
+    /// Whether Roblox asked for quiet, saying so if it did.
+    pub(crate) fn warn_held(&mut self) -> bool {
+        let Some(problem) = self.games.held() else {
+            return false;
+        };
+        self.warn(problem.why.message, problem.why.next_step);
+        true
+    }
+
+    /// Keeps every list quiet after a rate limit met elsewhere on the page.
+    pub(crate) fn note_limit(&mut self, error: &EngineError) {
+        self.games.note(&Problem::new(error));
     }
 
     fn load_servers(&mut self, cursor: Option<String>) {
@@ -1180,6 +1200,15 @@ fn table<T>(
     more
 }
 
+/// [`SERVER_COLUMNS`] with where the server is.
+const REGION_COLUMNS: [(&str, Width, bool); 5] = [
+    ("    Players", Width::Share(1.0), false),
+    ("Ping", Width::Fixed(64.0), false),
+    ("Region", Width::Share(1.2), false),
+    ("Server ID", Width::Share(0.6), false),
+    ("", Width::Fixed(116.0), false),
+];
+
 const SERVER_COLUMNS: [(&str, Width, bool); 4] = [
     ("    Players", Width::Share(1.0), false),
     ("Ping", Width::Fixed(72.0), false),
@@ -1187,7 +1216,8 @@ const SERVER_COLUMNS: [(&str, Width, bool); 4] = [
     ("", Width::Fixed(116.0), false),
 ];
 
-/// The cells of a server row. Returns true when Join was pressed.
+/// The cells of a server row, with a region column when there are five.
+/// Returns true when Join was pressed.
 fn server_cells(app: &mut App, ui: &mut Ui, parts: &[Rect], server: &GameServer) -> bool {
     let p = widgets::palette(ui);
     let players = format!("{} / {}", server.playing, server.max_players);
@@ -1205,9 +1235,15 @@ fn server_cells(app: &mut App, ui: &mut Ui, parts: &[Rect], server: &GameServer)
     text_cell(ui, parts[1], 0.0, ping.as_deref().unwrap_or("\u{2013}"));
     let id = server.job.to_string();
     let short_id: String = id.chars().take(8).collect();
-    text_cell(ui, parts[2], 0.0, &short_id);
+    let end = parts.len() - 1;
+    if parts.len() == REGION_COLUMNS.len() {
+        let format = &app.settings.regions.format;
+        let region = app.games.regions.words(server.job, format);
+        text_cell(ui, parts[2], 0.0, region.as_deref().unwrap_or("\u{2013}"));
+    }
+    text_cell(ui, parts[end - 1], 0.0, &short_id);
     let mut join = false;
-    button_cell(ui, parts[3], |ui| {
+    button_cell(ui, parts[end], |ui| {
         let name = format!("Copy server ID {short_id}");
         if ui.add(Button::only(Icon::Copy, &name)).clicked() {
             ui.ctx().copy_text(id.clone());
@@ -1221,6 +1257,36 @@ fn server_cells(app: &mut App, ui: &mut Ui, parts: &[Rect], server: &GameServer)
     join
 }
 
+fn region_button(app: &mut App, ui: &mut Ui, place: PlaceId) {
+    if app.games.regions.running() {
+        if ui
+            .add(Button::new("Stop").name("Stop asking for regions"))
+            .clicked()
+        {
+            app.games.regions.stop();
+        }
+        return;
+    }
+    let ready = !app.games.servers.items.is_empty()
+        && RegionSettings::usable_address(&app.settings.regions.lookup_address);
+    if ui.add(Button::new("Show regions").enabled(ready)).clicked() {
+        let jobs = app.games.servers.items.iter().map(|s| s.job).collect();
+        app.show_regions(place, jobs);
+    }
+}
+
+fn region_notes(app: &App, ui: &mut Ui) {
+    if !RegionSettings::usable_address(&app.settings.regions.lookup_address) {
+        widgets::hint(
+            ui,
+            "To show regions, enter a lookup address in Settings, General.",
+        );
+    }
+    if let Some(why) = &app.games.regions.stopped {
+        widgets::hint(ui, &format!("{} {}", why.message, why.next_step));
+    }
+}
+
 fn servers(app: &mut App, ui: &mut Ui, place: PlaceId) {
     if app.games.servers.wanted() {
         app.load_servers(None);
@@ -1232,38 +1298,61 @@ fn servers(app: &mut App, ui: &mut Ui, place: PlaceId) {
                 (ServerOrder::MostPlayersFirst, "Most players"),
             ];
             let current = orders.iter().find(|o| o.0 == app.games.order);
+            let current = if app.games.by_region {
+                "Region"
+            } else {
+                current.map_or("", |o| o.1)
+            };
+            let regions = app.settings.regions.on();
             let mut order = app.games.order;
-            widgets::select(ui, "Sort by", current.map_or("", |o| o.1), None, |ui| {
+            let mut by_region = app.games.by_region && regions;
+            widgets::select(ui, "Sort by", current, None, |ui| {
                 for (each, name) in orders {
                     if widgets::menu_item(ui, Item::new(name)).clicked() {
                         order = each;
+                        by_region = false;
                     }
+                }
+                if regions && widgets::menu_item(ui, Item::new("Region")).clicked() {
+                    by_region = true;
                 }
             });
             let refresh =
                 Button::only(Icon::Refresh, "Refresh servers").busy(app.games.servers.loading);
-            if ui.add(refresh).clicked() || order != app.games.order {
+            // The list is read again to undo the order by region.
+            let back = app.games.by_region && !by_region;
+            app.games.by_region = by_region;
+            if ui.add(refresh).clicked() || order != app.games.order || back {
                 app.games.order = order;
                 app.games.servers = Listing::default();
+                app.games.regions.leave();
+            }
+            if regions {
+                region_button(app, ui, place);
             }
         });
+        if app.settings.regions.on() {
+            region_notes(app, ui);
+        }
     });
     // Taken out so that a row can act on the app.
-    let list = std::mem::take(&mut app.games.servers);
+    let mut list = std::mem::take(&mut app.games.servers);
+    let columns: &[_] = if app.settings.regions.on() {
+        &REGION_COLUMNS
+    } else {
+        &SERVER_COLUMNS
+    };
+    if app.games.by_region {
+        let format = &app.settings.regions.format;
+        app.games.regions.sort(&mut list.items, format);
+    }
     let mut join = None;
     let empty = "No public servers are running.";
-    let more = table(
-        ui,
-        "servers",
-        &SERVER_COLUMNS,
-        &list,
-        empty,
-        |ui, parts, server| {
-            if server_cells(app, ui, parts, server) {
-                join = Some(server.job);
-            }
-        },
-    );
+    let more = table(ui, "servers", columns, &list, empty, |ui, parts, server| {
+        if server_cells(app, ui, parts, server) {
+            join = Some(server.job);
+        }
+    });
     let next = list.next.clone();
     app.games.servers = list;
     if let Some(job) = join {

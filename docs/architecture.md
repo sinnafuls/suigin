@@ -127,6 +127,22 @@ Constructors the engine and front ends rely on. Errors are the `ram-core` types.
 - Removing finished accounts saves the vault first, so the newest backup holds
   them, and removes nothing when that fails.
 
+## Server regions and password lines
+
+- "Show regions" (`ram-app/src/view/regions.rs`) probes the listed servers, two
+  at a time, only on a press. Leaving the page or changing game drops the run.
+  Places are cached by IP address in memory only.
+- The lookup (`ram-app/src/services/region.rs`) sends the IP address and nothing
+  else: `https`, no redirect, no `User-Agent`, 10 s, 16 KB, and never a private,
+  loopback or link-local address. It uses the Windows system proxy if one is set.
+- A `username:password` line (`ram-app/src/signin_list.rs`) opens the sign-in
+  window with both typed in. The helper runs one fixed script, only on
+  `https://www.roblox.com/login`, with the values as a JSON argument. It submits
+  and presses nothing.
+- One window at a time, 20 lines at most, and nothing moves on after a failure
+  until the user presses a button. This is on purpose: it must not become a way
+  to test lists of credentials.
+
 ## Data
 
 `%LOCALAPPDATA%\suigin\` holds `vault.ram`, `backups\`, `logs\` and

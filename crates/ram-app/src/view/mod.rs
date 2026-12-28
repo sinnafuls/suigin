@@ -13,6 +13,7 @@ mod gate;
 mod launch_bar;
 mod list;
 mod palette;
+mod regions;
 mod report;
 mod running;
 mod schedules;

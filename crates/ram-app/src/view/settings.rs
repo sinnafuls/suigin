@@ -10,7 +10,7 @@ mod windows;
 use std::time::Duration;
 
 use eframe::egui::{self, Sense, Ui, WidgetInfo, accesskit::Role, vec2};
-use ram_core::settings::{Colour, SingletonMode};
+use ram_core::settings::{Colour, RegionSettings, SingletonMode};
 use time::OffsetDateTime;
 
 use crate::app::{App, Tab};
@@ -247,6 +247,7 @@ fn general(app: &mut App, ui: &mut Ui) {
             &mut general.save_passwords,
         );
     });
+    regions(app, ui);
     let settings = &app.editing.general;
     let on = settings.auto_refresh_cookies && settings.auto_refresh_risk_accepted;
     section(ui, "Sign-ins", |ui| {
@@ -258,6 +259,38 @@ fn general(app: &mut App, ui: &mut Ui) {
         let title = "Renew old sign-ins by itself";
         risky(app, ui, Risk::AutoRefresh, on, title, about);
     });
+}
+
+fn regions(app: &mut App, ui: &mut Ui) {
+    let on = app.editing.regions.on();
+    section(ui, "Server regions", |ui| {
+        let about = "A Show regions button on the server list. Sends server IP addresses to \
+                     the service below.";
+        risky(app, ui, Risk::Regions, on, "Show where servers are", about);
+        let regions = &mut app.editing.regions;
+        let address = &mut regions.lookup_address;
+        let about = if address.is_empty() || RegionSettings::usable_address(address) {
+            "An https address with <ip> in it. There is no default."
+        } else {
+            "Not used: it must start with https:// and contain <ip>."
+        };
+        setting_row(ui, "Lookup address", about, |ui, label| {
+            wide_field(ui, label, address);
+        });
+        let about = "<name> stands for a field of the service's reply.";
+        setting_row(ui, "Region format", about, |ui, label| {
+            wide_field(ui, label, &mut regions.format);
+        });
+    });
+}
+
+/// A text field wide enough for an address. The row would otherwise only give
+/// it the room its control took the frame before.
+fn wide_field(ui: &mut Ui, label: egui::Id, text: &mut String) {
+    const WIDTH: f32 = 240.0;
+    ui.set_min_width(WIDTH);
+    let edit = egui::TextEdit::singleline(text).desired_width(WIDTH);
+    widgets::field(ui, edit).labelled_by(label);
 }
 
 /// A setting that opens a notice instead of turning on directly.
