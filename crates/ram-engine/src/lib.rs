@@ -92,6 +92,8 @@ pub struct Engine {
     stop_checks: signal::Sender<u64>,
     /// The timed switch and the webhooks.
     scheduled: clients::schedules::State,
+    /// Script hosts and what their files say.
+    scripted: clients::scripts::State,
     /// The task that renews old sign-ins.
     refresher: OnceLock<AbortHandle>,
 }
@@ -149,6 +151,7 @@ impl Engine {
             signing: tokio::sync::Mutex::default(),
             stop_checks: signal::Sender::new(0),
             scheduled: Default::default(),
+            scripted: Default::default(),
             refresher: OnceLock::new(),
         });
         tokio::spawn(save_rotated_cookies(
@@ -683,7 +686,14 @@ impl Engine {
     }
 
     pub async fn set_settings(&self, settings: Settings) -> Result<(), EngineError> {
-        self.change(|data| data.settings = settings).await
+        self.change(|data| {
+            // Script hosts are approved and removed by their own calls only,
+            // so that a save made meanwhile cannot undo or add one.
+            let hosts = std::mem::take(&mut data.settings.scripts.hosts);
+            data.settings = settings;
+            data.settings.scripts.hosts = hosts;
+        })
+        .await
     }
 
     pub fn sessions(&self) -> Result<Vec<Session>, EngineError> {

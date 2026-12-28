@@ -16,6 +16,7 @@ use crate::dialog::{Dialog, Risk};
 use crate::icons::Icon;
 use crate::launch::game_target;
 use crate::theme;
+use crate::view::goals::GoalForm;
 use crate::view::{PageDef, forget};
 use crate::widgets::{self, Button, Item, section, setting_row, switch};
 
@@ -44,6 +45,7 @@ pub(crate) struct SchedulePage {
     /// The completion webhook address being typed.
     pub webhook: String,
     pub webhook_error: Option<Explanation>,
+    pub goals: GoalForm,
 }
 
 type Run = Box<dyn FnOnce(&mut App)>;
@@ -55,6 +57,7 @@ pub(crate) enum ScheduleDialog {
         server: u64,
         name: String,
     },
+    RestartHost(std::path::PathBuf),
 }
 
 /// The places in pasted text, and a sentence about the entries left out. The
@@ -113,9 +116,10 @@ impl App {
     pub(crate) fn load_schedules(&mut self) {
         self.schedule.data = self.engine.schedules().unwrap_or_default();
         self.schedule.has_webhook = self.engine.has_completion_webhook().unwrap_or(false);
+        self.schedule.goals.has_endpoint = self.engine.has_condition_endpoint().unwrap_or(false);
     }
 
-    fn owner_label(&self, owner: &ListOwner) -> String {
+    pub(super) fn owner_label(&self, owner: &ListOwner) -> String {
         match owner {
             ListOwner::Account(id) => self.name_of(*id),
             ListOwner::Group(group) => format!("Group {}", group_label(group)),
@@ -314,6 +318,7 @@ fn show(app: &mut App, ui: &mut Ui) {
                 }
                 switches(app, ui);
                 lists(app, ui);
+                super::goals::show(app, ui);
                 finished(app, ui);
             });
         });
@@ -636,6 +641,22 @@ pub(super) fn webhook_settings(app: &mut App, ui: &mut Ui) {
 pub(super) fn dialog(app: &App, ui: &mut Ui, dialog: &mut ScheduleDialog) -> Option<Run> {
     let close = |app: &mut App| app.dialog = None;
     let (title, lines, yes, then): (String, Vec<String>, &str, Run) = match dialog {
+        ScheduleDialog::RestartHost(root) => {
+            let root = root.clone();
+            (
+                "Restart the script host?".to_owned(),
+                vec![
+                    root.display().to_string(),
+                    "Its program is ended and started again. Clients it is attached to may close."
+                        .to_owned(),
+                ],
+                "Restart",
+                Box::new(move |app: &mut App| {
+                    app.dialog = None;
+                    app.restart_host(root);
+                }),
+            )
+        }
         ScheduleDialog::RemoveFinished(ids) => {
             let ids = ids.clone();
             let names: Vec<_> = ids.iter().map(|&id| app.name_of(id)).collect();

@@ -408,11 +408,14 @@ impl Engine {
             if playing.is_some() {
                 run.ran += passed;
             }
+            // A met goal ends the turn; the switch below does the rest.
+            let met = playing.is_some_and(|id| self.goal_was_met(id));
             if let Some(from) = playing
-                && run.ran >= HOUR * switch.hours.max(1)
+                && (met || run.ran >= HOUR * switch.hours.max(1))
                 && awake >= run.look_at
             {
-                match self.switch(clients, group, from, "timer", true).await {
+                let reason = if met { "goal_met" } else { "timer" };
+                match self.switch(clients, group, from, reason, true).await {
                     Ok(next) => {
                         run = Run {
                             active: Some(next),
@@ -763,7 +766,7 @@ impl Engine {
 }
 
 /// Accounts whose open client says Roblox put it out of the game.
-fn kicked(clients: &Clients) -> Vec<(AccountId, &'static str)> {
+pub(super) fn kicked(clients: &Clients) -> Vec<(AccountId, &'static str)> {
     let snapshots = lock(&clients.watch).snapshots().into_iter();
     snapshots
         .filter_map(|s| match s.connection {

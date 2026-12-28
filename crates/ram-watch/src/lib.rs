@@ -1,6 +1,7 @@
 //! Client discovery, log parsing, windows and relaunch rules.
 
 pub mod ages;
+mod hosts;
 pub mod layout;
 pub mod logs;
 mod patterns;
@@ -9,7 +10,9 @@ pub mod relaunch;
 pub mod rules;
 mod tuning;
 mod win;
+pub mod workspace;
 
+pub use hosts::WindowsHosts;
 pub use processes::WindowsProcesses;
 pub use tuning::WindowsTuning;
 

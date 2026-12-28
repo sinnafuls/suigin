@@ -11,6 +11,8 @@ use reqwest::header::CONTENT_TYPE;
 use reqwest::redirect::Policy;
 
 const TIME_LIMIT: Duration = Duration::from_secs(10);
+/// The longest reply of the condition endpoint that is read.
+const MOST_REPLY: usize = 4096;
 
 #[derive(Default)]
 pub(crate) struct Completion {
@@ -96,29 +98,55 @@ impl Completion {
         Some((url, host, pinned))
     }
 
-    /// Posts `body`, once more after a server error. Nothing is logged: errors
-    /// quote the address.
-    pub async fn send(&self, address: &SecretString, body: &str) -> bool {
-        let Some((url, host, pinned)) = self.checked(address.expose()).await else {
-            return false;
-        };
+    /// A client that reaches the checked addresses only, and where to post.
+    async fn client(&self, address: &SecretString) -> Option<(reqwest::Client, Url)> {
+        let (url, host, pinned) = self.checked(address.expose()).await?;
         #[cfg(test)]
         let url = match &self.test_origin {
             Some(origin) => match origin.join(url.path()) {
                 Ok(url) => url,
-                Err(_) => return false,
+                Err(_) => return None,
             },
             None => url,
         };
         // No proxy: it would resolve the name itself, past the check. A
         // redirect could lead anywhere.
-        let Ok(http) = reqwest::Client::builder()
+        let http = reqwest::Client::builder()
             .no_proxy()
             .redirect(Policy::none())
             .timeout(TIME_LIMIT)
             .resolve_to_addrs(&host, &pinned)
             .build()
-        else {
+            .ok()?;
+        Some((http, url))
+    }
+
+    /// The condition endpoint's `{"met": true}` or `false`. `None` for anything
+    /// else, a long reply included.
+    pub async fn condition(&self, address: &SecretString, body: &str) -> Option<bool> {
+        let (http, url) = self.client(address).await?;
+        let request = http
+            .post(url)
+            .header(CONTENT_TYPE, "application/json")
+            .body(body.to_owned());
+        let mut reply = request.send().await.ok()?;
+        if !reply.status().is_success() {
+            return None;
+        }
+        let mut answer = Vec::new();
+        while let Some(part) = reply.chunk().await.ok()? {
+            if answer.len() + part.len() > MOST_REPLY {
+                return None;
+            }
+            answer.extend_from_slice(&part);
+        }
+        serde_json::from_slice::<serde_json::Value>(&answer).ok()?["met"].as_bool()
+    }
+
+    /// Posts `body`, once more after a server error. Nothing is logged: errors
+    /// quote the address.
+    pub async fn send(&self, address: &SecretString, body: &str) -> bool {
+        let Some((http, url)) = self.client(address).await else {
             return false;
         };
         for _ in 0..2 {
@@ -139,3 +167,7 @@ impl Completion {
 #[cfg(test)]
 #[path = "completion_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "condition_tests.rs"]
+mod condition_tests;

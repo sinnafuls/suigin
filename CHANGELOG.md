@@ -16,6 +16,11 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - **Suspend a client after launch**, for up to 30 seconds. Off by default.
 - A multi-instance helper program of your choice: told when it is not running, started when you press.
 - A beta check for an experience's ban before a launch. Off by default.
+- **Scripts** settings, off by default: approve the folders of a script host (Volt, Seliware, Wave, Potassium or your
+  own), keep a heartbeat and a stats script in them, see what they report, and start or restart the host. A tracker or
+  game change loader is a separate opt-in with its own notice.
+- **Goals** on the Schedules page: an account whose stats pass every check is marked as done, and its group's timed
+  switch moves on. A goal can also ask your own `https` endpoint.
 
 ### Changed
 

@@ -640,7 +640,18 @@ fn client_row(app: &mut App, ui: &mut Ui, rect: Rect, widths: &[Width], line: &L
         .and_then(|id| app.account(id))
         .and_then(|found| app.presence.get(&found.user_id))
         .map(|presence| presence.kind);
-    let second = second_line(client.as_ref().filter(|_| live), presence);
+    let mut second = second_line(client.as_ref().filter(|_| live), presence);
+    // What Suigin's own script reports, apart from the log and presence.
+    let heartbeat = account
+        .filter(|_| live && app.settings.scripts.heartbeat)
+        .and_then(|id| app.scripts.status.accounts.get(&id))
+        .map(|says| format!("Heartbeat: {}", says.heartbeat.words()));
+    if let Some(heartbeat) = heartbeat {
+        if !second.is_empty() {
+            second.push_str(". ");
+        }
+        second.push_str(&heartbeat);
+    }
     let relaunch = account.and_then(|id| app.running.relaunches.get(&id));
     let mut words = note(
         client.as_ref().and_then(|c| c.last_error.as_deref()),

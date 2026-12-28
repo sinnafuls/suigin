@@ -344,3 +344,18 @@ Recommended design (judgement):
 5. FastFlag allowlist contents.
 6. wry cookie API version; login captcha rate in our helper.
 7. Window class and title; deeplink format; Store build behaviour.
+
+## 8. Script hosts
+
+None of this is confirmed on a current host. The folder names and programs are what the original tool looked for.
+
+| Host | Folders looked for | Program |
+|---|---|---|
+| Volt | `autoexec` or `autoexecute`, `workspace` | `tauri-app.exe` |
+| Seliware | also `seliware-autoexec`, `seliware-workspace` | `app.exe` |
+| Wave, Potassium | `autoexec` or `autoexecute`, `workspace` | none known |
+
+- The roots `%LOCALAPPDATA%\Wave` and `\Potassium` are inferred from the names. Folders are searched three levels deep.
+- Assumed: a host offers `writefile`, relative to its workspace. Nothing shows that it can rename a file, so the
+  scripts write in place and Suigin skips a half-written file.
+- The original warns that Potassium on Windows 11 wants its tool on `C:\`. Untested.

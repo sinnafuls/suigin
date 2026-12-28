@@ -126,6 +126,8 @@ pub(crate) enum Risk {
     AutoRefresh,
     Regions,
     RemoveFinished,
+    Tracker,
+    GameChange,
 }
 
 impl Risk {
@@ -138,6 +140,8 @@ impl Risk {
             Self::AutoRefresh => "Renew old sign-ins by itself?",
             Self::Regions => "Show where servers are?",
             Self::RemoveFinished => "Remove finished accounts by itself?",
+            Self::Tracker => "Run the tracker's code?",
+            Self::GameChange => "Run the game change code?",
         }
     }
 
@@ -203,6 +207,16 @@ impl Risk {
                 &[
                     "Backups still contain the removed accounts until they rotate out.",
                     "Their browser profiles are deleted and cannot be brought back.",
+                ],
+            ),
+            Self::Tracker | Self::GameChange => (
+                "Every client your script host starts downloads the code at this address and \
+                 runs it, signed in as the account.",
+                &[
+                    "The code is not pinned: whoever controls the address can change it at any \
+                     time, and Suigin cannot check it.",
+                    "It can do anything the signed-in client can, including spending or giving \
+                     away what the account owns.",
                 ],
             ),
             Self::ReadCookies => (

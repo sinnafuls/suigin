@@ -20,6 +20,7 @@ struct DataOut<'a> {
     api_token: Option<&'a str>,
     discord_webhook: Option<&'a str>,
     completion_webhook: Option<&'a str>,
+    condition_endpoint: Option<&'a str>,
     schedules: &'a Schedules,
 }
 
@@ -44,6 +45,8 @@ struct DataIn {
     // Not in files written before schedules existed.
     #[serde(default, deserialize_with = "secret")]
     completion_webhook: Option<SecretString>,
+    #[serde(default, deserialize_with = "secret")]
+    condition_endpoint: Option<SecretString>,
     #[serde(default)]
     schedules: Schedules,
 }
@@ -95,6 +98,7 @@ pub(crate) fn encode(data: &VaultData) -> Result<Zeroizing<Vec<u8>>, VaultError>
         api_token: exposed(&data.secrets.api_token),
         discord_webhook: exposed(&data.secrets.discord_webhook),
         completion_webhook: exposed(&data.secrets.completion_webhook),
+        condition_endpoint: exposed(&data.secrets.condition_endpoint),
         schedules: &data.schedules,
     };
     let fail = |_| VaultError::Corrupt("the data could not be serialised");
@@ -129,6 +133,7 @@ pub(crate) fn decode(plain: &[u8]) -> Result<VaultData, VaultError> {
             api_token: data.api_token,
             discord_webhook: data.discord_webhook,
             completion_webhook: data.completion_webhook,
+            condition_endpoint: data.condition_endpoint,
         },
         schedules: data.schedules,
     })

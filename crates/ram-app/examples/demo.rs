@@ -27,6 +27,7 @@ use ram_core::instance::{ProcessKey, RelaunchPolicy, WindowRect};
 use ram_core::mock::{MemoryVault, MockApi, MockGuard, MockProcesses};
 use ram_core::roblox::{Game, GameServer, Presence, PresenceKind, PrivateServer, User};
 use ram_core::schedule::{ListOwner, PlaceEntry};
+use ram_core::scripts::HostControl;
 use ram_core::settings::{Colour, FavouriteGame, Session, SessionEntry, Theme};
 use ram_core::traits::{
     Backup, ClientLauncher, ImportPreview, LaunchRequest, LegacyImporter, ProcessSample, Vault,
@@ -34,7 +35,7 @@ use ram_core::traits::{
 };
 use ram_core::{
     Account, AccountRecord, LaunchError, PlaceId, SecretString, StateKind, UniverseId, UserId,
-    VaultError,
+    VaultError, WatchError,
 };
 use ram_engine::{ClientParts, Engine, Store};
 use time::OffsetDateTime;
@@ -60,6 +61,21 @@ impl Vault for Damaged {
     }
     fn open_backup(&self, name: &str, key: &VaultKey) -> Result<VaultData, VaultError> {
         self.0.open_backup(name, key)
+    }
+}
+
+/// Script hosts that are never running and never start.
+struct NoHosts;
+
+impl HostControl for NoHosts {
+    fn running(&self, _: &Path) -> Result<bool, WatchError> {
+        Ok(false)
+    }
+    fn start(&self, _: &Path) -> Result<(), WatchError> {
+        Ok(())
+    }
+    fn stop(&self, _: &Path) -> Result<(), WatchError> {
+        Ok(())
     }
 }
 
@@ -424,7 +440,7 @@ struct Demo {
     zoom: Option<f32>,
 }
 
-const SCENES: [(Scene, &str); 42] = [
+const SCENES: [(Scene, &str); 44] = [
     (Scene::Accounts, "accounts"),
     (Scene::Details, "details"),
     (Scene::Menu, "menu"),
@@ -465,6 +481,8 @@ const SCENES: [(Scene, &str); 42] = [
     (Scene::Browser, "add-browser"),
     (Scene::CopyCookie, "copy-cookie"),
     (Scene::Schedules, "schedules"),
+    (Scene::Goals, "goals"),
+    (Scene::Scripts, "settings-scripts"),
     (Scene::RemoveFinished, "remove-finished"),
     (Scene::RenewCode, "renew-code"),
 ];
@@ -693,6 +711,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Engine::new(store, Arc::new(api), Arc::new(NoImport))
         }
     };
+    let hosts = std::env::temp_dir().join(format!("suigin-demo-hosts-{}", std::process::id()));
+    for folder in ["Volt/autoexec", "Volt/workspace", "Potassium/autoexec"] {
+        std::fs::create_dir_all(hosts.join(folder))?;
+    }
+    engine.scripts_with(hosts.clone(), Arc::new(NoHosts));
     if clients {
         let engine = Arc::clone(&engine);
         runtime.spawn(async move {
@@ -736,6 +759,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         zoom,
     };
     ram_app::run_with(engine, runtime.handle().clone(), Some(Box::new(demo)))?;
+    std::fs::remove_dir_all(&hosts)?;
     if clients {
         std::fs::remove_dir_all(&logs)?;
     }

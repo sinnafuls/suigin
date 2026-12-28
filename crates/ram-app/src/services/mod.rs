@@ -529,6 +529,7 @@ impl App {
         self.schedule.webhook.clear();
         self.schedule.webhook_error = None;
         self.schedule.skipped = None;
+        self.schedule.goals.leave();
         self.services.page.cookie_reads = None;
         if self.settings_tab == Tab::LocalApi {
             self.load_cookie_reads();

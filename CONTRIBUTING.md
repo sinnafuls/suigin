@@ -45,7 +45,8 @@ These will not be merged, in any form:
 - injecting code into the client;
 - reading or writing the client's memory;
 - patching the client;
-- running scripts in the client (executors).
+- a script executor, or anything that runs code in the client itself. Suigin may keep its own heartbeat and stats
+  scripts, and a loader the user opted into, in the folders of a script host the user approved.
 
 ## Security problems
 

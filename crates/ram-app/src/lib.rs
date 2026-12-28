@@ -114,6 +114,10 @@ pub enum Scene {
     Browser,
     CopyCookie,
     Schedules,
+    /// The goals on the Schedules page.
+    Goals,
+    /// The Scripts settings.
+    Scripts,
     /// The question before finished accounts are removed.
     RemoveFinished,
     /// The question before a join code is renewed.

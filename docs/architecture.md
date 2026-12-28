@@ -154,6 +154,30 @@ Constructors the engine and front ends rely on. Errors are the `ram-core` types.
   launch; a ban fails that launch, which turns a group's switch off. It says
   nothing about the account elsewhere, so the account is not marked restricted.
 
+## Script hosts and goals
+
+- Approved hosts and script switches are `ram_core::scripts`, in the settings. Goals are `ram_core::goals`, beside the
+  schedules. The condition endpoint is in `AppSecrets`.
+- `ram_watch::workspace` is the only code that touches a host's folders. It writes and removes four files named
+  `suigin-*.lua` in approved `autoexec` folders, and reads `<username>.heartbeat.json` and `<username>.stats.json`, at
+  most 64 KB, from the approved workspace. Local disks only, and no link or junction is followed.
+- A script is written beside its target and renamed over it, keeps a byte order mark that was there, and is left alone
+  when unchanged.
+- A host is added and removed by `approve_host` and `remove_host` only; `set_settings` keeps the list, so that a settings
+  draft cannot bring one back. Restore and import approve nothing (`Settings::leave_risky_off`).
+- A remote loader runs for the address its notice showed (`accepted_url`); a changed address turns it off. It is
+  unpinned: nothing is downloaded or cached by Suigin.
+- A host process is matched by full path (`HostControl`). It is ended only by "Restart".
+- **Stale** means no progress for 120 s of awake time (`STALE_AFTER`). A heartbeat is fresh when the server time it names
+  moves on between scans; a stats file when its write time or contents do. The PC's clock is not compared with either.
+- A stale heartbeat is only shown. It closes nothing, and is not an input to any close rule.
+- A goal needs every check to pass on fresh stats; a missing field fails. Then `Engine::set_done` marks the account
+  (which sends the completion webhook) and the timed switch, if on, treats the turn as over: it closes the client only
+  when the next account can start. An account with an enforcement state or kick code is not marked.
+- The condition endpoint is sent `{"user_id": n}` under the completion webhook's rules, at most once a minute for an
+  account, and must answer `{"met": true}`.
+- Only the desktop app does any of this (`Engine::scripts_with`).
+
 ## Server regions and password lines
 
 - "Show regions" (`ram-app/src/view/regions.rs`) probes the listed servers, two

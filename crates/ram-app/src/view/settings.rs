@@ -4,6 +4,7 @@ mod about;
 mod launching;
 mod local_api;
 mod notifications;
+pub(crate) mod scripts;
 mod watcher;
 mod windows;
 
@@ -100,6 +101,7 @@ fn show(app: &mut App, ui: &mut Ui) {
                                 Tab::Launching => launching::show(app, ui),
                                 Tab::MultiInstance => multi_instance(app, ui),
                                 Tab::Watcher => watcher::show(app, ui),
+                                Tab::Scripts => scripts::show(app, ui),
                                 Tab::Windows => windows::show(app, ui),
                                 Tab::Notifications => notifications::show(app, ui),
                                 Tab::LocalApi => local_api::show(app, ui),

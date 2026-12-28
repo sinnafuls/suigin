@@ -416,6 +416,37 @@ sign-in.
    is not marked as restricted.
 2. Launch an account with no ban. Pass: it joins as usual. Note the reply fields
    if a ban is missed.
+### 45. Script host folders
+
+1. With a script host of your own and test accounts only, open Settings, Scripts, press **Look for hosts**. Pass: the
+   folders and program shown are the host's real ones. Note the layout if they are not (try **Another folder**).
+2. Approve it, turn on **Heartbeat** and **Stats writer**, and save. Pass: `suigin-heartbeat.lua` and
+   `suigin-stats.lua` appear in its autoexec folder, and your own scripts are untouched.
+3. Press **Remove**. Pass: only Suigin's files are gone.
+
+### 46. Heartbeat and stats
+
+1. Join a game with the scripts in place. Pass: within a minute Running says `Heartbeat: fresh`, and Last results says
+   the stats are fresh. Note what the stats file holds for that game.
+2. Teleport to another place. Pass: it goes back to fresh.
+3. Disconnect the network. Pass: the heartbeat turns stale after about two minutes and the client is not closed for it.
+
+### 47. Starting and restarting the host
+
+1. Press **Start** with the host closed, then again. Pass: it opens once.
+2. Press **Restart** and confirm. Pass: only that program is ended, not another `app.exe` or `tauri-app.exe`. Note what
+   happens to attached clients.
+
+### 48. Goals
+
+1. Give a test group a goal the account already passes, with a timed switch on and two accounts. Pass: the first is
+   marked done, its client closes and the second starts. One completion message arrives if a webhook is set.
+2. Repeat with no other account left. Pass: the client stays and one notice says so.
+
+### 49. Remote loaders
+
+1. Enter the address of a harmless script you host. Pass: the notice shows that address; no file before you accept.
+2. Accept, save and join. Pass: the script ran. Change the address. Pass: the file is removed until you accept again.
 
 ## Not ready to run
 

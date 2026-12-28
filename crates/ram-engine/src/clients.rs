@@ -30,6 +30,7 @@ mod ban;
 mod finished;
 pub(crate) mod helper;
 pub(crate) mod schedules;
+pub(crate) mod scripts;
 mod suspend;
 
 use crate::health::Verdict;
@@ -935,6 +936,7 @@ impl Engine {
             .await?;
         let launch = self.settings()?.launch;
         self.tend_helper(clients, &launch).await;
+        self.run_scripts(clients, awake).await;
         self.run_schedules(clients, awake).await;
         // After the switches: a finished account's turn passes on first.
         self.remove_done(clients).await;
