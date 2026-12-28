@@ -18,10 +18,11 @@ suigin session start <name>
 moderated, needing a security check. With Suigin open it adds the clients running
 and the uptime.
 
-`done` marks an account as finished and `undone` takes the mark away. A
-signed-out or restricted account keeps the state that says why. Through the app
-they need "List accounts" and "Change account details", and the app tells the
-completion webhook. With Suigin closed no webhook is sent.
+`done` marks an account as finished and `undone` takes the mark away. An account
+that is signed out, restricted, asked for a security check or failed to launch
+keeps the state that says why. Through the app they need "List accounts" and
+"Change account details", and also "Start games" while the group's timed switch
+or removing finished accounts is on. The app tells the completion webhook. With Suigin closed no webhook is sent.
 
 `<account>` is an alias, username or user ID, ignoring case. A name that fits two
 accounts is an error that lists them.

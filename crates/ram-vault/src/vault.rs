@@ -24,6 +24,9 @@ const TEMP_PREFIX: &str = "vault.ram.tmp-";
 const SET_ASIDE_PREFIX: &str = "vault.ram.set-aside-";
 const MISSING: &str = "the file is missing";
 const KEPT_BACKUPS: usize = 10;
+/// The backups made before accounts were removed, counted apart from the others.
+const KEPT_PINNED: usize = 50;
+const PINNED_PREFIX: &str = "removed-";
 
 const STAMP: &[BorrowedFormatItem<'_>] = format_description!(
     "vault-[year][month][day]T[hour][minute][second].[subsecond digits:9]Z.ram"
@@ -74,7 +77,8 @@ impl FileVault {
     fn remove_stale_temps(&self) {
         remove_matching(&self.dir, |name| name.starts_with(TEMP_PREFIX));
         remove_matching(&self.dir.join(BACKUPS), |name| {
-            name.starts_with("vault-") && name.ends_with(".tmp")
+            (name.starts_with("vault-") || name.starts_with(PINNED_PREFIX))
+                && name.ends_with(".tmp")
         });
     }
 
@@ -170,6 +174,18 @@ impl FileVault {
         Ok(target)
     }
 
+    /// Removes all but the newest `keep` of the pinned or the ordinary backups.
+    fn rotate(&self, pinned: bool, keep: usize) {
+        let Ok(names) = self.backup_names() else {
+            return;
+        };
+        let names = names.into_iter().map(|(name, _)| name);
+        let of_kind = names.filter(|name| name.starts_with(PINNED_PREFIX) == pinned);
+        for name in of_kind.skip(keep) {
+            discard(&self.dir.join(BACKUPS).join(name));
+        }
+    }
+
     /// Replaces the live file, keeping the version before as a backup when
     /// `keep` is set.
     fn write(&self, data: &VaultData, key: &VaultKey, keep: bool) -> Result<(), VaultError> {
@@ -209,12 +225,10 @@ impl FileVault {
 
         if result.is_err() {
             discard(&temp);
-        } else if let Ok(names) = self.backup_names() {
+        } else {
             // The data is saved by now; a failed clean-up only leaves extra
             // backups for the next save to remove.
-            for (name, _) in names.into_iter().skip(KEPT_BACKUPS) {
-                discard(&self.dir.join(BACKUPS).join(name));
-            }
+            self.rotate(false, KEPT_BACKUPS);
         }
         result
     }
@@ -258,6 +272,18 @@ impl Vault for FileVault {
                 })
             })
             .collect()
+    }
+
+    fn pin_backup(&self, name: &str) -> Result<(), VaultError> {
+        let _lock = self.locked()?;
+        let Some(rest) = name.strip_prefix("vault-") else {
+            return Err(VaultError::Corrupt("unknown backup"));
+        };
+        let path = self.backup(name)?.0;
+        let pinned = path.with_file_name(format!("{PINNED_PREFIX}{rest}"));
+        replace(&path, &pinned)?;
+        self.rotate(true, KEPT_PINNED);
+        Ok(())
     }
 
     fn open_backup(&self, name: &str, key: &VaultKey) -> Result<VaultData, VaultError> {
@@ -318,9 +344,12 @@ impl Vault for FileVault {
     }
 }
 
+/// When a backup, pinned or not, was taken. `None` for any other name.
 fn parse_stamp(name: &str) -> Option<OffsetDateTime> {
+    let pinned = name.strip_prefix(PINNED_PREFIX);
+    let name = &pinned.map_or_else(|| name.to_owned(), |rest| format!("vault-{rest}"));
     let taken_at = PrimitiveDateTime::parse(name, STAMP).ok()?.assume_utc();
-    (taken_at.format(STAMP).ok()? == name).then_some(taken_at)
+    (taken_at.format(STAMP).ok()? == *name).then_some(taken_at)
 }
 
 fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {

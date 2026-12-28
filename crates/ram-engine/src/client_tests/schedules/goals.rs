@@ -246,3 +246,163 @@ async fn a_settings_save_cannot_undo_or_add_a_host_and_removal_clears_it() {
     engine.set_settings(forged).await.unwrap();
     assert!(engine.settings().unwrap().scripts.hosts.is_empty());
 }
+
+#[tokio::test]
+async fn a_met_goal_is_posted_once_as_such() {
+    let mut scripted = Scripted::new().await;
+    let told = Arc::new(Told::default());
+    let engine = scripted.turns.rig.engine.clone();
+    engine.notify_with(told.clone());
+    let hook = Some("https://example.com/hook".into());
+    engine.set_completion_webhook(hook).await.unwrap();
+    scripted.goal(GOAL).await;
+    scripted.stats(MET).await;
+    scripted.stats(MET).await;
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+    let sent = told.0.lock().unwrap().clone();
+    let done: Vec<serde_json::Value> = sent
+        .iter()
+        .map(|body| serde_json::from_str(body).unwrap())
+        .filter(|body: &serde_json::Value| body["event"] == "account_done")
+        .collect();
+    assert_eq!(done.len(), 1, "{sent:?}");
+    assert_eq!(done[0]["reason"], "goal_met");
+}
+
+#[tokio::test]
+async fn a_goal_with_nothing_to_check_is_refused() {
+    let turns = Turns::new().await;
+    let engine = &turns.rig.engine;
+    for text in ["{}", r#"{"game":"1"}"#, r#"{"at_least":{},"required":[]}"#] {
+        let owner = ListOwner::Group("Default".to_owned());
+        let saved = engine.set_goal(owner, text, true).await.unwrap();
+        assert!(saved.is_err(), "{text}");
+    }
+    assert!(engine.schedules().unwrap().goals.is_empty());
+}
+
+/// An account file that can be damaged and got back from a backup, and that
+/// can stop taking saves.
+#[derive(Default)]
+struct Damaged {
+    inner: MemoryVault,
+    full: AtomicBool,
+}
+
+impl Vault for Damaged {
+    fn needs_password(&self) -> Result<bool, VaultError> {
+        self.inner.needs_password()
+    }
+    fn exists(&self) -> bool {
+        self.inner.exists()
+    }
+    fn open(&self, key: &VaultKey) -> Result<VaultData, VaultError> {
+        self.inner.open(key)
+    }
+    fn save(&self, data: &VaultData, key: &VaultKey) -> Result<(), VaultError> {
+        if self.full.load(Ordering::SeqCst) {
+            return Err(VaultError::Corrupt("the disk is full"));
+        }
+        self.inner.save(data, key)
+    }
+    fn backups(&self) -> Result<Vec<Backup>, VaultError> {
+        self.inner.backups()
+    }
+    fn open_backup(&self, name: &str, key: &VaultKey) -> Result<VaultData, VaultError> {
+        self.inner.open_backup(name, key)
+    }
+    fn recover(&self, _: &str, _: &VaultKey) -> Result<(), VaultError> {
+        Ok(())
+    }
+}
+
+/// An engine over `vault`, as after a start: it has synced nothing.
+fn started(vault: Arc<Damaged>) -> Arc<Engine> {
+    let api = Arc::new(MockApi::default());
+    let engine = Engine::build(Store::new(vault), api, Arc::new(NoImporter), None);
+    engine.scripts_with(PathBuf::new(), Arc::new(NoHosts));
+    engine
+}
+
+/// A vault whose settings approve a folder holding Suigin's heartbeat script.
+/// Its first version approves nothing.
+async fn approved() -> (Arc<Damaged>, tempfile::TempDir) {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("autoexec")).unwrap();
+    std::fs::write(root.path().join("autoexec/mine.lua"), "-- mine").unwrap();
+    let vault = Arc::new(Damaged::default());
+    let engine = started(vault.clone());
+    engine.unlock(VaultKey::WindowsUser).await.unwrap();
+    let mut settings = engine.settings().unwrap();
+    settings.scripts.heartbeat = true;
+    engine.set_settings(settings).await.unwrap();
+    let host = engine
+        .check_host(root.path().to_owned(), None)
+        .await
+        .unwrap();
+    engine.approve_host(host).await.unwrap();
+    assert!(root.path().join("autoexec/suigin-heartbeat.lua").is_file());
+    (vault, root)
+}
+
+fn retired(engine: &Engine) -> usize {
+    engine.settings().unwrap().scripts.retired.len()
+}
+
+#[tokio::test]
+async fn recovering_after_a_start_clears_the_scripts() {
+    let (vault, root) = approved().await;
+    let engine = started(vault);
+    engine
+        .recover("1".to_owned(), VaultKey::WindowsUser)
+        .await
+        .unwrap();
+    assert_eq!(retired(&engine), 1);
+    engine.sync_scripts().await.unwrap();
+    assert!(!root.path().join("autoexec/suigin-heartbeat.lua").exists());
+    assert!(root.path().join("autoexec/mine.lua").is_file());
+    assert_eq!(retired(&engine), 0);
+}
+
+#[tokio::test]
+async fn restoring_keeps_the_scripts_until_saved_and_the_record_until_removed() {
+    let (vault, root) = approved().await;
+    let script = root.path().join("autoexec/suigin-heartbeat.lua");
+    let engine = started(vault.clone());
+    engine.unlock(VaultKey::WindowsUser).await.unwrap();
+    // The oldest version has no host.
+    let oldest = engine.backups().await.unwrap().pop().unwrap();
+    vault.full.store(true, Ordering::SeqCst);
+    let restored = engine.restore_backup(oldest.name, VaultKey::WindowsUser);
+    assert!(restored.await.is_err());
+    assert!(engine.sync_scripts().await.is_err());
+    assert!(script.is_file(), "removed before the change was saved");
+
+    vault.full.store(false, Ordering::SeqCst);
+    // A folder in the way of one script: it cannot be removed.
+    let stuck = root.path().join("autoexec/suigin-stats.lua");
+    std::fs::create_dir(&stuck).unwrap();
+    engine.sync_scripts().await.unwrap();
+    assert!(!script.exists());
+    assert_eq!(retired(&engine), 1);
+
+    std::fs::remove_dir(stuck).unwrap();
+    engine.sync_scripts().await.unwrap();
+    assert_eq!(retired(&engine), 0);
+}
+
+#[tokio::test]
+async fn an_import_with_settings_clears_the_scripts_too() {
+    let (vault, root) = approved().await;
+    let engine = started(vault);
+    engine.unlock(VaultKey::WindowsUser).await.unwrap();
+    engine
+        .commit_import(ram_core::traits::ImportPreview::default(), true)
+        .await
+        .unwrap();
+    engine.sync_scripts().await.unwrap();
+    assert!(!root.path().join("autoexec/suigin-heartbeat.lua").exists());
+    assert_eq!(retired(&engine), 0);
+}

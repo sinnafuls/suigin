@@ -213,6 +213,12 @@ pub trait Vault: Send + Sync {
     }
     /// Newest first.
     fn backups(&self) -> Result<Vec<Backup>, VaultError>;
+    /// Keeps a backup out of the ordinary rotation, under a new name. For the
+    /// one made before accounts are removed. The default is for a vault that
+    /// never rotates.
+    fn pin_backup(&self, _name: &str) -> Result<(), VaultError> {
+        Ok(())
+    }
     /// Reads a backup without changing the live file.
     fn open_backup(&self, name: &str, key: &VaultKey) -> Result<VaultData, VaultError>;
     /// Makes a backup the live file. A live file that is there is moved aside

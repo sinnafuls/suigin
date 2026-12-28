@@ -237,7 +237,7 @@ impl Store {
 
     /// Saves unsaved changes, then saves once more: every save keeps the
     /// version before it, so the newest backup holds what is there now. That
-    /// backup is read back before this succeeds.
+    /// backup is read back, and kept apart from rotation, before this succeeds.
     pub(crate) async fn back_up(self: &Arc<Self>) -> Result<(), EngineError> {
         self.save().await?;
         self.write(|store| {
@@ -254,11 +254,11 @@ impl Store {
                 let id = record.account.id;
                 kept.accounts.iter().any(|k| k.account.id == id)
             });
-            if held {
-                Ok(())
-            } else {
-                Err(VaultError::VerifyFailed.into())
+            if !held {
+                return Err(VaultError::VerifyFailed.into());
             }
+            // Later saves must not rotate it out.
+            Ok(store.vault.pin_backup(&newest.name)?)
         })
         .await
     }

@@ -14,6 +14,10 @@ struct NoBackups {
     inner: MemoryVault,
     broken: AtomicBool,
     read_back: AtomicBool,
+    /// Refuses every save once the backup was read back and pinned.
+    breaks_after_backup: AtomicBool,
+    full: AtomicBool,
+    pinned: Mutex<Vec<String>>,
 }
 
 impl Vault for NoBackups {
@@ -27,10 +31,20 @@ impl Vault for NoBackups {
         self.inner.open(key)
     }
     fn save(&self, data: &VaultData, key: &VaultKey) -> Result<(), VaultError> {
+        if self.full.load(Ordering::SeqCst) {
+            return Err(VaultError::Corrupt("the disk is full"));
+        }
         self.inner.save(data, key)
     }
     fn backups(&self) -> Result<Vec<Backup>, VaultError> {
         self.inner.backups()
+    }
+    fn pin_backup(&self, name: &str) -> Result<(), VaultError> {
+        self.pinned.lock().unwrap().push(name.to_owned());
+        if self.breaks_after_backup.load(Ordering::SeqCst) {
+            self.full.store(true, Ordering::SeqCst);
+        }
+        Ok(())
     }
     fn open_backup(&self, name: &str, key: &VaultKey) -> Result<VaultData, VaultError> {
         if self.broken.load(Ordering::SeqCst) {
@@ -206,4 +220,87 @@ async fn an_import_turns_it_off() {
         .await
         .unwrap();
     assert!(!rig.engine.settings().unwrap().general.remove_finished);
+}
+
+#[tokio::test]
+async fn a_failed_save_after_the_backup_still_reports_what_went() {
+    let vault = Arc::new(NoBackups::default());
+    let engine = Engine::build(
+        Store::new(vault.clone()),
+        Arc::new(MockApi::default().with_user("FAKE-COOKIE-1", 1, "fake_one")),
+        Arc::new(NoImporter),
+        Some(ClientParts {
+            launcher: Arc::new(FakeLauncher {
+                processes: Arc::default(),
+                launched: Mutex::default(),
+                targets: Mutex::default(),
+            }),
+            guard: Arc::new(MockGuard::default()),
+            processes: Arc::new(MockProcesses::default()),
+            log_folder: std::env::temp_dir().join("suigin-test-no-logs"),
+        }),
+    );
+    engine.unlock(VaultKey::WindowsUser).await.unwrap();
+    let account = engine.add_by_cookie("FAKE-COOKIE-1".into()).await.unwrap();
+    engine.run_timed_switches();
+    let mut settings = engine.settings().unwrap();
+    settings.general.remove_finished = true;
+    engine.set_settings(settings).await.unwrap();
+    engine.set_done(&[account], true).await.unwrap();
+    let mut events = engine.events();
+    vault.breaks_after_backup.store(true, Ordering::SeqCst);
+    engine.scan(NOW).await.unwrap();
+
+    assert!(engine.accounts().unwrap().is_empty());
+    assert_eq!(engine.take_removed_finished(), [account]);
+    assert_eq!(vault.pinned.lock().unwrap().len(), 1);
+    let said: Vec<String> = std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|event| match event {
+            Event::Notice { message, .. } => Some(message),
+            _ => None,
+        })
+        .collect();
+    assert!(said.iter().any(|m| m.contains("not saved yet")), "{said:?}");
+    assert!(!said.iter().any(|m| m.contains("were not removed")));
+}
+
+#[tokio::test]
+async fn a_client_that_shows_a_kick_keeps_its_finished_account() {
+    let mut rig = Rig::new(true).await;
+    let client = rig.launch(rig.first).await;
+    let kicked = "[FLog::Network] Disconnection Notification. Reason: 267";
+    rig.log(&[JOINING, JOINED, kicked]);
+    scans(&rig, 1).await;
+    switch_on(&rig).await;
+    mark_done(&rig, rig.first).await;
+    scans(&rig, 3).await;
+    assert!(has(&rig, rig.first));
+    assert!(rig.processes.closed.lock().unwrap().is_empty());
+    assert!(
+        !rig.processes.running.lock().unwrap().is_empty(),
+        "{client:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_group_whose_switch_was_stopped_keeps_its_finished_accounts() {
+    let rig = Rig::new(true).await;
+    switch_on(&rig).await;
+    rig.engine
+        .change(|data| {
+            let switch = data.schedules.switch_mut("Default");
+            switch.stopped = Some("fake_one: it was kicked from the game.".to_owned());
+        })
+        .await
+        .unwrap();
+    mark_done(&rig, rig.first).await;
+    scans(&rig, 2).await;
+    assert!(has(&rig, rig.first));
+    // Turning the switch on again says the user has looked.
+    rig.engine
+        .set_group_switch("Default", true, 1)
+        .await
+        .unwrap();
+    scans(&rig, 1).await;
+    assert!(!has(&rig, rig.first));
 }

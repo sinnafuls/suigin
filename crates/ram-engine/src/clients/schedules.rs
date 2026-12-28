@@ -408,13 +408,21 @@ impl Engine {
             if playing.is_some() {
                 run.ran += passed;
             }
-            // A met goal ends the turn; the switch below does the rest.
+            // A met goal or a done mark ends the turn; the switch below does
+            // the rest.
             let met = playing.is_some_and(|id| self.goal_was_met(id));
+            let done = all
+                .iter()
+                .any(|m| playing == Some(m.id) && m.state == StateKind::Done);
             if let Some(from) = playing
-                && (met || run.ran >= HOUR * switch.hours.max(1))
+                && (met || done || run.ran >= HOUR * switch.hours.max(1))
                 && awake >= run.look_at
             {
-                let reason = if met { "goal_met" } else { "timer" };
+                let reason = match (met, done) {
+                    (true, _) => "goal_met",
+                    (false, true) => "done",
+                    (false, false) => "timer",
+                };
                 match self.switch(clients, group, from, reason, true).await {
                     Ok(next) => {
                         run = Run {

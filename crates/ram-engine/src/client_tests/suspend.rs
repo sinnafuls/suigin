@@ -2,6 +2,8 @@
 
 use std::time::Duration as Span;
 
+use ram_core::clock::Now;
+
 use super::*;
 
 async fn suspending(seconds: u64) -> Rig {
@@ -59,6 +61,42 @@ async fn a_frozen_client_is_not_closed_as_hung() {
     rig.engine.scan(NOW).await.unwrap();
     assert!(rig.processes.closed.lock().unwrap().is_empty());
     assert_eq!(calls(&rig), [(client, true)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_client_that_is_not_resumed_stays_excused_and_is_tried_again() {
+    let mut rig = suspending(10).await;
+    let mut settings = rig.engine.settings().unwrap();
+    settings.watch.enabled = true;
+    settings.watch.close_not_responding = true;
+    settings.watch.scan_interval = Span::from_secs(600);
+    rig.engine.set_settings(settings).await.unwrap();
+    let client = rig.launch(rig.first).await;
+    for sample in rig.processes.running.lock().unwrap().iter_mut() {
+        sample.responding = Some(false);
+    }
+    *rig.processes.resume_fails.lock().unwrap() = true;
+    pause(11).await;
+    rig.notices();
+    let mut said = Vec::new();
+    for seconds in [0, 600, 1200] {
+        let now = Now {
+            steady: Span::from_secs(seconds),
+            local: NOW,
+        };
+        rig.engine.scan(now).await.unwrap();
+        said.extend(rig.notices());
+    }
+    assert!(rig.processes.closed.lock().unwrap().is_empty());
+    let told = said.iter().filter(|n| n.contains("could not be resumed"));
+    assert_eq!(told.count(), 1, "{said:?}");
+
+    // Closing the app tries once more, without waiting for a scan.
+    *rig.processes.resume_fails.lock().unwrap() = false;
+    rig.engine.close().await.unwrap();
+    assert_eq!(calls(&rig), [(client, true), (client, false)]);
+    rig.engine.scan(NOW).await.unwrap();
+    assert_eq!(calls(&rig), [(client, true), (client, false)]);
 }
 
 #[tokio::test(start_paused = true)]

@@ -266,7 +266,15 @@ pub(crate) async fn run(
         }
         Route::Done(id) => {
             let body: DoneBody = parse(&body)?;
-            account(shared, id)?;
+            let group = account(shared, id)?.group;
+            // A mark can then close a client, start another or remove the
+            // account.
+            let switches = engine.schedules()?;
+            if switches.switch(&group).is_some_and(|s| s.enabled)
+                || engine.settings()?.general.remove_finished
+            {
+                serve::require(settings, ApiScope::Launch)?;
+            }
             engine.set_done(&[id], body.done).await?;
             ok(&json!({}))
         }

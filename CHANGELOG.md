@@ -32,6 +32,17 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 ### Fixed
 
 - Restoring or recovering a backup now turns off the settings that need a notice first, as an import does.
+- Restoring, recovering or importing settings also removes Suigin's scripts from the folders that were approved.
+- A save that fails while finished accounts are removed no longer keeps their browser profiles or says they were kept.
+- The backup made before finished accounts are removed is kept apart from the ten ordinary ones; the newest 50 such
+  backups stay.
+- Marking an account as done through the local API also needs "Start games" while its group's timed switch or removing
+  finished accounts is on.
+- A done mark no longer replaces an expired, restricted, security check or failed launch state.
+- Removing by itself leaves accounts whose client shows a kick or ban, and groups whose timed switch was stopped.
+- A done account that is still running hands its turn on at once.
+- A met goal is sent to the completion webhook as `goal_met`, not `marked_done`.
+- A suspended client that Windows will not resume is tried again, and you are told.
 
 ## [1.0.0] - 2026-12-28
 

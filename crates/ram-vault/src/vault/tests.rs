@@ -239,6 +239,45 @@ fn keeps_ten_backups_and_restores_an_old_one() {
 }
 
 #[test]
+fn a_pinned_backup_outlasts_later_saves_and_removals() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = vault(dir.path());
+    let key = password("FAKE-PASS");
+    let pin = |tag: &str| {
+        vault.save(&sample(tag), &key).unwrap();
+        vault.save(&sample(tag), &key).unwrap();
+        let newest = vault.backups().unwrap().remove(0);
+        vault.pin_backup(&newest.name).unwrap();
+    };
+    let pinned = || {
+        let all = vault.backups().unwrap().into_iter();
+        let all = all.filter(|b| b.name.starts_with(PINNED_PREFIX));
+        all.map(|b| username(&vault.open_backup(&b.name, &key).unwrap()).to_owned())
+            .collect::<Vec<_>>()
+    };
+    pin("first");
+    pin("second");
+    for round in 0..25 {
+        vault.save(&sample(&round.to_string()), &key).unwrap();
+    }
+    assert_eq!(pinned(), ["second", "first"]);
+    assert_eq!(vault.backups().unwrap().len(), KEPT_BACKUPS + 2);
+
+    // Bounded: the oldest goes once there are more than are kept.
+    for round in 0..KEPT_PINNED - 1 {
+        pin(&format!("later-{round}"));
+    }
+    let left = pinned();
+    assert_eq!(left.len(), KEPT_PINNED);
+    assert_eq!(left.last().unwrap(), "second");
+
+    // A new password reaches them too.
+    let new = password("FAKE-NEW");
+    vault.save(&sample("now"), &new).unwrap();
+    assert!(vault.reseal_backups(&key, &new).unwrap().is_empty());
+}
+
+#[test]
 fn a_backup_from_the_future_does_not_evict_the_newest() {
     let dir = tempfile::tempdir().unwrap();
     let vault = vault(dir.path());

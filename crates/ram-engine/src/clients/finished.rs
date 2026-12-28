@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use ram_core::{AccountId, Event, Explain, Severity, StateKind};
 
-use super::schedules::Held;
+use super::schedules::{Held, kicked};
 use super::{Clients, lock};
 use crate::Engine;
 
@@ -24,6 +24,17 @@ pub(super) struct State {
 }
 
 impl Engine {
+    /// Which of `ids` are no longer in the account file. A removal whose save
+    /// failed has still happened, so whoever keeps something for an account
+    /// asks this rather than trusting the result.
+    pub fn gone(&self, ids: &[AccountId]) -> Vec<AccountId> {
+        let Ok(left) = self.accounts() else {
+            return Vec::new();
+        };
+        let gone = ids.iter().filter(|id| !left.iter().any(|a| a.id == **id));
+        gone.copied().collect()
+    }
+
     /// Accounts removed by itself since the last call, so that what is kept
     /// for them outside the account file can go too.
     pub fn take_removed_finished(&self) -> Vec<AccountId> {
@@ -46,10 +57,18 @@ impl Engine {
         }
         // Not beside a switch the user asked for.
         let _one = self.one_switch().await;
+        // What the user should look at first is not deleted: a kick or ban on
+        // screen, or a group whose timed switch Suigin stopped.
+        let kicked = kicked(clients);
         let Ok(done) = self.store.read(|data| {
+            let stopped = |group: &str| {
+                let switch = data.schedules.switch(group);
+                switch.is_some_and(|s| s.stopped.is_some())
+            };
             let all = data.accounts.iter().map(|r| &r.account);
-            all.filter(|a| a.state.kind == StateKind::Done)
+            all.filter(|a| a.state.kind == StateKind::Done && !stopped(&a.group))
                 .map(|a| a.id)
+                .filter(|id| !kicked.iter().any(|(out, _)| out == id))
                 .collect::<Vec<_>>()
         }) else {
             return;
@@ -88,34 +107,49 @@ impl Engine {
         if ready.is_empty() {
             return;
         }
-        match self.remove_finished(&ready).await {
-            Ok(removed) if !removed.is_empty() => {
-                let count = removed.len();
-                let accounts = if count == 1 { "account" } else { "accounts" };
-                lock(&clients.finished).removed.extend(removed);
-                self.emit(Event::Notice {
-                    severity: Severity::Info,
-                    message: format!("{count} finished {accounts} removed after a backup."),
-                    next_step: None,
-                });
-                // Sent again: the accounts are listed as removed only now.
-                self.emit(Event::DataChanged);
-            }
+        let result = self.remove_finished(&ready).await;
+        // Also after an error: the save can fail with the accounts already out.
+        let gone = self.gone(&ready);
+        let count = gone.len();
+        let accounts = if count == 1 { "account" } else { "accounts" };
+        lock(&clients.finished).removed.extend(&gone);
+        match result {
+            Ok(_) if count > 0 => self.emit(Event::Notice {
+                severity: Severity::Info,
+                message: format!("{count} finished {accounts} removed after a backup."),
+                next_step: None,
+            }),
             Ok(_) => {}
             Err(error) => {
-                lock(&clients.finished).kept.extend(ready);
-                self.emit(Event::Notice {
-                    severity: Severity::Error,
-                    message: format!(
-                        "Finished accounts were not removed. {}",
-                        error.explain().message
-                    ),
-                    next_step: Some(
+                let why = error.explain();
+                let left = ready.into_iter().filter(|id| !gone.contains(id));
+                lock(&clients.finished).kept.extend(left);
+                let (message, next_step) = if count == 0 {
+                    (
+                        format!("Finished accounts were not removed. {}", why.message),
                         "They are kept. Fix the problem, then turn automatic removal off and on."
                             .to_owned(),
-                    ),
+                    )
+                } else {
+                    (
+                        format!(
+                            "{count} finished {accounts} removed after a backup, but the change \
+                             is not saved yet. {}",
+                            why.message
+                        ),
+                        why.next_step,
+                    )
+                };
+                self.emit(Event::Notice {
+                    severity: Severity::Error,
+                    message,
+                    next_step: Some(next_step),
                 });
             }
+        }
+        if count > 0 {
+            // Sent again: the accounts are listed as removed only now.
+            self.emit(Event::DataChanged);
         }
     }
 }

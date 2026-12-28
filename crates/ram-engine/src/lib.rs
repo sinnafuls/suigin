@@ -278,6 +278,11 @@ impl Engine {
         if let Some(refresher) = self.refresher.get() {
             refresher.abort();
         }
+        // The last chance for a client that could not be resumed. Those still
+        // held for their time are resumed as the runtime stops.
+        if let Some(clients) = &self.clients {
+            clients.retry_thaw();
+        }
         self.store.save().await
     }
 
@@ -292,8 +297,10 @@ impl Engine {
             .blocking(move |vault| vault.open_backup(&name, &key))
             .await??;
         self.change(|current| {
+            let written_to = current.settings.scripts.written_to();
             *current = data;
             make_quiet(current);
+            current.settings.scripts.retire(written_to);
         })
         .await
     }
@@ -366,8 +373,10 @@ impl Engine {
                 }
             }
             if with_settings {
+                let written_to = data.settings.scripts.written_to();
                 data.settings = preview.data.settings;
                 data.settings.leave_risky_off();
+                data.settings.scripts.retire(written_to);
             }
             // A schedule never starts by itself on accounts that just arrived,
             // and none of them is removed by itself.
@@ -690,8 +699,10 @@ impl Engine {
             // Script hosts are approved and removed by their own calls only,
             // so that a save made meanwhile cannot undo or add one.
             let hosts = std::mem::take(&mut data.settings.scripts.hosts);
+            let retired = std::mem::take(&mut data.settings.scripts.retired);
             data.settings = settings;
             data.settings.scripts.hosts = hosts;
+            data.settings.scripts.retired = retired;
         })
         .await
     }
