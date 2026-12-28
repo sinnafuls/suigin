@@ -9,6 +9,11 @@ Nothing has been released, and nothing has been tried against live Roblox.
 
 ### Added
 
+- Rules that close a client whose window stops responding, one that never joins a game, and the biggest one when
+  the PC's memory is nearly full. Timed restarts, for all accounts or one, and timed minimising and closing. All
+  off by default.
+- One row per client with its window, log and presence, and the reason it was closed.
+- A status line of counts in the window title and tray tooltip, `suigin status` and `GET /v1/status`.
 - Account states (expired, restricted, needs a security check, launch failed, done), with their reason and age.
   Signed-out and restricted accounts are not launched.
 - Session checks of several accounts run a few at a time, show progress, wait out rate limits and can be stopped.

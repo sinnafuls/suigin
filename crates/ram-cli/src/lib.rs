@@ -19,7 +19,7 @@ use std::sync::Arc;
 use clap::error::ErrorKind;
 use clap::{ArgGroup, Args, Parser, Subcommand};
 use ram_core::traits::VaultKey;
-use ram_core::{AccountId, SecretString, VaultError};
+use ram_core::{AccountId, SecretString, StatusCounts, VaultError};
 use ram_engine::{Engine, EngineError};
 use ram_server::{AccountView, LaunchSpec, SessionView};
 use serde::Serialize;
@@ -45,6 +45,8 @@ struct Cli {
 enum Command {
     /// List accounts.
     List,
+    /// Count accounts and clients. No names.
+    Status,
     /// Start one account.
     Launch(Launch),
     /// Saved sets of accounts and games.
@@ -267,6 +269,19 @@ async fn execute(cli: Cli, host: &mut Host, output: &mut Output<'_>) -> Result<(
             output.show(&serde_json::json!({ "accounts": accounts }), || {
                 account_table(&accounts)
             });
+            Ok(())
+        }
+        Command::Status => {
+            let counts = match &backend {
+                // The app is not running, and this command watches nothing.
+                Backend::Direct(engine) => StatusCounts {
+                    clients: None,
+                    uptime_secs: None,
+                    ..engine.status()?
+                },
+                Backend::App(api) => api.status().await?,
+            };
+            output.show(&counts, || counts.line());
             Ok(())
         }
         Command::Session(SessionCommand::List) => {

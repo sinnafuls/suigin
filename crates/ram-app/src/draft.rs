@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use ram_core::account::{DEFAULT_GROUP, JoinTarget, MAX_ALIAS_CHARS, MAX_DESCRIPTION_CHARS};
-use ram_core::instance::{ProcessPriority, QuietHours, RelaunchPolicy, WindowRect};
+use ram_core::instance::{
+    ProcessPriority, QuietHours, RelaunchPolicy, RestartOverride, WindowRect,
+};
 use ram_core::{Account, AccountId};
 use time::Time;
 
@@ -25,6 +27,17 @@ pub(crate) struct Values {
     pub fps_cap: String,
     pub priority: ProcessPriority,
     pub rules: Rules,
+    pub restart: RestartMode,
+    /// Hours, as typed. Used with [`RestartMode::Hours`].
+    pub restart_hours: String,
+}
+
+/// Which kind of [`RestartOverride`] is chosen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RestartMode {
+    Global,
+    Off,
+    Hours,
 }
 
 /// The relaunch rules, as typed.
@@ -104,6 +117,15 @@ impl Values {
                 .map_or_else(String::new, |cap| cap.to_string()),
             priority: account.priority,
             rules: Rules::of(&account.relaunch),
+            restart: match account.restart {
+                RestartOverride::Global => RestartMode::Global,
+                RestartOverride::Off => RestartMode::Off,
+                RestartOverride::Hours(_) => RestartMode::Hours,
+            },
+            restart_hours: match account.restart {
+                RestartOverride::Hours(hours) => hours.to_string(),
+                _ => String::new(),
+            },
             alias: account.alias.clone(),
             description: account.description.clone(),
             group: account.group.clone(),
@@ -131,6 +153,7 @@ pub(crate) struct Edit {
     fps_cap: Option<Option<u16>>,
     priority: Option<ProcessPriority>,
     relaunch: Option<RelaunchPolicy>,
+    restart: Option<RestartOverride>,
 }
 
 impl Edit {
@@ -161,6 +184,9 @@ impl Edit {
         }
         if let Some(relaunch) = self.relaunch {
             account.relaunch = relaunch;
+        }
+        if let Some(restart) = self.restart {
+            account.restart = restart;
         }
     }
 }
@@ -247,6 +273,20 @@ impl Draft {
         }
         if new.rules != old.rules {
             edit.relaunch = Some(new.rules.policy()?);
+        }
+        if (new.restart, &new.restart_hours) != (old.restart, &old.restart_hours) {
+            edit.restart = Some(match new.restart {
+                RestartMode::Global => RestartOverride::Global,
+                RestartMode::Off => RestartOverride::Off,
+                RestartMode::Hours => RestartOverride::Hours(
+                    new.restart_hours
+                        .trim()
+                        .parse()
+                        .ok()
+                        .filter(|&hours| hours > 0)
+                        .ok_or("The restart time is a number of hours.")?,
+                ),
+            });
         }
         Ok(edit)
     }

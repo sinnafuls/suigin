@@ -16,6 +16,7 @@ use super::*;
 
 mod chaos;
 mod states;
+mod watching;
 
 const NOW: OffsetDateTime = datetime!(2026-12-27 12:00 UTC);
 
@@ -54,6 +55,7 @@ impl ClientLauncher for FakeLauncher {
             cpu_percent: 1.0,
             window_title: Some("Roblox".into()),
             is_tray: false,
+            responding: Some(true),
         });
         Ok(Some(key))
     }

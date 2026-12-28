@@ -89,6 +89,9 @@ impl ProcessControl for OwnOnly {
     fn monitors(&self) -> Result<Vec<WindowRect>, WatchError> {
         self.0.monitors()
     }
+    fn memory_load(&self) -> Result<u8, WatchError> {
+        self.0.memory_load()
+    }
 }
 
 #[derive(Clone, Default)]

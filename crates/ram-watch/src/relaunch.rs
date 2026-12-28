@@ -128,15 +128,17 @@ impl RelaunchTracker {
     ) {
         let tracked = self.accounts.entry(account).or_default();
         tracked.settle(policy, now);
+        // Its loss was already answered with a relaunch that is still waiting.
+        let answered = tracked.client == Some(client) && tracked.done && tracked.lost_at.is_none();
         tracked.client = Some(client);
         tracked.done = true;
         tracked.connected_since = None;
-        tracked.lost_at = match reason {
-            CloseReason::AtHome | CloseReason::TooMany { .. } => None,
-            CloseReason::Disconnected { .. }
-            | CloseReason::LowMemory { .. }
-            | CloseReason::WrongTitle => Some(tracked.lost_at.unwrap_or(now.steady)),
-        };
+        if answered {
+            return;
+        }
+        tracked.lost_at = reason
+            .is_fault()
+            .then(|| tracked.lost_at.unwrap_or(now.steady));
     }
 
     /// The relaunch decided on could not start a client.
@@ -322,6 +324,27 @@ mod tests {
             (fault, attempt(1)),
             (CloseReason::AtHome, Decision::Idle),
             (CloseReason::TooMany { limit: 1 }, Decision::Idle),
+            (CloseReason::NotResponding, attempt(1)),
+            (
+                CloseReason::NeverJoined {
+                    after: Duration::from_secs(1),
+                },
+                attempt(1),
+            ),
+            (
+                CloseReason::MemoryLoad {
+                    load: 95,
+                    limit: 90,
+                },
+                attempt(1),
+            ),
+            (
+                CloseReason::TimedClose {
+                    after: Duration::from_secs(60),
+                },
+                Decision::Idle,
+            ),
+            (CloseReason::TimedRestart { hours: 1 }, Decision::Idle),
         ] {
             let (mut tracker, account) = (RelaunchTracker::new(), AccountId::random());
             tracker.closed_by_rule(account, client(1), reason, &policy, at(0));
@@ -370,5 +393,24 @@ mod tests {
             ..at(60)
         };
         assert_eq!(tracker.decide(account, &policy, turned_back), attempt(1));
+    }
+
+    #[test]
+    fn a_fault_is_answered_once() {
+        let account = AccountId::random();
+        let mut tracker = RelaunchTracker::new();
+        let gone = ConnectionState::Disconnected {
+            code: Some(277),
+            reason: "Lost connection".into(),
+        };
+        tracker.observe(account, client(1), &gone, &policy(), at(0));
+        assert_eq!(
+            tracker.decide(account, &policy(), at(60)),
+            Decision::Relaunch { attempt: 1 }
+        );
+        // The relaunch waits in the queue and a rule closes the old client.
+        let reason = CloseReason::NotResponding;
+        tracker.closed_by_rule(account, client(1), reason, &policy(), at(61));
+        assert_eq!(tracker.decide(account, &policy(), at(600)), Decision::Idle);
     }
 }

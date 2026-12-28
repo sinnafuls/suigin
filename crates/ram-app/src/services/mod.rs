@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use eframe::egui;
+use ram_core::StatusCounts;
 use ram_core::{Explain, Explanation, SecretString, Severity};
 use ram_engine::Notifier;
 use ram_update::Installed;
@@ -115,6 +116,8 @@ pub(crate) struct Services {
     /// The hotkeys as last registered.
     hotkeys: Vec<(Uuid, String)>,
     tray: Option<Tray>,
+    /// The window title last asked for.
+    title: String,
     window: Window,
     show_wanted: bool,
     exit_wanted: bool,
@@ -426,9 +429,26 @@ impl App {
             return;
         };
         let tray_on = self.settings.general.minimise_to_tray && matches!(self.phase, Phase::Open);
+        let open = matches!(self.phase, Phase::Open);
+        let running = self.engine.instances().map_or(0, |all| all.len());
+        // Counts only, and no uptime, so nothing has to repaint for it.
+        let states = self.accounts.iter().map(|account| account.state.kind);
+        let mut counts = StatusCounts::of(states, env!("CARGO_PKG_VERSION"));
+        counts.clients = Some(running);
+        let status = counts.short();
+        let title = if open {
+            format!("Suigin: {status}")
+        } else {
+            "Suigin".to_owned()
+        };
+        if self.services.title != title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.services.title = title;
+        }
         let tray = tray_on.then(|| Tray {
             sessions: self.services.sessions.clone(),
-            running: self.engine.instances().map_or(0, |all| all.len()),
+            running,
+            status,
         });
         if self.services.tray != tray {
             desktop.tray(tray.clone());

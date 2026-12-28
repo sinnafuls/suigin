@@ -6,14 +6,13 @@ use std::sync::{Arc, Weak};
 use async_trait::async_trait;
 use ram_core::instance::ConnectionState;
 use ram_core::settings::NotificationSettings;
-use ram_core::{AccountId, Event, SecretString, SessionHealth, Severity, StateKind};
+use ram_core::traits::VaultData;
+use ram_core::{Account, AccountId, Event, SecretString, SessionHealth, Severity, StateKind};
+use ram_watch::logs::CLIENT_LEFT;
 use tokio::sync::broadcast::Receiver;
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::{Engine, store};
-
-/// The code of a disconnect the user asked for.
-const CLIENT_LEFT: u32 = 285;
 
 #[async_trait]
 pub trait Notifier: Send + Sync {
@@ -29,12 +28,10 @@ impl Engine {
         tokio::spawn(run(Arc::downgrade(self), self.events(), notifier));
     }
 
-    fn public_name(&self, id: AccountId) -> String {
-        let name = self.store.read(|data| {
-            let account = &store::find(data, id)?.account;
-            let hidden = data.settings.general.hide_usernames && account.alias.is_empty();
-            (!hidden).then(|| account.label().to_owned())
-        });
+    pub(crate) fn public_name(&self, id: AccountId) -> String {
+        let name = self
+            .store
+            .read(|data| Some(shown_name(data, &store::find(data, id)?.account)));
         name.ok()
             .flatten()
             .unwrap_or_else(|| "An account".to_owned())
@@ -60,6 +57,15 @@ impl Engine {
                 next_step: Some("Check the webhook address in the settings.".to_owned()),
             });
         }
+    }
+}
+
+/// The account's name as messages may show it.
+pub(crate) fn shown_name(data: &VaultData, account: &Account) -> String {
+    if data.settings.general.hide_usernames && account.alias.is_empty() {
+        "An account".to_owned()
+    } else {
+        account.label().to_owned()
     }
 }
 

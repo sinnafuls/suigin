@@ -207,7 +207,7 @@ In the tables, "-" means the original writes no value at start and reads false, 
 | `AllowAccountEditing` | false | fields, alias, description | no |
 | `AllowExternalConnections` | false | listen for non-local requests | no; Suigin listens on this PC only |
 
-#### AccountControl (nothing is imported)
+#### AccountControl
 
 | Key | Default | Meaning | Imported |
 |---|---|---|---|
@@ -220,9 +220,9 @@ In the tables, "-" means the original writes no value at start and reads false, 
 | `LauncherDelay` | - | written by mistake instead of the above | no |
 | `InternetCheck` | - | pause when offline | no |
 | `UsePresence` | - | judge in-game by presence | no |
-| `AutoMinimizeEnabled`, `AutoMinimizeInterval` | - | minimise windows periodically | no |
-| `AutoCloseEnabled`, `AutoCloseInterval` | - | close periodically (minutes) | no |
-| `AutoCloseType` | - (0) | 0 per instance, 1 all | no |
+| `AutoMinimizeEnabled`, `AutoMinimizeInterval` | - | minimise windows every so many seconds | yes, when enabled; 30 s if no interval of 2 to 3000 |
+| `AutoCloseEnabled`, `AutoCloseInterval` | - | close periodically (minutes) | the time only; closing is left off, and the import says so |
+| `AutoCloseType` | - (0) | 0 per instance, 1 all | yes |
 | `MaxInstances` | - (clamped to the control's minimum) | instance limit | no |
 
 #### Watcher

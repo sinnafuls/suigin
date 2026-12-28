@@ -7,7 +7,7 @@ use hyper::body::Bytes;
 use hyper::header::{self, HeaderValue};
 use hyper::{Method, Request, StatusCode};
 use hyper_util::rt::TokioIo;
-use ram_core::{AccountId, SecretString};
+use ram_core::{AccountId, SecretString, StatusCounts};
 use ram_server::{AccountView, LaunchSpec, SessionView};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -138,6 +138,11 @@ impl Api {
 
     pub async fn accounts(&self) -> Result<Vec<AccountView>, Failure> {
         self.list("/v1/accounts", "accounts").await
+    }
+
+    pub async fn status(&self) -> Result<StatusCounts, Failure> {
+        let value = self.call(Method::GET, "/v1/status", None).await?;
+        serde_json::from_value(value).map_err(|_| bad_reply())
     }
 
     pub async fn sessions(&self) -> Result<Vec<SessionView>, Failure> {

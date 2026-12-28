@@ -67,7 +67,14 @@ pub struct InstanceSnapshot {
     pub memory_bytes: u64,
     /// Share of the whole machine, 0 to 100.
     pub cpu_percent: f32,
+    /// The last disconnect, or why the client is being closed.
     pub last_error: Option<String>,
+    /// Whether its window answers. `None` when it has no window.
+    #[serde(default)]
+    pub responding: Option<bool>,
+    /// Whether a log was matched. Without one `connection` says nothing.
+    #[serde(default)]
+    pub logged: bool,
 }
 
 /// Limits on automatic relaunching, so a broken game cannot loop forever.
@@ -91,6 +98,29 @@ impl Default for RelaunchPolicy {
             reset_after: Duration::from_secs(600),
             quiet_hours: None,
         }
+    }
+}
+
+/// An account's own choice about timed restarts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RestartOverride {
+    /// As the setting says.
+    #[default]
+    Global,
+    Off,
+    Hours(u32),
+}
+
+impl RestartOverride {
+    /// Hours between restarts, or `None` for no restarts.
+    pub fn hours(self, global: Option<u32>) -> Option<u32> {
+        match self {
+            Self::Global => global,
+            Self::Off => None,
+            Self::Hours(hours) => Some(hours),
+        }
+        .filter(|&hours| hours > 0)
     }
 }
 
@@ -141,6 +171,20 @@ pub struct WatchRules {
     pub max_instances: Option<u32>,
     pub remember_windows: bool,
     pub scan_interval: Duration,
+    pub close_not_responding: bool,
+    /// Closes a client started here that has not joined a game by then.
+    pub close_unjoined_after: Option<Duration>,
+    /// Percentage of the PC's memory in use at which a client is closed.
+    pub close_above_memory_load: Option<u8>,
+    /// The least time between two such closes.
+    pub memory_cooldown: Duration,
+    /// Accounts can differ: [`RestartOverride`].
+    pub restart_every_hours: Option<u32>,
+    pub timed_close: bool,
+    pub timed_close_after: Duration,
+    /// Every client together each time, not each after its own time.
+    pub timed_close_all: bool,
+    pub minimise_every: Option<Duration>,
 }
 
 impl Default for WatchRules {
@@ -155,6 +199,15 @@ impl Default for WatchRules {
             max_instances: None,
             remember_windows: false,
             scan_interval: Duration::from_secs(3),
+            close_not_responding: false,
+            close_unjoined_after: None,
+            close_above_memory_load: None,
+            memory_cooldown: Duration::from_secs(60),
+            restart_every_hours: None,
+            timed_close: false,
+            timed_close_after: Duration::from_secs(20 * 60),
+            timed_close_all: false,
+            minimise_every: None,
         }
     }
 }

@@ -19,6 +19,7 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows_sys::Win32::System::Threading::{
     ABOVE_NORMAL_PRIORITY_CLASS, ALL_PROCESSOR_GROUPS, BELOW_NORMAL_PRIORITY_CLASS,
     GetActiveProcessorCount, GetExitCodeProcess, GetProcessTimes, IDLE_PRIORITY_CLASS,
@@ -30,8 +31,8 @@ use windows_sys::Win32::UI::HiDpi::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GW_OWNER, GWL_STYLE, GetWindow, GetWindowLongW, GetWindowPlacement, GetWindowRect,
-    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, PostMessageW,
-    SW_RESTORE, SW_SHOWMINNOACTIVE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOZORDER,
+    GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindowVisible, IsZoomed,
+    PostMessageW, SW_RESTORE, SW_SHOWMINNOACTIVE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOZORDER,
     SetForegroundWindow, SetWindowPos, ShowWindowAsync, WINDOWPLACEMENT, WM_CLOSE, WS_CAPTION,
 };
 use windows_sys::core::BOOL;
@@ -60,6 +61,17 @@ fn wide_text(buffer: &[u16]) -> String {
 pub fn processor_count() -> u32 {
     // SAFETY: takes a constant and has no pointers.
     unsafe { GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) }.max(1)
+}
+
+/// Percentage of physical memory in use.
+pub fn memory_load() -> io::Result<u8> {
+    let mut status = MEMORYSTATUSEX {
+        dwLength: size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `status` is a live local with its length set.
+    check(unsafe { GlobalMemoryStatusEx(&mut status) })?;
+    Ok(status.dwMemoryLoad.min(100) as u8)
 }
 
 /// PID and executable file name of every process.
@@ -303,6 +315,13 @@ pub fn windows() -> io::Result<Vec<FoundWindow>> {
 impl Window {
     fn hwnd(self) -> HWND {
         self.0 as HWND
+    }
+
+    /// Whether Windows considers the window hung: it has not taken a message
+    /// for a few seconds. Sends the window nothing.
+    pub fn is_hung(self) -> bool {
+        // SAFETY: only queries the window; one that is gone is not hung.
+        unsafe { IsHungAppWindow(self.hwnd()) != 0 }
     }
 
     pub fn title(self) -> String {

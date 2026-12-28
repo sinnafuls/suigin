@@ -215,6 +215,48 @@ sign-in.
 3. Pass: **Check** shows the sign-in as healthy, a launch works and the other
    device is signed out. Restart the app and check again.
 
+### 21. A window that stops responding
+
+1. In Settings, Watcher, turn on **Its window stops responding**, and relaunch on
+   the account. Launch it.
+2. Suspend `RobloxPlayerBeta.exe` in Resource Monitor. Pass: Running shows **Not
+   responding**, and after about 30 s the client closes and is relaunched once.
+3. Put the PC to sleep for a few minutes with a healthy client, then wake it.
+   Pass: nothing is closed.
+
+### 22. A client that never joins
+
+1. Turn on **It has not joined a game after** at 60 seconds and launch an account
+   into a game it cannot enter, such as a full or private one. Pass: it is closed
+   about a minute later.
+2. Launch into a public game. Pass: it stays. This checks that the log still
+   shows the join.
+
+### 23. Full memory
+
+1. With two clients running, set **The PC's memory is this full** below what Task
+   Manager shows. Pass: the bigger client closes, with a notice that names the
+   account, and the next one no sooner than the wait.
+
+### 24. Timed restart, close and minimise
+
+1. In an account's **Launch rules**, set Restart to every 1 hour and leave
+   Relaunch off. Launch it and wait. Pass: it closes and joins the same game.
+2. Pause the queue before it is next due. Pass: it stays open until you resume.
+3. Turn on **Close clients after a time** at 2 minutes. Pass: it closes and stays
+   closed.
+4. Set **Minimise all clients every** to 30 seconds. Pass: the window is
+   minimised.
+
+### 25. Status line
+
+1. Look at the window title on the taskbar and, with **Minimise to tray** on, the
+   icon's tooltip. Pass: both show clients running and accounts ok, and change
+   when a client starts.
+2. Run `suigin status` with the app open and closed. Pass: the same account
+   counts, and clients and uptime only while it is open.
+3. With the app open, start it again. Pass: the first window comes to the front.
+
 ## Not ready to run
 
 ### 17. Updates

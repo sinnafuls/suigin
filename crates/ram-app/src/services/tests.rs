@@ -197,6 +197,7 @@ fn switching_the_settings_starts_and_stops_what_they_name() {
     let expected = Tray {
         sessions: vec![(session, "Farm".to_owned())],
         running: 0,
+        status: "0 running, 0/0 ok".to_owned(),
     };
     assert_eq!(
         *rig.desktop.trays.lock().unwrap().last().unwrap(),

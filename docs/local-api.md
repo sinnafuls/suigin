@@ -52,6 +52,7 @@ need, and make a token. The port is 7963 unless you change it.
 | `POST /v1/launch` | `launch` | `{"account", "place", "job"?, "private_server"?}` | `{"queued": 1}` |
 | `POST /v1/follow` | `launch` | `{"account", "user_id"}` or `{"account", "username"}` | `{"queued", "user_id"}` |
 | `POST /v1/queue` | `launch` | `{"action": "pause" \| "resume" \| "cancel_all" \| "retry_failed"}` or `{"action": "cancel", "account"}` | `{}`, `{"cancelled"}` or `{"queued"}` |
+| `GET /v1/status` | `read_accounts` | | `Status` |
 | `GET /v1/clients` | `read_accounts` | | `{"clients": [Client]}` |
 | `POST /v1/clients/close` | `launch` | `{"pid", "started"}` from the client's `process` | `{}` |
 | `GET /v1/sessions` | `read_accounts` | | `{"sessions": [{"id", "name", "entries": [{"account", "target"}]}]}` |
@@ -75,6 +76,14 @@ at once needs multi-instance. A client can be closed once it shows in
 "description", "group", "fields", "saved_target", "last_used"}`. A target is
 `{"kind": "place" | "server" | "private_server" | "follow_user", ...}`; private
 server codes are never included. Cookies appear only on the cookie route.
+
+`Status` is `{"accounts", "ok", "expired", "moderated", "security_check",
+"clients", "version", "uptime_secs"}`, counts only. `clients` and `uptime_secs`
+are `null` from `suigin status` with the app closed.
+
+A `Client` has `responding` (`null` without a window), `logged` (whether its log
+was found; without it `connection` says nothing) and `last_error`, the last
+disconnect or why it is being closed.
 
 ## Events
 

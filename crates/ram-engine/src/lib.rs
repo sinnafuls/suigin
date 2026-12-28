@@ -28,7 +28,7 @@ use ram_core::settings::{FavouriteGame, RecentGame, Session, Settings};
 use ram_core::traits::{Backup, ImportPreview, LegacyImporter, RobloxApi, VaultData, VaultKey};
 use ram_core::{
     Account, AccountId, AccountRecord, AccountState, ApiError, Event, Explain, Proof, SecretString,
-    SessionHealth, Severity, UserId,
+    SessionHealth, Severity, StatusCounts, UserId,
 };
 use time::{Duration, OffsetDateTime, UtcOffset};
 use tokio::sync::{broadcast, watch as signal};
@@ -155,6 +155,16 @@ impl Engine {
         let task = tokio::spawn(refresh::keep_fresh(Arc::downgrade(self)));
         // Set once: this is called once.
         let _ = self.refresher.set(task.abort_handle());
+    }
+
+    /// The counts for the status line.
+    pub fn status(&self) -> Result<StatusCounts, EngineError> {
+        let accounts = self.accounts()?;
+        let states = accounts.iter().map(|account| account.state.kind);
+        let mut counts = StatusCounts::of(states, env!("CARGO_PKG_VERSION"));
+        counts.clients = self.instances().ok().map(|all| all.len());
+        counts.uptime_secs = counts.clients.map(|_| self.clock.steady().as_secs());
+        Ok(counts)
     }
 
     pub fn events(&self) -> broadcast::Receiver<Event> {

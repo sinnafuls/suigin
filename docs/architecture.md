@@ -53,6 +53,17 @@ Constructors the engine and front ends rely on. Errors are the `ram-core` types.
   the PC's clock cannot cause a burst. Quiet hours use local wall time. Times
   compared with Roblox's are corrected by the `Date` of replies already
   received.
+- Timers for running clients count only the time between scans
+  (`ram_watch::ages`). A gap of more than 30 s over the scan interval, such as
+  sleep, counts as one interval and ends every "not responding" streak.
+- A client is closed only through `ProcessControl::close`, at most once and for
+  one reason per scan. Log silence never closes anything, and neither does a
+  missing log. Presence is shown and never taken as proof of a local client.
+- A close for a fault (disconnected, low memory, wrong title, not responding,
+  never joined, PC memory) goes to `RelaunchTracker`. One for a choice of the
+  user (at home, instance limit, timed close, timed restart) does not. A timed
+  restart queues its own launch; only if that fails do the relaunch limits take
+  over, and with relaunching off the user is told instead.
 - Dependencies used by one crate go in that crate's `Cargo.toml`. The root
   manifest and `ram-core` are changed only by the lead.
 - Quick Log In approval takes `PendingApproval` by value, so it cannot be stored
