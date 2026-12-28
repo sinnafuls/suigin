@@ -191,6 +191,8 @@ pub(crate) struct Games {
     by_region: bool,
     /// "Join fewest players" is waiting for the server list.
     quietest: Option<u64>,
+    /// A private server is being asked for. No second request until it ends.
+    creating: bool,
     /// `None` follows the selection on the accounts page.
     joining: Option<Vec<AccountId>>,
     /// Roblox limited requests; nothing is sent before this.
@@ -234,6 +236,15 @@ pub(crate) enum GameDialog {
     },
     Rename {
         favourite: FavouriteGame,
+        name: String,
+    },
+    /// Asked every time: nothing remembers the answer.
+    CreateServer {
+        account: AccountId,
+        /// As shown, so hidden usernames stay hidden.
+        who: String,
+        universe: UniverseId,
+        game: String,
         name: String,
     },
 }
@@ -423,6 +434,64 @@ impl App {
     /// Reads the private servers again, after one was changed.
     pub(crate) fn reload_private_servers(&mut self) {
         self.games.private = Listing::default();
+    }
+
+    /// Sends the one request the user just confirmed.
+    fn create_private_server(&mut self) {
+        let Some(Dialog::Game(GameDialog::CreateServer {
+            account,
+            universe,
+            name,
+            ..
+        })) = &self.dialog
+        else {
+            return;
+        };
+        let (account, universe, name) = (*account, *universe, name.trim().to_owned());
+        if name.is_empty() || self.games.creating || self.warn_held() {
+            return;
+        }
+        self.dialog = None;
+        self.games.creating = true;
+        let engine = Arc::clone(&self.engine);
+        self.background.read(async move {
+            let made = engine.create_private_server(account, universe, &name).await;
+            update(move |app| {
+                app.games.creating = false;
+                match made {
+                    Ok(()) => {
+                        app.info("The private server was created.");
+                        app.reload_private_servers();
+                    }
+                    Err(error) => app.create_failed(&error),
+                }
+            })
+        });
+    }
+
+    /// Says whether the server may exist. Nothing is sent again, and no paid
+    /// one is offered.
+    fn create_failed(&mut self, error: &EngineError) {
+        self.note_limit(error);
+        match error {
+            EngineError::Api(
+                ApiError::Network(_) | ApiError::Malformed { .. },
+            )
+            | EngineError::Api(ApiError::Unexpected {
+                status: 500.., ..
+            }) => {
+                self.reload_private_servers();
+                self.warn(
+                    "It is not known whether the private server was created.",
+                    "Check the list of private servers before you try again.",
+                );
+            }
+            EngineError::Api(ApiError::Unexpected { status, .. }) => self.warn(
+                format!("Roblox refused to create a free private server (status {status})."),
+                "The game may charge for private servers or not allow them. Suigin only creates free ones.",
+            ),
+            _ => self.report(error),
+        }
     }
 
     fn load_places(&mut self, cursor: Option<String>) {
@@ -635,6 +704,7 @@ impl App {
                     }
                 });
             }
+            GameDialog::CreateServer { .. } => self.create_private_server(),
         }
     }
 
@@ -1380,9 +1450,27 @@ fn private(app: &mut App, ui: &mut Ui, place: PlaceId) {
         app.load_private(viewer, None);
     }
     let name = app.name_of(viewer);
+    let known = app.games.chosen.as_ref().and_then(|c| {
+        let universe = c.universe?;
+        Some((universe, c.name.clone()))
+    });
+    let mut create = false;
     padded(ui, |ui| {
         widgets::hint(ui, &format!("Private servers that {name} can join."));
+        if known.is_some() {
+            let button = Button::new("Create free server").enabled(!app.games.creating);
+            create = ui.add(button.busy(app.games.creating)).clicked();
+        }
     });
+    if create && let Some((universe, game)) = known {
+        app.dialog = Some(Dialog::Game(GameDialog::CreateServer {
+            account: viewer,
+            who: name.clone(),
+            universe,
+            game,
+            name: "My server".to_owned(),
+        }));
+    }
     let list = std::mem::take(&mut app.games.private);
     let header = [
         ("    Name", Width::Share(1.4), false),
@@ -1556,6 +1644,7 @@ fn find(app: &mut App, ui: &mut Ui, place: PlaceId) {
 
 /// The content of a dialog of this page. Returns what to do next.
 pub(super) fn dialog(ui: &mut Ui, dialog: &mut GameDialog) -> Option<fn(&mut App)> {
+    let creating = matches!(dialog, GameDialog::CreateServer { .. });
     let mut submit = false;
     let mut entry = |ui: &mut Ui, label: &str, text: &mut String, hint: &str| {
         let edit = egui::TextEdit::singleline(text)
@@ -1585,6 +1674,20 @@ pub(super) fn dialog(ui: &mut Ui, dialog: &mut GameDialog) -> Option<fn(&mut App
             entry(ui, "New name", name, "");
             "Rename"
         }
+        GameDialog::CreateServer {
+            who, game, name, ..
+        } => {
+            widgets::dialog_title(ui, "Create a private server?");
+            widgets::text(ui, &format!("Account: {who}"));
+            widgets::text(ui, &format!("Game: {game}"));
+            widgets::text(ui, "Price: Free (0 Robux)");
+            widgets::hint(
+                ui,
+                "If the game charges for private servers, Roblox refuses. Nothing is paid.",
+            );
+            entry(ui, "Server name", name, "");
+            "Create"
+        }
     };
     let answers = widgets::footer(
         ui,
@@ -1593,7 +1696,8 @@ pub(super) fn dialog(ui: &mut Ui, dialog: &mut GameDialog) -> Option<fn(&mut App
     );
     if answers[0].clicked() {
         Some(|app| app.dialog = None)
-    } else if answers[1].clicked() || submit {
+    // Only the button creates: Enter in the name box does not.
+    } else if answers[1].clicked() || submit && !creating {
         Some(App::submit_favourite)
     } else {
         None

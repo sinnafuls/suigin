@@ -165,6 +165,7 @@ impl From<EngineError> for Refusal {
             EngineError::Launch(LaunchError::AccountExpired) => (S::CONFLICT, "session_expired"),
             EngineError::Launch(LaunchError::AccountModerated) => (S::CONFLICT, "moderated"),
             EngineError::Launch(LaunchError::Unsupported(_)) => (S::CONFLICT, "unsupported"),
+            EngineError::Launch(LaunchError::ExperienceBan(_)) => (S::CONFLICT, "experience_ban"),
             EngineError::Launch(LaunchError::NeedsMultiInstance) => {
                 (S::CONFLICT, "needs_multi_instance")
             }

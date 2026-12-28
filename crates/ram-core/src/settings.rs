@@ -37,6 +37,11 @@ impl Settings {
         self.api.scopes.retain(|s| *s != ApiScope::ReadCookies);
         self.general.auto_refresh_cookies = false;
         self.general.auto_refresh_risk_accepted = false;
+        self.general.remove_finished = false;
+        self.launch.suspend_after_launch = None;
+        // A program named by a file from elsewhere is not one to offer to run.
+        self.launch.multi_instance_helper = None;
+        self.launch.check_experience_ban = false;
         self.regions.enabled = false;
         self.regions.notice_accepted = false;
     }
@@ -103,6 +108,9 @@ pub struct General {
     /// it off. Our own choice: Roblox does not publish a lifetime.
     pub stale_days: Option<u32>,
     pub developer_mode: bool,
+    /// Accounts marked as done are removed once their clients are closed and
+    /// a backup is made. Asked about each time it is turned on.
+    pub remove_finished: bool,
 }
 
 impl Default for General {
@@ -124,6 +132,7 @@ impl Default for General {
             aging_days: Some(20),
             stale_days: Some(30),
             developer_mode: false,
+            remove_finished: false,
         }
     }
 }
@@ -162,7 +171,19 @@ pub struct LaunchSettings {
     pub use_protocol_handler: bool,
     /// The least time between two launches of the same account.
     pub min_launch_gap: Option<Duration>,
+    /// How long a client that was just started is held frozen, at most
+    /// [`LONGEST_SUSPEND`]. Off unless chosen.
+    pub suspend_after_launch: Option<Duration>,
+    /// A multi-instance program of another maker that the user runs. It is
+    /// checked for and started when asked, never otherwise.
+    pub multi_instance_helper: Option<PathBuf>,
+    /// Beta: asks before a launch whether the experience banned the account.
+    pub check_experience_ban: bool,
 }
+
+/// A client has a minute to read its settings file, so it is not held longer
+/// than half of that.
+pub const LONGEST_SUSPEND: Duration = Duration::from_secs(30);
 
 impl Default for LaunchSettings {
     fn default() -> Self {
@@ -181,6 +202,9 @@ impl Default for LaunchSettings {
             shuffle_pages: 5,
             use_protocol_handler: false,
             min_launch_gap: None,
+            suspend_after_launch: None,
+            multi_instance_helper: None,
+            check_experience_ban: false,
         }
     }
 }
@@ -320,6 +344,10 @@ mod tests {
         assert!(!settings.api.enabled);
         assert!(settings.api.scopes.is_empty());
         assert!(!settings.regions.on());
+        assert!(!settings.general.remove_finished);
+        assert!(settings.launch.suspend_after_launch.is_none());
+        assert!(settings.launch.multi_instance_helper.is_none());
+        assert!(!settings.launch.check_experience_ban);
         assert_eq!(settings.regions.lookup_address, "");
     }
 
@@ -330,6 +358,10 @@ mod tests {
         settings.api.scopes = vec![ApiScope::Launch, ApiScope::ReadCookies];
         settings.regions.lookup_address = "https://lookup.example/<ip>".to_owned();
         settings.general.stale_days = None;
+        settings.general.remove_finished = true;
+        settings.launch.suspend_after_launch = Some(Duration::from_secs(10));
+        settings.launch.check_experience_ban = true;
+        settings.launch.multi_instance_helper = Some(PathBuf::from(r"C:\fake\helper.exe"));
         settings.leave_risky_off();
         let once = settings.clone();
         settings.leave_risky_off();

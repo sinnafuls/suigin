@@ -188,6 +188,18 @@ pub enum LaunchError {
     Unsupported(&'static str),
     #[error("only one client can run at a time while multi-instance is off")]
     NeedsMultiInstance,
+    /// One experience's own ban, which says nothing about the account
+    /// elsewhere. Holds the reason its creator gave, maybe empty.
+    #[error("this experience has banned the account{}", given(.0))]
+    ExperienceBan(String),
+}
+
+fn given(reason: &str) -> String {
+    if reason.is_empty() {
+        String::new()
+    } else {
+        format!(" ({reason})")
+    }
 }
 
 impl Explain for LaunchError {
@@ -210,6 +222,7 @@ impl Explain for LaunchError {
             Self::NeedsMultiInstance => {
                 "Launch one account, or turn on multi-instance in the settings."
             }
+            Self::ExperienceBan(_) => "Choose another game for this account.",
         };
         Explanation::new(sentence(self), next_step)
     }

@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use eframe::egui::{self, Sense, Ui, WidgetInfo, accesskit::Role, vec2};
 use ram_core::settings::{Colour, RegionSettings, SingletonMode};
+use ram_engine::Helper;
 use time::OffsetDateTime;
 
 use crate::app::{App, Tab};
@@ -360,6 +361,44 @@ fn multi_instance(app: &mut App, ui: &mut Ui) {
         }
     });
     widgets::hint(ui, "Tools disagree on the name. Try another if one fails.");
+    let (mut choose, mut start, mut remove) = (false, false, false);
+    let program = app.editing.launch.multi_instance_helper.clone();
+    let state = app.engine.helper();
+    section(ui, "Helper program", |ui| {
+        let about = program.as_ref().map_or_else(
+            || "For a multi-instance program of another maker. None chosen.".to_owned(),
+            |path| path.display().to_string(),
+        );
+        setting_row(ui, "Program", &about, |ui, _| {
+            let button = Button::new("Choose\u{2026}").name("Choose the helper program");
+            choose = ui.add(button).clicked();
+            let button = Button::new("Remove").name("Remove the helper program");
+            remove = program.is_some() && ui.add(button).clicked();
+        });
+        if program.is_some() {
+            let about = match state {
+                Some(Helper::Running) => "Running.",
+                Some(Helper::Stopped) => "Not running.",
+                Some(Helper::Missing) => "The file is not there.",
+                None if on => "Not checked yet.",
+                None => "Checked while several clients are allowed.",
+            };
+            setting_row(ui, "State", about, |ui, _| {
+                let stopped = state != Some(Helper::Running);
+                let button = Button::new("Start helper").enabled(on && stopped);
+                start = ui.add(button).clicked();
+            });
+        }
+    });
+    if choose {
+        app.choose_helper();
+    }
+    if remove {
+        app.editing.launch.multi_instance_helper = None;
+    }
+    if start {
+        app.start_helper();
+    }
     section(ui, "Cookie file", |ui| {
         let about = "Meant to avoid error 773 when several accounts teleport.";
         let title = "Hold the client cookie file open";

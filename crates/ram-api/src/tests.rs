@@ -1,7 +1,9 @@
 mod chaos;
 mod common;
+mod experience_ban;
 mod limits;
 mod methods;
+mod private_server_create;
 mod private_servers;
 mod quick_login;
 mod requests;

@@ -48,9 +48,9 @@ or 11 (x64). The programs have no code-signing certificate, so Windows may warn 
 | **Launching** | A queue that spaces out launches, backs off when Roblox limits you, and retries only what failed. |
 | **Watching** | Reads process state and Roblox's own logs to tell joining from in game, disconnected or crashed, relaunches within limits you set, and can close or restart clients that hang, never join, fill the PC's memory or run out of time. |
 | **Sessions** | Start several accounts together, each in its own game, and arrange their windows. |
-| **Schedules** | Work through a list of places, and hand over from one account of a group to the next after some hours. Off by default. |
+| **Schedules** | Work through lists of places, saved as JSON if you like, and hand over from one account of a group to the next after some hours. Off by default. |
 | **Windows** | A grid with a fixed size or gaps, usernames in window titles, global hotkeys, and per-account CPU limits and mute. Off by default. |
-| **Games** | Search games, browse servers, find a player and keep favourites. |
+| **Games** | Search games, browse servers, create a free private server, find a player and keep favourites. |
 | **Server regions** | Name where each listed server is, with an IP lookup service you choose. Off by default. |
 | **Adding accounts** | Sign in on Roblox's page, use Quick Log In, or paste cookies or `username:password` lines. You press Log in. |
 | **Local API** | Control the app from other programs on your PC, or with the `suigin` command. Off by default. |

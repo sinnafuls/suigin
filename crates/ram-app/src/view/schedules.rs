@@ -12,7 +12,7 @@ use ram_engine::EngineError;
 use crate::account_list::group_names;
 use crate::app::App;
 use crate::background::update;
-use crate::dialog::Dialog;
+use crate::dialog::{Dialog, Risk};
 use crate::icons::Icon;
 use crate::launch::game_target;
 use crate::theme;
@@ -85,6 +85,21 @@ pub(crate) fn places_in(text: &str) -> (Vec<JoinTarget>, Option<String>) {
     (places, skipped)
 }
 
+fn skipped_entries(bad: &[usize]) -> Option<String> {
+    let numbers: Vec<_> = bad.iter().take(20).map(ToString::to_string).collect();
+    match bad {
+        [] => None,
+        [one] => Some(format!(
+            "Entry {one} of the file was skipped. It is not a place."
+        )),
+        _ => Some(format!(
+            "Entries of the file skipped: {}. The first: {}.",
+            bad.len(),
+            numbers.join(", ")
+        )),
+    }
+}
+
 fn group_label(group: &str) -> String {
     let name = GroupKey::parse(group).name;
     if name.is_empty() {
@@ -104,6 +119,7 @@ impl App {
         match owner {
             ListOwner::Account(id) => self.name_of(*id),
             ListOwner::Group(group) => format!("Group {}", group_label(group)),
+            ListOwner::Global => "All accounts".to_owned(),
         }
     }
 
@@ -142,6 +158,51 @@ impl App {
                     Err(error) => app.schedule_refused(&error),
                 }
                 app.refetch();
+            })
+        });
+    }
+
+    pub(crate) fn import_places(&mut self, owner: ListOwner) {
+        let Some(pick) = self.services.pick_places.clone() else {
+            return;
+        };
+        let engine = Arc::clone(&self.engine);
+        self.background.read(async move {
+            let picked = tokio::task::spawn_blocking(move || pick()).await;
+            let read = match picked {
+                Ok(Some(file)) => Some(engine.import_places(&owner, &file).await),
+                _ => None,
+            };
+            update(move |app| match read {
+                None => {}
+                Some(Ok(read)) => {
+                    app.schedule.skipped = skipped_entries(&read.bad);
+                    app.info(format!("Places added: {}.", read.added));
+                    app.refetch();
+                }
+                Some(Err(error)) => app.schedule_refused(&error),
+            })
+        });
+    }
+
+    pub(crate) fn export_places(&mut self, owner: ListOwner) {
+        let Some(pick) = self.services.save_places.clone() else {
+            return;
+        };
+        let engine = Arc::clone(&self.engine);
+        self.background.read(async move {
+            let picked = tokio::task::spawn_blocking(move || pick()).await;
+            let written = match picked {
+                Ok(Some(file)) => Some(engine.export_places(&owner, &file).await),
+                _ => None,
+            };
+            update(move |app| match written {
+                None => {}
+                Some(Ok(0)) => app.info("The place list was saved."),
+                Some(Ok(private)) => app.info(format!(
+                    "The place list was saved without its private servers: {private}."
+                )),
+                Some(Err(error)) => app.schedule_refused(&error),
             })
         });
     }
@@ -329,6 +390,7 @@ fn lists(app: &mut App, ui: &mut Ui) {
     let known = |owner: &ListOwner| match owner {
         ListOwner::Account(id) => app.account(*id).is_some(),
         ListOwner::Group(group) => groups.contains(group),
+        ListOwner::Global => !app.accounts.is_empty(),
     };
     if !app.schedule.owner.as_ref().is_some_and(known) {
         let first = match app.shown_in_panel() {
@@ -346,13 +408,19 @@ fn lists(app: &mut App, ui: &mut Ui) {
     let mut chosen = None;
     let mut edit = None;
     let mut start = false;
+    let mut import_from = false;
+    let mut export_to = false;
     section(ui, "Place list", |ui| {
-        setting_row(ui, "List for", "", |ui, _| {
+        let about = match owner {
+            ListOwner::Global => "Used when the account and its group have no list.",
+            _ => "",
+        };
+        setting_row(ui, "List for", about, |ui, _| {
             let current = app.owner_label(&owner);
             widgets::select(ui, "List for", &current, None, |ui| {
                 let groups = groups.iter().cloned().map(ListOwner::Group);
                 let accounts = app.accounts.iter().map(|a| ListOwner::Account(a.id));
-                for other in groups.chain(accounts) {
+                for other in groups.chain(accounts).chain([ListOwner::Global]) {
                     if widgets::menu_item(ui, Item::new(&app.owner_label(&other))).clicked() {
                         chosen = Some(other);
                         ui.close();
@@ -401,6 +469,15 @@ fn lists(app: &mut App, ui: &mut Ui) {
                 edit = Some(Edit::Skip);
             }
             start = ui.add(Button::new("Start").primary()).clicked();
+        });
+        let about = "Private servers are not written to a file.";
+        setting_row(ui, "File", about, |ui, _| {
+            let export = Button::new("Export").name("Export the place list");
+            if ui.add(export.enabled(!list.places.is_empty())).clicked() {
+                export_to = true;
+            }
+            let import = Button::new("Import").name("Import a place list");
+            import_from = ui.add(import).clicked();
         });
         let title = "Start again from the top at the end";
         setting_row(ui, title, "", |ui, _| {
@@ -456,6 +533,12 @@ fn lists(app: &mut App, ui: &mut Ui) {
     if start {
         app.start_list(owner.clone());
     }
+    if import_from {
+        app.import_places(owner.clone());
+    }
+    if export_to {
+        app.export_places(owner.clone());
+    }
     if let Some(edit) = edit {
         let engine = Arc::clone(&app.engine);
         app.change(async move {
@@ -474,6 +557,8 @@ fn finished(app: &mut App, ui: &mut Ui) {
     let done = app.accounts.iter();
     let count = done.filter(|a| a.state.kind == StateKind::Done).count();
     let mut ask = false;
+    let mut auto = app.editing.general.remove_finished;
+    let mut turned = false;
     section(ui, "Finished accounts", |ui| {
         let about = match count {
             0 => "No account is marked as done.".to_owned(),
@@ -484,7 +569,15 @@ fn finished(app: &mut App, ui: &mut Ui) {
             let remove = Button::new("Remove finished accounts\u{2026}").enabled(count > 0);
             ask = ui.add(remove).clicked();
         });
+        let title = "Remove them by itself";
+        let about = "After their clients close and a backup is made.";
+        setting_row(ui, title, about, |ui, _| {
+            turned = switch(ui, &mut auto, title).changed();
+        });
     });
+    if turned {
+        app.toggle_risky(Risk::RemoveFinished, auto);
+    }
     if ask {
         app.ask_remove_finished();
     }

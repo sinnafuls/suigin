@@ -71,6 +71,18 @@ impl ProcessControl for OwnOnly {
     fn close(&self, process: ProcessKey) -> Result<(), WatchError> {
         self.own(process)?.close(process)
     }
+    fn suspend(&self, process: ProcessKey) -> Result<(), WatchError> {
+        self.own(process)?.suspend(process)
+    }
+    fn resume(&self, process: ProcessKey) -> Result<(), WatchError> {
+        self.own(process)?.resume(process)
+    }
+    fn runs(&self, program: &std::path::Path) -> Result<bool, WatchError> {
+        self.0.runs(program)
+    }
+    fn start(&self, _: &std::path::Path) -> Result<(), WatchError> {
+        Err(WatchError::Gone)
+    }
     fn set_priority(&self, process: ProcessKey, to: ProcessPriority) -> Result<(), WatchError> {
         self.own(process)?.set_priority(process, to)
     }

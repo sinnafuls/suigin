@@ -10,6 +10,7 @@ mod clients;
 mod error;
 mod health;
 mod notify;
+mod place_files;
 mod refresh;
 #[cfg(test)]
 mod state_tests;
@@ -42,8 +43,10 @@ use uuid::Uuid;
 
 pub use clients::ClientParts;
 use clients::Clients;
+pub use clients::helper::Helper;
 pub use error::EngineError;
 pub use notify::Notifier;
+pub use place_files::PlacesImported;
 pub use ram_watch::layout::Spread;
 pub use store::Store;
 use store::find_mut;
@@ -363,8 +366,10 @@ impl Engine {
                 data.settings = preview.data.settings;
                 data.settings.leave_risky_off();
             }
-            // A schedule never starts by itself on accounts that just arrived.
+            // A schedule never starts by itself on accounts that just arrived,
+            // and none of them is removed by itself.
             data.schedules.switch_off();
+            data.settings.general.remove_finished = false;
             summary
         })
         .await

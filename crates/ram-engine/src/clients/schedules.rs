@@ -1,7 +1,7 @@
 //! Place lists, the timed switch, the completion webhook and removing finished
 //! accounts. A child of `clients`, which holds the queue and the watcher.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -66,7 +66,7 @@ struct Member {
 }
 
 /// Why nothing was switched.
-enum Held {
+pub(super) enum Held {
     /// Passing: look again at the next scan, and say nothing.
     Wait(&'static str),
     /// Nobody to switch to.
@@ -89,8 +89,10 @@ fn refused(why: &'static str) -> EngineError {
     ApiError::InvalidInput(why).into()
 }
 
-fn members(data: &VaultData, group: &str) -> Vec<Member> {
-    let of_group = data.accounts.iter().filter(|r| r.account.group == group);
+/// The accounts of a group, or all of them.
+fn members(data: &VaultData, group: Option<&str>) -> Vec<Member> {
+    let of_group = data.accounts.iter();
+    let of_group = of_group.filter(|r| group.is_none_or(|g| r.account.group == g));
     of_group
         .map(|r| Member {
             id: r.account.id,
@@ -100,14 +102,19 @@ fn members(data: &VaultData, group: &str) -> Vec<Member> {
         .collect()
 }
 
-/// Where a switch sends the account: its own list, else the group's, else its
-/// saved game, else where the account before it was. `None` when a list that
+/// Where a switch sends the account: its own list, else the group's, else the
+/// one for all accounts, else its saved game, else where the account before it was. `None` when a list that
 /// applies has nothing left, or there is nothing to go by.
-fn target_of(data: &VaultData, id: AccountId, before: Option<&JoinTarget>) -> Option<JoinTarget> {
+pub(crate) fn target_of(
+    data: &VaultData,
+    id: AccountId,
+    before: Option<&JoinTarget>,
+) -> Option<JoinTarget> {
     let account = &store::find(data, id)?.account;
     let owners = [
         ListOwner::Account(id),
         ListOwner::Group(account.group.clone()),
+        ListOwner::Global,
     ];
     let lists = owners.iter().filter_map(|o| data.schedules.list(o));
     let mut lists = lists.filter(|l| !l.places.is_empty());
@@ -173,7 +180,8 @@ impl Engine {
     pub fn list_account(&self, owner: &ListOwner) -> Result<Option<AccountId>, EngineError> {
         let group = match owner {
             ListOwner::Account(id) => return Ok(Some(*id)),
-            ListOwner::Group(group) => group,
+            ListOwner::Group(group) => Some(group.as_str()),
+            ListOwner::Global => None,
         };
         let watch = &self.clients()?.watch;
         let all = self.store.read(|data| members(data, group))?;
@@ -341,7 +349,7 @@ impl Engine {
         let any = !enabled.is_empty();
         for switch in enabled {
             let group = switch.group.as_str();
-            let Ok(all) = self.store.read(|data| members(data, group)) else {
+            let Ok(all) = self.store.read(|data| members(data, Some(group))) else {
                 return;
             };
             let mut run = {
@@ -455,7 +463,7 @@ impl Engine {
 
     /// Closes `from`'s client and queues the next account, but only when that
     /// account can start right away.
-    async fn switch(
+    pub(super) async fn switch(
         self: &Arc<Self>,
         clients: &Clients,
         group: &str,
@@ -473,7 +481,7 @@ impl Engine {
         let stages = clients.queue.stages();
         let now = self.clock.wall().time();
         let candidates = self.store.read(|data| {
-            let all = members(data, group);
+            let all = members(data, Some(group));
             let at = all.iter().position(|m| m.id == from).map_or(0, |at| at + 1);
             let order = all.iter().cycle().skip(at).take(all.len());
             let open = order.filter(|m| m.id != from && m.signed_in && may_switch_to(m.state));
@@ -538,11 +546,42 @@ impl Engine {
         Ok(next)
     }
 
+    pub(super) async fn one_switch(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.scheduled.switching.lock().await
+    }
+
+    /// Whether this process is the one that switches accounts by itself.
+    pub(super) fn acts_by_itself(&self) -> bool {
+        self.scheduled.timed.load(Ordering::SeqCst)
+    }
+
+    /// The group whose enabled switch counts `account`'s turn.
+    pub(super) fn turn_of(&self, account: AccountId) -> Option<String> {
+        let runs = lock(&self.scheduled.runs);
+        let mut runs = runs.iter();
+        runs.find(|(_, run)| run.active == Some(account))
+            .map(|(group, _)| group.clone())
+    }
+
+    /// The account was switched to in its group, and its turn starts.
+    pub(super) async fn took_turn(&self, group: &str, next: AccountId, awake: Duration) {
+        if let Some(run) = lock(&self.scheduled.runs).get_mut(group) {
+            *run = Run {
+                active: Some(next),
+                target: Some(next),
+                seen: awake,
+                ..Run::default()
+            };
+        }
+        self.keep_turn(group, Some(next), Duration::ZERO);
+        self.write_progress().await;
+    }
+
     /// The user's "Switch now". Quiet hours do not stop what the user asks for.
     pub async fn switch_now(self: &Arc<Self>, group: &str) -> Result<AccountId, EngineError> {
         let clients = self.clients()?;
         let _one = self.scheduled.switching.lock().await;
-        let all = self.store.read(|data| members(data, group))?;
+        let all = self.store.read(|data| members(data, Some(group)))?;
         let active = lock(&self.scheduled.runs)
             .get(group)
             .and_then(|run| run.active);
@@ -570,16 +609,7 @@ impl Engine {
             .await
             .map_err(|held| refused(held.why()))?;
         let awake = lock(&clients.watch).awake();
-        if let Some(run) = lock(&self.scheduled.runs).get_mut(group) {
-            *run = Run {
-                active: Some(next),
-                target: Some(next),
-                seen: awake,
-                ..Run::default()
-            };
-        }
-        self.keep_turn(group, Some(next), Duration::ZERO);
-        self.write_progress().await;
+        self.took_turn(group, next, awake).await;
         Ok(next)
     }
 
@@ -587,18 +617,22 @@ impl Engine {
     /// as done are left. Nothing is removed when the backup fails.
     /// Returns the accounts it removed.
     pub async fn remove_finished(&self, ids: &[AccountId]) -> Result<Vec<AccountId>, EngineError> {
-        let done: HashSet<AccountId> = self.store.read(|data| {
-            let done = data.accounts.iter().map(|r| &r.account);
-            let done = done.filter(|a| a.state.kind == StateKind::Done);
-            done.map(|a| a.id).filter(|id| ids.contains(id)).collect()
-        })?;
-        if done.is_empty() {
+        if self.done_of(ids)?.is_empty() {
             return Ok(Vec::new());
         }
         self.store.back_up().await?;
-        let done: Vec<_> = done.into_iter().collect();
+        // Read again: a mark may have been cleared while the backup was made.
+        let done = self.done_of(ids)?;
         self.remove_accounts(&done).await?;
         Ok(done)
+    }
+
+    fn done_of(&self, ids: &[AccountId]) -> Result<Vec<AccountId>, EngineError> {
+        self.store.read(|data| {
+            let done = data.accounts.iter().map(|r| &r.account);
+            let done = done.filter(|a| a.state.kind == StateKind::Done);
+            done.map(|a| a.id).filter(|id| ids.contains(id)).collect()
+        })
     }
 
     // ------------------------------------------------------------- webhooks

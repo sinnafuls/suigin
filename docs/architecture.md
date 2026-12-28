@@ -130,8 +130,29 @@ Constructors the engine and front ends rely on. Errors are the `ram-core` types.
 - The completion webhook takes any `https` address, so `ram-app` resolves the name
   itself, refuses it unless every address is public, connects only to those, and
   uses no proxy and no redirect.
-- Removing finished accounts saves the vault first, so the newest backup holds
-  them, and removes nothing when that fails.
+- Removing finished accounts saves the vault first and reads that backup back, so
+  the newest backup holds them, and removes nothing when that fails.
+- Automatic removal (off by default) runs after the switches of a scan, only in
+  the process that switches by itself: the turn passes on, the clients are
+  closed, nothing is left in the queue, then the backup. A failure keeps the
+  account until the option is turned off and on again. The window deletes the
+  browser profiles (`Engine::take_removed_finished`).
+- A place list is looked for under the account, then its group, then
+  `ListOwner::Global`. A list file (`ram_core::place_file`) only ever adds to a
+  list and never holds private server codes.
+
+## Around a launch
+
+- Suspend after launch (off by default, 30 s at most) suspends once and resumes
+  when the steady time is over, before a close, and when the runtime stops. A
+  suspended client is not sampled as not responding. If Suigin itself is killed
+  in that window, the client stays suspended and has to be closed by hand.
+- The multi-instance helper is another program the user names. It is found by
+  its full path, started only on a press and never closed.
+- The experience ban check (beta, off by default) asks at most once per account
+  in ten minutes and waits out a rate limit. A failed check never stops a
+  launch; a ban fails that launch, which turns a group's switch off. It says
+  nothing about the account elsewhere, so the account is not marked restricted.
 
 ## Server regions and password lines
 

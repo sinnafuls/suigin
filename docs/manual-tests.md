@@ -378,6 +378,45 @@ sign-in.
 3. Pass: Roblox accepts the filled form as if you had typed it.
 4. Close the second window. Pass: the list stops and waits for you.
 
+### 40. A free private server
+
+1. On Games, open a game whose private servers are free, choose your account and
+   the Private servers tab, and press **Create free server**. Pass: the dialog
+   names the account and game and says Free (0 Robux).
+2. Press Create. Pass: one server appears after the reload, with **New code**.
+   Note its price on the website: 0. Note also whether the list itself loads, and
+   if not, whether `/v1/games/{placeId}/private-servers` does.
+3. Try a game that charges. Pass: an error, no Robux spent, and no paid offer.
+
+### 41. Automatic removal of finished accounts
+
+1. With a test account playing, turn on Schedules, **Remove them by itself**,
+   accept the notice and mark the account as done. Pass: its client closes, then
+   the account goes, and Settings, Backups holds a backup that has it.
+
+### 42. Suspend after launch
+
+1. In Settings, Launching, turn on **Suspend a client after launch** with 10
+   seconds and launch. Pass: the window freezes, goes on after 10 seconds and
+   joins; the watcher does not close it.
+2. Try 30 seconds. Note whether Roblox reports an error or ignores the FPS cap.
+3. Close the frozen window by hand. Pass: no error from Suigin.
+
+### 43. Multi-instance helper
+
+1. With multi-instance on, choose your helper under Settings, Multi-instance.
+   Pass: one notice while it is not running, and **Start helper** starts it.
+2. Start the helper yourself from the same file. Pass: it is shown as running.
+   A helper that hands over to another file is shown as not running: note it.
+
+### 44. Experience ban check
+
+1. Turn on **Check for experience bans** and launch an account into a game that
+   banned it. Pass: the launch fails with the creator's reason, and the account
+   is not marked as restricted.
+2. Launch an account with no ban. Pass: it joins as usual. Note the reply fields
+   if a ban is missed.
+
 ## Not ready to run
 
 ### 17. Updates

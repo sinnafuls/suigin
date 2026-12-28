@@ -21,6 +21,8 @@ use crate::users::{Data, HEADSHOT_SIZE, Thumbnail};
 /// Roblox accepts 10, 25, 50 or 100.
 const SERVER_LIMIT: &str = "100";
 const PRIVATE_SERVER_LIMIT: &str = "25";
+/// assumed: the limit of the website's name box
+const LONGEST_SERVER_NAME: usize = 50;
 const THUMBNAIL_BATCH: usize = 100;
 // shortcut: the player finder reads at most 10 pages (1000 servers); upgrade
 // when users report misses in games with more servers than that.
@@ -157,6 +159,28 @@ struct SearchItem {
 struct JoinReply {
     status: Option<Value>,
     join_script: Option<JoinScript>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BanReply {
+    status_data: Option<Value>,
+}
+
+/// Only an object or `true` under `creatorExperienceBan` counts as a ban.
+fn ban_of(data: &Value) -> Option<String> {
+    let ban = data.get("creatorExperienceBan")?;
+    if !(ban.is_object() || ban.as_bool() == Some(true)) {
+        return None;
+    }
+    let reason = ban
+        .get("displayReason")
+        .or_else(|| data.get("displayReason"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    // Text of the experience's creator: one short line of it.
+    let reason = reason.chars().filter(|c| !c.is_control()).take(200);
+    Some(reason.collect::<String>().trim().to_owned())
 }
 
 #[derive(Deserialize)]
@@ -431,6 +455,26 @@ impl GamesApi for RobloxClient {
         }))
     }
 
+    async fn create_private_server(
+        &self,
+        who: &Credential,
+        universe: UniverseId,
+        name: &str,
+    ) -> Result<(), ApiError> {
+        let name = name.trim();
+        if name.is_empty() || name.chars().count() > LONGEST_SERVER_NAME {
+            return Err(ApiError::InvalidInput(
+                "A private server name is 1 to 50 characters.",
+            ));
+        }
+        let call = Call::new(at::PRIVATE_SERVER_CREATE)
+            .id("{universeId}", universe.0)
+            .json(json!({ "name": name, "expectedPrice": 0 }));
+        // The reply is not read: a success status is all that is known of it.
+        self.ok(&mut Actor::of(who), call).await?;
+        Ok(())
+    }
+
     async fn renew_join_code(
         &self,
         who: &Credential,
@@ -477,6 +521,18 @@ impl GamesApi for RobloxClient {
             (Some(status), None) => JoinProbe::Other { status },
             (None, None) => return Err(ApiError::Malformed { what: "join reply" }),
         })
+    }
+
+    async fn experience_ban(
+        &self,
+        who: &Credential,
+        place: PlaceId,
+    ) -> Result<Option<String>, ApiError> {
+        let call = Call::new(at::JOIN_GAME)
+            .json(json!({ "placeId": place.0 }))
+            .agent(at::GAME_JOIN_AGENT);
+        let found: BanReply = self.fetch(&mut Actor::of(who), call, "join reply").await?;
+        Ok(found.status_data.as_ref().and_then(ban_of))
     }
 
     async fn resolve_target(

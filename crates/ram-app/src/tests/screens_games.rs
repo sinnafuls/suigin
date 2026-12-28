@@ -11,6 +11,7 @@ use ram_engine::ClientParts;
 use super::*;
 use crate::view::{GameTab, Page};
 
+mod private_server;
 mod regions;
 mod retry_after;
 

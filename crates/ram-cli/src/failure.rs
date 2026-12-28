@@ -61,6 +61,7 @@ impl From<EngineError> for Failure {
             EngineError::Launch(LaunchError::AccountExpired) => (Exit::Refused, "session_expired"),
             EngineError::Launch(LaunchError::AccountModerated) => (Exit::Refused, "moderated"),
             EngineError::Launch(LaunchError::Unsupported(_)) => (Exit::Refused, "unsupported"),
+            EngineError::Launch(LaunchError::ExperienceBan(_)) => (Exit::Refused, "experience_ban"),
             EngineError::Launch(LaunchError::NeedsMultiInstance) => {
                 (Exit::Refused, "needs_multi_instance")
             }

@@ -109,6 +109,10 @@ pub(crate) struct Services {
     pub copy: Option<CopySecret>,
     /// Chooses a client settings file. Blocks until the user is done.
     pub pick_file: Option<PickFile>,
+    /// Chooses a place list to read, and where to write one. Both block.
+    pub pick_places: Option<PickFile>,
+    pub save_places: Option<PickFile>,
+    pub pick_helper: Option<PickFile>,
     pub data_folder: Option<PathBuf>,
     /// Start the program again after it closed.
     pub restart: Arc<AtomicBool>,
@@ -201,6 +205,24 @@ impl App {
                 .set_title("Choose a client settings file")
                 .add_filter("Client settings", &["json"])
                 .pick_file()
+        }));
+        let places = |title: &str| {
+            rfd::FileDialog::new()
+                .set_title(title)
+                .add_filter("Place list", &["json"])
+        };
+        self.services.pick_helper = Some(Arc::new(|| {
+            rfd::FileDialog::new()
+                .set_title("Choose the multi-instance helper program")
+                .add_filter("Programs", &["exe"])
+                .pick_file()
+        }));
+        self.services.pick_places =
+            Some(Arc::new(move || places("Choose a place list").pick_file()));
+        self.services.save_places = Some(Arc::new(move || {
+            places("Save the place list")
+                .set_file_name("places.json")
+                .save_file()
         }));
     }
 
@@ -658,6 +680,32 @@ impl App {
                         "Check the address and your internet connection.",
                     ));
                 }
+            })
+        });
+    }
+
+    pub(crate) fn choose_helper(&mut self) {
+        let Some(pick) = self.services.pick_helper.clone() else {
+            return;
+        };
+        self.background.read(async move {
+            let picked = tokio::task::spawn_blocking(move || pick()).await;
+            apply(move |app| {
+                if let Ok(Some(path)) = picked {
+                    app.editing.launch.multi_instance_helper = Some(path);
+                    app.commit_settings();
+                }
+            })
+        });
+    }
+
+    pub(crate) fn start_helper(&mut self) {
+        let engine = Arc::clone(&self.engine);
+        self.background.write(async move {
+            let started = engine.start_helper().await;
+            crate::background::update(move |app| match started {
+                Ok(()) => app.info("The helper program is running."),
+                Err(error) => app.report(&error),
             })
         });
     }

@@ -125,6 +125,7 @@ pub(crate) enum Risk {
     ReadCookies,
     AutoRefresh,
     Regions,
+    RemoveFinished,
 }
 
 impl Risk {
@@ -136,6 +137,7 @@ impl Risk {
             Self::ReadCookies => "Let the local API read cookies?",
             Self::AutoRefresh => "Renew old sign-ins by itself?",
             Self::Regions => "Show where servers are?",
+            Self::RemoveFinished => "Remove finished accounts by itself?",
         }
     }
 
@@ -192,6 +194,15 @@ impl Risk {
                     "The IP address of each game server is sent to the lookup service you \
                      enter. No cookie or account data is sent, but the service sees your IP \
                      address.",
+                ],
+            ),
+            Self::RemoveFinished => (
+                "An account marked as done, including those marked already, is removed from \
+                 Suigin after its client is closed. A backup is made and read back first. You \
+                 are not asked again for each account.",
+                &[
+                    "Backups still contain the removed accounts until they rotate out.",
+                    "Their browser profiles are deleted and cannot be brought back.",
                 ],
             ),
             Self::ReadCookies => (
