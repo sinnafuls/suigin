@@ -28,7 +28,8 @@ pub struct Change {
 }
 
 /// Changes what differs. The values before are written to `record` first. A
-/// record that is there already is kept, as it holds the older values.
+/// value that is no longer what Suigin set was chosen by somebody since, and is
+/// the one to put back; the others keep the value recorded first.
 pub fn never_notify(policy: &dyn Policy, record: &Path) -> io::Result<usize> {
     let mut changes: Vec<Change> = read_record(record)?;
     let mut wanted = Vec::new();
@@ -37,11 +38,12 @@ pub fn never_notify(policy: &dyn Policy, record: &Path) -> io::Result<usize> {
         if before == Some(value) {
             continue;
         }
-        if !changes.iter().any(|change| change.name == name) {
-            changes.push(Change {
+        match changes.iter_mut().find(|change| change.name == name) {
+            Some(change) => change.before = before,
+            None => changes.push(Change {
                 name: name.to_owned(),
                 before,
-            });
+            }),
         }
         wanted.push((name, value));
     }

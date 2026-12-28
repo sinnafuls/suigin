@@ -11,7 +11,7 @@ works without them.
 ## The command channel
 
 Set it up on **Settings > Remote**: the server's address, a transport, a token (16 to 512 printable characters, kept
-encrypted with your accounts), then "Accept remote commands" behind its notice. The notice is accepted for that one
+encrypted with your accounts and only ever sent to the address that was in the field when you saved it), then "Accept remote commands" behind its notice. The notice is accepted for that one
 address; changing the address turns the channel off, and accepting it for another address starts with no permissions.
 Writing scripts, reading cookies and power each have a notice of their own. Imported settings and restored backups arrive with it off.
 It runs only while the app is open.
@@ -49,26 +49,26 @@ is ignored even after a restart. If that file cannot be read or written, no comm
 | Action | Needs | Payload, and what it does |
 |---|---|---|
 | `get_accounts` | the channel | Names, user ids, groups, saved places and state. No cookies, descriptions or custom fields. |
-| `get_settings` | the channel | Settings without stored secrets; lookup and loader addresses blanked. |
+| `get_settings` | the channel | Only `launch_delay_seconds`, `shuffle_server`, `hide_usernames`, `toast`, `notify_on_disconnect`, `notify_on_session_expired`, `multi_instance` and `script_hosts` (how many). No paths, addresses or other settings. |
 | `get_status`, `get_instances` | the channel | Counts; running clients. |
-| `cancel_power` | the channel | `shutdown /a`. |
-| `get_cookies` | Read cookies | `user_ids`, 1 to 25, never "all". Each account is logged before its cookie is given. |
+| `cancel_power` | the channel | `shutdown /a`, only while a `restart_pc` or `shutdown_pc` of this run of the app is still counting down; otherwise `ignored`. |
+| `get_cookies` | Read cookies | `user_ids`, 1 to 25 per command, never "all". There is no rate limit, so repeated commands can read every account. Each account is logged before its cookie is given; the window shows a notice and **Settings > Remote** lists the latest reads. |
 | `post_cookies` | Manage | `{"cookies": [..]}`, 1 to 25. Adds accounts or renews their cookie. |
 | `delete_cookie` | Manage | `user_ids`. Makes a backup, then removes those accounts. |
 | `clear_restricted_cookies` | Manage | Makes a backup, then removes accounts Roblox has moderated. |
 | `refresh_sessions` | Manage | Checks `user_ids`, or all accounts. |
 | `quit_roblox` | Manage | Cancels queued launches and closes every client. |
 | `switch_account` | Manage | `{"group": "name"}` switches that group now, or `{"session": "uuid"}` starts a session. |
-| `post_settings` | Settings | Only `launch_delay_seconds`, `shuffle_server`, `hide_usernames`, `toast`, `notify_on_disconnect`, `notify_on_session_expired`. Any other field refuses the whole command. |
-| `post_scripts` | Scripts | `{"name", "content"}`; the whole message is at most 256 KiB. Writes `suigin-remote-<name>.lua` into the auto-execute folders of the script hosts you approved. `name` is letters, digits, `-`, `_`. |
+| `post_settings` | Settings | Only `launch_delay_seconds`, `shuffle_server`, `hide_usernames`, `toast`, `notify_on_disconnect`, `notify_on_session_expired`. Any other field refuses the whole command. A delay is held between 1 and 3600 s. |
+| `post_scripts` | Scripts | `{"name", "content"}`; `content` is at most 64 KiB. Writes `suigin-remote-<name>.lua` into the auto-execute folders of the script hosts you approved. `name` is letters, digits, `-`, `_`. A folder that fails does not stop the others; the command then answers `failed` and says in how many it was done. |
 | `delete_script` | Scripts | `{"name"}`. Removes that file; no other file can be named. |
 | `restart_pc`, `shutdown_pc` | Power | `shutdown.exe /r` or `/s` with `/t 60 /f`. The window shows a notice with a cancel button. |
 
 A command runs at most once: if its result cannot be delivered, it is not run again.
 
-Turning a permission or the channel off counts from the next command. Scripts already written stay until deleted or
-until the host's approval is removed. Removing a script host's approval also removes
-its `suigin-remote-` scripts.
+Turning a permission or the channel off counts from the next command. Turning off "Write scripts" or the channel, or
+changing the server's address, also removes every `suigin-remote-` script from the approved folders, as does removing a
+script host's approval. One that cannot be removed is said, and tried again while the app runs.
 
 ### Logs
 
@@ -95,7 +95,8 @@ suigin-service uac-never-notify | uac-restore
 - The program is copied to `%ProgramFiles%\Suigin Service`, with its settings and a random 32-byte token that only
   SYSTEM and administrators can read. The log is `%ProgramData%\suigin\service.log`: fixed sentences only, at most
   1 MiB plus one `.old`.
-- The service starts with Windows and restarts after a failure (5 s, 30 s, 120 s).
+- The service starts with Windows and restarts after a failure (5 s, 30 s, 120 s). A missing app only makes `start-app`
+  fail; while something else holds the pipe's name, the service waits and tries again every 30 s.
 - It starts only the `suigin-app.exe` that was beside it at install, by its full path, after checking that no link leads
   elsewhere. It starts it with the signed-in user's own rights, never its own, and only if that user is the installer.
   Starts are at least 3 s apart. No command carries a path.
@@ -119,7 +120,8 @@ suigin-service uac-never-notify | uac-restore
 > not need this. Use it only on a machine you can afford to lose.
 
 The values before are saved first. `uac-restore`, and `uninstall`, put back each one that still holds what Suigin set;
-a value changed since is left alone.
+a value changed since is left alone. Running `uac-never-notify` again after such a change records the new value as
+the one to put back.
 
 ## Not built
 

@@ -450,6 +450,8 @@ pub struct AppSecrets {
     pub proxies: Option<SecretString>,
     /// Signs this PC in to the remote command server.
     pub companion_token: Option<SecretString>,
+    /// The only address that token is sent to: the one it was saved for.
+    pub companion_endpoint: Option<String>,
 }
 
 /// Which image-captcha provider, if any, the user configured. Keys live in

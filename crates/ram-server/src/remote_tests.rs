@@ -1,5 +1,6 @@
 use ram_core::VaultError;
 use ram_core::mock::{MemoryVault, MockApi};
+use ram_core::scripts::{HostKind, ScriptHost};
 use ram_core::settings::RemoteSettings;
 use ram_core::traits::{ImportPreview, LegacyImporter, VaultKey};
 use ram_engine::Store;
@@ -31,6 +32,8 @@ struct Rig {
     engine: Arc<Engine>,
     handler: RemoteHandler,
     power: Arc<FakePower>,
+    pending: PendingPower,
+    heard: Arc<Mutex<Vec<Heard>>>,
     folder: tempfile::TempDir,
     next: Mutex<u32>,
 }
@@ -62,19 +65,45 @@ impl Rig {
         engine.set_settings(settings).await.unwrap();
         let folder = tempfile::tempdir().unwrap();
         let power = Arc::new(FakePower::default());
-        let handler = Self::handler(&engine, &power, folder.path());
+        let pending = PendingPower::default();
+        let heard = Arc::default();
+        let handler = Self::handler(&engine, &power, &pending, &heard, folder.path());
         Self {
             engine,
             handler,
             power,
+            pending,
+            heard,
             folder,
             next: Mutex::new(0),
         }
     }
 
-    fn handler(engine: &Arc<Engine>, power: &Arc<FakePower>, folder: &Path) -> RemoteHandler {
-        let folder = folder.to_owned();
-        RemoteHandler::new(engine.clone(), power.clone(), folder, Box::new(|_| {}))
+    fn handler(
+        engine: &Arc<Engine>,
+        power: &Arc<FakePower>,
+        pending: &PendingPower,
+        heard: &Arc<Mutex<Vec<Heard>>>,
+        folder: &Path,
+    ) -> RemoteHandler {
+        let heard = Arc::clone(heard);
+        RemoteHandler::new(
+            engine.clone(),
+            power.clone(),
+            pending.clone(),
+            folder.to_owned(),
+            Box::new(move |what| heard.lock().unwrap().push(what)),
+        )
+    }
+
+    fn restart(&mut self) {
+        self.handler = Self::handler(
+            &self.engine,
+            &self.power,
+            &self.pending,
+            &self.heard,
+            self.folder.path(),
+        );
     }
 
     async fn send(&self, id: &str, action: &str, payload: Value, users: &[u64]) -> Reply {
@@ -131,6 +160,8 @@ async fn cookies_are_given_only_with_their_own_scope_and_named_accounts() {
     assert_eq!(log.lines().count(), 1);
     assert!(!log.contains("FAKE-COOKIE"));
     assert!(!rig.log("remote-audit.log").contains("FAKE-COOKIE"));
+    // Said once, for the one command that was answered.
+    assert_eq!(*rig.heard.lock().unwrap(), [Heard::Cookies(1)]);
 }
 
 #[tokio::test]
@@ -149,13 +180,13 @@ async fn a_command_id_runs_once_even_after_a_restart() {
     assert_eq!(first.status, Status::Ok);
     let again = rig.send("x", "restart_pc", Value::Null, &[]).await;
     assert_eq!(again.status, Status::Ignored);
-    rig.handler = Rig::handler(&rig.engine, &rig.power, rig.folder.path());
+    rig.restart();
     let after = rig.send("x", "shutdown_pc", Value::Null, &[]).await;
     assert_eq!(after.status, Status::Ignored);
     assert_eq!(*rig.power.0.lock().unwrap(), [PowerAction::Restart]);
 
     fs::write(rig.folder.path().join("remote-seen.json"), "broken").unwrap();
-    rig.handler = Rig::handler(&rig.engine, &rig.power, rig.folder.path());
+    rig.restart();
     let unsure = rig.send("y", "restart_pc", Value::Null, &[]).await;
     assert_eq!(unsure.status, Status::Failed);
 }
@@ -170,9 +201,126 @@ async fn power_commands_need_their_setting() {
         );
     }
     assert!(rig.power.0.lock().unwrap().is_empty());
-    let cancel = rig.ask("cancel_power", Value::Null, &[]).await;
-    assert_eq!(cancel.status, Status::Ok);
-    assert_eq!(*rig.power.0.lock().unwrap(), [PowerAction::Cancel]);
+}
+
+#[tokio::test]
+async fn only_a_shutdown_asked_from_here_is_cancelled() {
+    let rig = Rig::new(&[], true).await;
+    let cancel = || rig.ask("cancel_power", Value::Null, &[]);
+    assert_eq!(cancel().await.status, Status::Ignored);
+    assert!(rig.power.0.lock().unwrap().is_empty());
+
+    rig.ask("restart_pc", Value::Null, &[]).await;
+    assert_eq!(cancel().await.status, Status::Ok);
+    assert_eq!(cancel().await.status, Status::Ignored);
+    let ran = [PowerAction::Restart, PowerAction::Cancel];
+    assert_eq!(*rig.power.0.lock().unwrap(), ran);
+
+    // Its delay is over.
+    rig.ask("shutdown_pc", Value::Null, &[]).await;
+    *rig.pending.lock().unwrap() = Some(Instant::now());
+    assert_eq!(cancel().await.status, Status::Ignored);
+    assert_eq!(rig.power.0.lock().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn told_settings_hold_no_path_or_user_name() {
+    let rig = Rig::new(&[], false).await;
+    let home = std::path::PathBuf::from(r"C:\Users\FAKE-USER");
+    let host = ScriptHost {
+        kind: HostKind::Custom,
+        root: home.join("host"),
+        autoexec: vec![home.join("host").join("autoexec")],
+        workspace: Some(home.join("host").join("workspace")),
+        exe: Some(home.join("host.exe")),
+    };
+    rig.engine
+        .change_settings(|s| {
+            s.scripts.hosts.push(host.clone());
+            s.scripts.retired.push(host.clone());
+            s.launch.custom_client_settings = Some(home.join("client.json"));
+            s.launch.multi_instance_helper = Some(home.join("helper.exe"));
+            s.api.port = 4321;
+        })
+        .await
+        .unwrap();
+    let told = rig.ask("get_settings", Value::Null, &[]).await;
+    let text = told.detail.to_string();
+    for private in ["FAKE-USER", "Users", "4321", "remote.example", "api"] {
+        assert!(!text.contains(private), "{private}: {text}");
+    }
+    assert_eq!(told.detail["script_hosts"], 1);
+}
+
+#[tokio::test]
+async fn a_folder_that_fails_does_not_keep_a_script_in_the_others() {
+    let rig = Rig::new(&[RemoteScope::Scripts], false).await;
+    let root = tempfile::tempdir().unwrap();
+    let gone = root.path().join("gone");
+    let there = root.path().join("autoexec");
+    fs::create_dir(&there).unwrap();
+    let host = ScriptHost {
+        kind: HostKind::Custom,
+        root: root.path().to_owned(),
+        autoexec: vec![gone, there.clone()],
+        workspace: None,
+        exe: None,
+    };
+    rig.engine
+        .change_settings(|s| s.scripts.hosts.push(host))
+        .await
+        .unwrap();
+    let written = there.join("suigin-remote-a.lua");
+    for (action, payload, is_there) in [
+        ("post_scripts", json!({ "name": "a", "content": "x" }), true),
+        ("delete_script", json!({ "name": "a" }), false),
+    ] {
+        let reply = rig.ask(action, payload, &[]).await;
+        assert_eq!(reply.status, Status::Failed, "{action}");
+        assert!(
+            reply.detail.to_string().contains("1 of 2"),
+            "{}",
+            reply.detail
+        );
+        assert_eq!(written.exists(), is_there, "{action}");
+    }
+}
+
+#[tokio::test]
+async fn remote_scripts_go_with_their_permission() {
+    for change in [
+        |s: &mut Settings| s.remote.scopes.clear(),
+        |s: &mut Settings| s.remote.enabled = false,
+        |s: &mut Settings| s.remote.endpoint = "https://elsewhere.example".to_owned(),
+    ] {
+        let rig = Rig::new(&[RemoteScope::Scripts], false).await;
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("autoexec");
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("mine.lua"), "kept").unwrap();
+        fs::write(folder.join("suigin-heartbeat.lua"), "kept").unwrap();
+        let host = ScriptHost {
+            kind: HostKind::Custom,
+            root: root.path().to_owned(),
+            autoexec: vec![folder.clone(), root.path().join("gone")],
+            workspace: None,
+            exe: None,
+        };
+        rig.engine
+            .change_settings(|s| s.scripts.hosts.push(host))
+            .await
+            .unwrap();
+        let script = json!({ "name": "a", "content": "x" });
+        rig.ask("post_scripts", script, &[]).await;
+        let written = folder.join("suigin-remote-a.lua");
+        assert!(written.exists());
+        let mut settings = rig.engine.settings().unwrap();
+        change(&mut settings);
+        rig.engine.set_settings(settings).await.unwrap();
+        assert!(!written.exists());
+        assert!(folder.join("mine.lua").exists());
+        assert!(folder.join("suigin-heartbeat.lua").exists());
+    }
 }
 
 #[test]
@@ -198,6 +346,12 @@ async fn a_remote_change_of_settings_cannot_turn_anything_risky_on() {
         assert_eq!(reply.status, Status::Failed, "{risky}");
         assert_eq!(rig.engine.settings().unwrap(), before, "{risky}");
     }
+    let none = json!({ "launch_delay_seconds": 0 });
+    rig.ask("post_settings", none, &[]).await;
+    assert_eq!(
+        rig.engine.settings().unwrap().launch.delay,
+        Duration::from_secs(1)
+    );
     let harmless = json!({ "hide_usernames": true, "launch_delay_seconds": 20 });
     assert_eq!(
         rig.ask("post_settings", harmless, &[]).await.status,

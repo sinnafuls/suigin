@@ -4,11 +4,13 @@
 //! once. A command id is written to disk before its command runs, so that no
 //! restart of the app or the PC runs it twice.
 
+use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Write};
+use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use ram_companion::Handler;
@@ -21,6 +23,7 @@ use serde_json::{Value, json};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
+use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
 use zeroize::Zeroizing;
 
 use crate::view::AccountView;
@@ -64,13 +67,35 @@ fn arguments(action: PowerAction) -> Vec<String> {
     }
 }
 
+/// Asked of Windows rather than the environment, which a user can set.
+fn system_directory() -> io::Result<PathBuf> {
+    let mut wide = [0u16; 260];
+    // SAFETY: the buffer holds as many units as are said.
+    #[allow(unsafe_code)]
+    let length = unsafe { GetSystemDirectoryW(wide.as_mut_ptr(), wide.len() as u32) } as usize;
+    if length == 0 || length >= wide.len() {
+        return Err(io::ErrorKind::NotFound.into());
+    }
+    Ok(OsString::from_wide(&wide[..length]).into())
+}
+
+/// When the restart or shutdown asked from here happens, while one is pending.
+pub type PendingPower = Arc<Mutex<Option<Instant>>>;
+
+/// What the window should hear of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Heard {
+    Power(PowerAction),
+    /// Cookies of this many accounts were given to the server.
+    Cookies(usize),
+}
+
 /// `shutdown.exe` of this Windows.
 pub struct WindowsPower;
 
 impl Power for WindowsPower {
     fn run(&self, action: PowerAction) -> io::Result<()> {
-        let root = std::env::var_os("SystemRoot").ok_or(io::ErrorKind::NotFound)?;
-        let exe = Path::new(&root).join("System32").join("shutdown.exe");
+        let exe = system_directory()?.join("shutdown.exe");
         let status = std::process::Command::new(exe)
             .args(arguments(action))
             .status()?;
@@ -134,7 +159,7 @@ const ACTIONS: [(&str, Action, Needs); 17] = {
         ("switch_account", A::Switch, Scope(S::Manage)),
         ("restart_pc", A::Power(PowerAction::Restart), Needs::Power),
         ("shutdown_pc", A::Power(PowerAction::ShutDown), Needs::Power),
-        // Stopping one is always allowed.
+        // Stopping the one asked from here is always allowed.
         ("cancel_power", A::Power(PowerAction::Cancel), Nothing),
     ]
 };
@@ -160,7 +185,8 @@ impl Patch {
             }
         }
         let delay = self.launch_delay_seconds;
-        let delay = delay.map(|s| Duration::from_secs(s.min(3600)));
+        // No shorter than the settings page allows.
+        let delay = delay.map(|s| Duration::from_secs(s.clamp(1, 3600)));
         set(&mut settings.launch.delay, delay);
         set(&mut settings.launch.shuffle_server, self.shuffle_server);
         set(&mut settings.general.hide_usernames, self.hide_usernames);
@@ -176,18 +202,20 @@ impl Patch {
     }
 }
 
-/// The settings as they may be told: addresses that can hold a key are left out.
-fn redacted(mut settings: Settings) -> Result<Value, Failure> {
-    settings.regions.lookup_address.clear();
-    for loader in [
-        &mut settings.scripts.tracker,
-        &mut settings.scripts.game_change,
-    ] {
-        loader.url.clear();
-        loader.accepted_url = None;
-    }
-    settings.scripts.tracker_id.clear();
-    serde_json::to_value(settings).map_err(|_| "The settings could not be written.".into())
+/// What of the settings may be told: what `post_settings` can change and a
+/// count or two. A field is added here by name or it is not sent, so that no
+/// path, address or user name ever is.
+fn told_settings(settings: &Settings) -> Value {
+    json!({
+        "launch_delay_seconds": settings.launch.delay.as_secs(),
+        "shuffle_server": settings.launch.shuffle_server,
+        "hide_usernames": settings.general.hide_usernames,
+        "toast": settings.notifications.toast,
+        "notify_on_disconnect": settings.notifications.on_disconnect,
+        "notify_on_session_expired": settings.notifications.on_session_expired,
+        "multi_instance": settings.launch.multi_instance,
+        "script_hosts": settings.scripts.hosts.len(),
+    })
 }
 
 #[derive(Debug)]
@@ -231,11 +259,12 @@ fn payload<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, Failure> {
 }
 
 /// Done, and what it was told to report.
-pub type Told = Box<dyn Fn(PowerAction) + Send + Sync>;
+pub type Told = Box<dyn Fn(Heard) + Send + Sync>;
 
 pub struct RemoteHandler {
     engine: Arc<Engine>,
     power: Arc<dyn Power>,
+    pending: PendingPower,
     /// Where `remote-seen.json` and the two logs are.
     folder: PathBuf,
     seen: Mutex<Option<Seen>>,
@@ -263,11 +292,19 @@ fn now() -> String {
 }
 
 impl RemoteHandler {
-    /// `folder` is where the logs go. `told` hears of power commands.
-    pub fn new(engine: Arc<Engine>, power: Arc<dyn Power>, folder: PathBuf, told: Told) -> Self {
+    /// `folder` is where the logs go. `told` hears of power commands and of
+    /// cookies given. Whoever else cancels a shutdown clears `pending`.
+    pub fn new(
+        engine: Arc<Engine>,
+        power: Arc<dyn Power>,
+        pending: PendingPower,
+        folder: PathBuf,
+        told: Told,
+    ) -> Self {
         Self {
             engine,
             power,
+            pending,
             folder,
             seen: Mutex::new(None),
             told,
@@ -334,7 +371,7 @@ impl RemoteHandler {
                 let views: Result<Vec<Value>, serde_json::Error> = views.collect();
                 Value::from(views.map_err(|_| "The accounts could not be written.")?)
             }
-            Action::Settings => redacted(engine.settings()?)?,
+            Action::Settings => told_settings(&engine.settings()?),
             Action::Status => serde_json::to_value(engine.status()?)
                 .map_err(|_| "The status could not be written.")?,
             Action::Instances => serde_json::to_value(engine.instances()?)
@@ -368,7 +405,13 @@ impl RemoteHandler {
                 if write != content.is_some() {
                     return Err("The payload is not right for this action.".into());
                 }
-                json!({ "folders": engine.remote_script(name, content).await? })
+                let change = engine.remote_script(name, content).await?;
+                if let Some(why) = change.why {
+                    let all = change.done + change.failed;
+                    let done = change.done;
+                    return Err(Failure(format!("Done in {done} of {all} folders. {why}")));
+                }
+                json!({ "folders": change.done })
             }
             Action::RemoveAccounts => {
                 let ids: Vec<_> = self
@@ -432,10 +475,16 @@ impl RemoteHandler {
                 self.power
                     .run(action)
                     .map_err(|_| "Windows did not take the power command.")?;
-                (self.told)(action);
+                let delay = Duration::from_secs(POWER_DELAY_SECONDS.into());
+                *self.pending() = (action != PowerAction::Cancel).then(|| Instant::now() + delay);
+                (self.told)(Heard::Power(action));
                 json!({ "delay_seconds": POWER_DELAY_SECONDS })
             }
         })
+    }
+
+    fn pending(&self) -> std::sync::MutexGuard<'_, Option<Instant>> {
+        self.pending.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Each account is recorded before its cookie is given; no record, no
@@ -459,6 +508,7 @@ impl RemoteHandler {
                 Zeroizing::new(self.engine.reveal_cookie(account.id)?.expose().clone());
             given.push(json!({ "user_id": account.user_id.0, "cookie": *cookie }));
         }
+        (self.told)(Heard::Cookies(given.len()));
         Ok(Value::from(given))
     }
 
@@ -491,6 +541,13 @@ impl RemoteHandler {
         };
         if !allowed {
             return failed(name, "This PC does not allow that action.");
+        }
+        // `shutdown /a` would also stop a shutdown that is none of our business.
+        if matches!(action, Action::Power(PowerAction::Cancel))
+            && self.pending().is_none_or(|at| at <= Instant::now())
+        {
+            let why = "No restart or shutdown asked from here is pending.";
+            return (name, Status::Ignored, why.into());
         }
         match self.run(action, command).await {
             Ok(detail) => (name, Status::Ok, detail),

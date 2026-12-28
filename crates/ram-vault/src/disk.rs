@@ -28,6 +28,7 @@ struct DataOut<'a> {
     status_report_url: Option<&'a str>,
     proxies: Option<&'a str>,
     companion_token: Option<&'a str>,
+    companion_endpoint: Option<&'a str>,
     schedules: &'a Schedules,
 }
 
@@ -68,6 +69,8 @@ struct DataIn {
     proxies: Option<SecretString>,
     #[serde(default, deserialize_with = "secret")]
     companion_token: Option<SecretString>,
+    #[serde(default)]
+    companion_endpoint: Option<String>,
     #[serde(default)]
     schedules: Schedules,
 }
@@ -127,6 +130,7 @@ pub(crate) fn encode(data: &VaultData) -> Result<Zeroizing<Vec<u8>>, VaultError>
         status_report_url: exposed(&data.secrets.status_report_url),
         proxies: exposed(&data.secrets.proxies),
         companion_token: exposed(&data.secrets.companion_token),
+        companion_endpoint: data.secrets.companion_endpoint.as_deref(),
         schedules: &data.schedules,
     };
     let fail = |_| VaultError::Corrupt("the data could not be serialised");
@@ -169,6 +173,7 @@ pub(crate) fn decode(plain: &[u8]) -> Result<VaultData, VaultError> {
             status_report_url: data.status_report_url,
             proxies: data.proxies,
             companion_token: data.companion_token,
+            companion_endpoint: data.companion_endpoint,
         },
         schedules: data.schedules,
     })

@@ -4,7 +4,7 @@
 use std::os::windows::io::AsRawHandle;
 use std::time::Duration;
 
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeServer, PipeMode, ServerOptions};
 use tokio::sync::watch;
 use zeroize::Zeroizing;
@@ -33,12 +33,50 @@ pub(crate) fn listen(name: &str, access: &str) -> Result<NamedPipeServer, String
         .map_err(|error| format!("The pipe could not be made: {error}"))
 }
 
-/// One line of at most `LARGEST` bytes.
-async fn line(from: impl tokio::io::AsyncRead + Unpin) -> std::io::Result<Zeroizing<Vec<u8>>> {
-    let mut bytes = Zeroizing::new(Vec::with_capacity(LARGEST + 1));
-    BufReader::new(from.take(LARGEST as u64 + 1))
-        .read_until(b'\n', &mut bytes)
-        .await?;
+/// [`listen`], tried again after `pause` while the name is taken: whoever holds
+/// it must not be able to end the service. `None` when told to stop.
+pub(crate) async fn listen_when_free(
+    name: &str,
+    access: &str,
+    pause: Duration,
+    stop: &mut watch::Receiver<bool>,
+    taken: impl FnOnce(),
+) -> Option<NamedPipeServer> {
+    let mut taken = Some(taken);
+    while !*stop.borrow_and_update() {
+        if let Ok(server) = listen(name, access) {
+            return Some(server);
+        }
+        if let Some(say) = taken.take() {
+            say();
+        }
+        tokio::select! {
+            () = tokio::time::sleep(pause) => {}
+            changed = stop.changed() => if changed.is_err() {
+                return None;
+            },
+        }
+    }
+    None
+}
+
+/// One line of at most `LARGEST` bytes. Read straight into the buffer that is
+/// wiped, as it can hold the token.
+async fn line(mut from: impl tokio::io::AsyncRead + Unpin) -> std::io::Result<Zeroizing<Vec<u8>>> {
+    let mut bytes = Zeroizing::new(vec![0; LARGEST + 1]);
+    let mut held = 0;
+    while held < bytes.len() {
+        let read = from.read(&mut bytes[held..]).await?;
+        if read == 0 {
+            break;
+        }
+        let end = bytes[held..held + read].iter().position(|&b| b == b'\n');
+        held += end.map_or(read, |at| at + 1);
+        if end.is_some() {
+            break;
+        }
+    }
+    bytes.truncate(held);
     Ok(bytes)
 }
 

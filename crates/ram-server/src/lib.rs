@@ -27,7 +27,9 @@ use tokio::net::TcpListener;
 use tokio::sync::{Semaphore, watch};
 use tokio::task::JoinHandle;
 
-pub use remote::{POWER_DELAY_SECONDS, Power, PowerAction, RemoteHandler, Told, WindowsPower};
+pub use remote::{
+    Heard, POWER_DELAY_SECONDS, PendingPower, Power, PowerAction, RemoteHandler, Told, WindowsPower,
+};
 pub use view::{AccountView, LaunchSpec, SessionEntryView, SessionView, TargetView};
 
 /// How to run the server.

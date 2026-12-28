@@ -26,6 +26,7 @@ use windows_sys::Win32::System::Services::{
 use super::security::{check_private, wide};
 use super::session::ConsoleApp;
 use super::{Folders, pipe};
+use crate::config::Config;
 use crate::protocol::{Gate, TOKEN_BYTES};
 use crate::{SERVICE_NAME, config, log};
 
@@ -286,6 +287,20 @@ unsafe extern "system" fn control(code: u32, _: u32, _: *mut c_void, _: *mut c_v
     }
 }
 
+/// How long before a taken pipe name is tried again.
+const PIPE_PAUSE: Duration = Duration::from_secs(30);
+
+/// What the install left. The app is not looked at here: it is checked on each
+/// start, so that one that is missing does not stop the service.
+fn installed(folders: &Folders) -> Result<(Config, Vec<u8>), &'static str> {
+    let config = config::read(&folders.config()).map_err(|_| "the settings cannot be read")?;
+    let token = std::fs::read(folders.token()).map_err(|_| "the token cannot be read")?;
+    if token.len() != TOKEN_BYTES {
+        return Err("the token has the wrong size");
+    }
+    Ok((config, token))
+}
+
 /// Serves the pipe until told to stop.
 fn work() -> Result<(), &'static str> {
     let folders = Folders::find().map_err(|_| "the folders are unknown")?;
@@ -295,30 +310,28 @@ fn work() -> Result<(), &'static str> {
         // There is nowhere else to say that the log cannot be written.
         let _ = log::line(&folders.log(), words);
     };
-    let config = config::read(&folders.config()).map_err(|_| "the settings cannot be read")?;
-    config::check(&config.app).map_err(|_| "the app did not pass its check")?;
-    let token = std::fs::read(folders.token()).map_err(|_| "the token cannot be read")?;
-    if token.len() != TOKEN_BYTES {
-        return Err("the token has the wrong size");
-    }
+    let (config, token) = installed(&folders)?;
     let mut gate = Gate::new(token.into());
     let app = ConsoleApp(config);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|_| "no background thread")?;
-    let stop = STOP.get_or_init(|| watch::Sender::new(false)).subscribe();
+    let mut stop = STOP.get_or_init(|| watch::Sender::new(false)).subscribe();
     runtime.block_on(async {
-        let server =
-            pipe::listen(pipe::NAME, pipe::ACCESS).map_err(|_| "the pipe could not be made")?;
         report(SERVICE_RUNNING, NO_ERROR);
         note("the service started");
-        pipe::serve(server, stop, |bytes| {
-            let (answer, words) = gate.handle(bytes, Instant::now(), &app);
-            note(words);
-            answer
-        })
-        .await;
+        let taken = || note("the pipe could not be made; trying again");
+        let server =
+            pipe::listen_when_free(pipe::NAME, pipe::ACCESS, PIPE_PAUSE, &mut stop, taken).await;
+        if let Some(server) = server {
+            pipe::serve(server, stop, |bytes| {
+                let (answer, words) = gate.handle(bytes, Instant::now(), &app);
+                note(words);
+                answer
+            })
+            .await;
+        }
         note("the service stopped");
         Ok(())
     })
@@ -369,3 +382,7 @@ pub(crate) fn run() -> Result<(), String> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "service_tests.rs"]
+mod tests;

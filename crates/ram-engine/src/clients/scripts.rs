@@ -14,6 +14,7 @@ use ram_core::scripts::{
     AccountScripts, Heartbeat, HostControl, HostKind, STALE_AFTER, ScriptHost, ScriptSettings,
     ScriptStatus, StatsRead,
 };
+use ram_core::settings::RemoteScope;
 use ram_core::{AccountId, ApiError, Event, SecretString, Severity, StateKind, UserId, WatchError};
 use ram_watch::workspace;
 use time::OffsetDateTime;
@@ -287,6 +288,8 @@ impl Engine {
             settings.hosts.iter().flat_map(folders_of).collect();
         folders.extend(approved.iter().cloned());
         folders.extend(settings.retired.iter().flat_map(folders_of));
+        // What a server wrote stays only while it may still write.
+        let remote = self.settings()?.remote.allows(RemoteScope::Scripts);
         let for_disk = settings.clone();
         let keep = approved.clone();
         let clear = saved.is_ok();
@@ -306,7 +309,10 @@ impl Engine {
                         continue;
                     }
                 }
-                let synced = workspace::sync(&pair.0, &pair.1, wanted);
+                let mut synced = workspace::sync(&pair.0, &pair.1, wanted);
+                if wanted.is_some() && !remote {
+                    synced.extend(workspace::clear_remote(&pair.0, &pair.1));
+                }
                 // A script that could not be removed is tried again.
                 if wanted.is_none() && !synced.is_empty() {
                     left.insert(pair);

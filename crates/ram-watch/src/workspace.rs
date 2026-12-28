@@ -295,6 +295,21 @@ fn remove_remote(folder: &Path) -> Vec<SyncedFile> {
         .collect()
 }
 
+/// Removes what remote commands wrote in one approved folder, and returns what
+/// is still there. A folder that is gone holds nothing.
+pub fn clear_remote(root: &Path, folder: &Path) -> Vec<SyncedFile> {
+    if matches!(folder.try_exists(), Ok(false)) {
+        return Vec::new();
+    }
+    if !inside(root, folder) {
+        return vec![SyncedFile {
+            path: folder.to_owned(),
+            problem: Some("It is gone, or a link now leads out of the approved folder.".to_owned()),
+        }];
+    }
+    remove_remote(folder)
+}
+
 /// Brings Suigin's scripts in one approved folder in line with the settings.
 /// With `settings` as `None`, all of them are removed.
 pub fn sync(root: &Path, folder: &Path, settings: Option<&ScriptSettings>) -> Vec<SyncedFile> {

@@ -2,13 +2,13 @@
 //! program with administrator rights when the user asks.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 
 use ram_companion::{ChannelError, Server, State};
 use ram_core::Explain;
 use ram_core::settings::{RemoteSettings, RemoteTransport};
 use ram_engine::Engine;
-use ram_server::{PowerAction, RemoteHandler, WindowsPower};
+use ram_server::{Heard, PendingPower, PowerAction, RemoteHandler, WindowsPower};
 use tokio::sync::watch;
 
 /// Where to connect. The number changes with a new token or to try again.
@@ -21,12 +21,15 @@ pub(crate) enum Report {
     /// Why it could not be started.
     Failed(String),
     Power(PowerAction),
+    /// Cookies of this many accounts were given to the server.
+    CookiesRead(usize),
 }
 
 /// Dropping it closes the connection.
 pub(crate) struct Channel {
     wanted: watch::Sender<Wanted>,
     attempt: u32,
+    pending: PendingPower,
 }
 
 impl Channel {
@@ -37,8 +40,18 @@ impl Channel {
         report: impl Fn(Report) + Clone + Send + Sync + 'static,
     ) -> Self {
         let (wanted, watched) = watch::channel(None);
-        runtime.spawn(serve(engine, logs, watched, report));
-        Self { wanted, attempt: 0 }
+        let pending = PendingPower::default();
+        runtime.spawn(serve(engine, logs, pending.clone(), watched, report));
+        Self {
+            wanted,
+            attempt: 0,
+            pending,
+        }
+    }
+
+    /// The window cancelled the restart or shutdown itself.
+    pub fn power_cancelled(&self) {
+        *self.pending.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
     /// Starts, moves or stops. Nothing happens if nothing changes.
@@ -59,6 +72,7 @@ impl Channel {
 async fn serve(
     engine: Arc<Engine>,
     logs: PathBuf,
+    pending: PendingPower,
     mut wanted: watch::Receiver<Wanted>,
     report: impl Fn(Report) + Clone + Send + Sync + 'static,
 ) {
@@ -66,8 +80,14 @@ async fn serve(
     let handler = RemoteHandler::new(
         Arc::clone(&engine),
         Arc::new(WindowsPower),
+        pending,
         logs,
-        Box::new(move |action| told(Report::Power(action))),
+        Box::new(move |heard| {
+            told(match heard {
+                Heard::Power(action) => Report::Power(action),
+                Heard::Cookies(accounts) => Report::CookiesRead(accounts),
+            });
+        }),
     );
     loop {
         let next = wanted.borrow_and_update().clone();
@@ -78,10 +98,10 @@ async fn serve(
             }
             continue;
         };
-        let server = match engine.remote_token() {
+        let server = match engine.remote_token(&endpoint) {
             Ok(Some(token)) => Server::new(&endpoint, transport, token, env!("CARGO_PKG_VERSION"))
                 .map_err(str::to_owned),
-            Ok(None) => Err("Save a token first.".to_owned()),
+            Ok(None) => Err("Save a token for this address first.".to_owned()),
             Err(error) => Err(error.explain().message),
         };
         let connection = async {

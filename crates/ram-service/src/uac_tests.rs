@@ -59,6 +59,20 @@ fn a_value_changed_since_is_left_alone() {
 }
 
 #[test]
+fn what_an_administrator_chose_since_is_what_comes_back() {
+    let folder = tempfile::tempdir().unwrap();
+    let record = folder.path().join("uac.json");
+    let name = "ConsentPromptBehaviorAdmin";
+    let policy = fake(&[(name, 5), ("EnableLUA", 1), ("PromptOnSecureDesktop", 1)]);
+    never_notify(&policy, &record).unwrap();
+    policy.write(name, Some(2)).unwrap();
+    never_notify(&policy, &record).unwrap();
+    restore(&policy, &record).unwrap();
+    assert_eq!(policy.read(name).unwrap(), Some(2));
+    assert_eq!(policy.read("PromptOnSecureDesktop").unwrap(), Some(1));
+}
+
+#[test]
 fn nothing_changes_when_the_values_before_cannot_be_kept() {
     let folder = tempfile::tempdir().unwrap();
     let policy = fake(&[("ConsentPromptBehaviorAdmin", 5)]);

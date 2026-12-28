@@ -192,7 +192,8 @@ fn send(action: Action) -> Result<String, String> {
         |_| "The token cannot be read. Run this as administrator, with the service installed.",
     )?);
     let request = Request {
-        token: hex(&token).to_string(),
+        // Moved, not copied; `Request` wipes it.
+        token: std::mem::take(&mut *hex(&token)),
         command_id: uuid::Uuid::new_v4().to_string(),
         action,
     };

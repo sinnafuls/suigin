@@ -9,7 +9,8 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 
 - **Settings > Remote**, off by default: let a server you run send commands to the app over HTTP long-poll, a
   WebSocket or Socket.IO, with separate permissions for managing, settings, scripts, cookies and restarting the PC.
-  See [docs/remote.md](docs/remote.md). Tried against mock servers only.
+  The token is sent only to the address it was saved for, scripts the server wrote are removed with its permission,
+  and every cookie it reads is shown. See [docs/remote.md](docs/remote.md). Tried against mock servers only.
 - `suigin-service.exe`, an optional Windows service an administrator installs to start and stop the app, with an
   opt-in that sets UAC to never notify and puts it back.
 - **From a file…** in the cookie dialog: choose a text file of cookies to read into the field, as if pasted.

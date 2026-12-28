@@ -31,7 +31,7 @@ use std::sync::{Arc, OnceLock, Weak};
 use ram_core::clock::{Clock, SystemClock};
 use ram_core::quick_login::{DeviceInfo, LoginOffer, OfferStatus, PendingApproval, QuickLoginCode};
 use ram_core::roblox::{NewLogin, User};
-use ram_core::settings::{FavouriteGame, RecentGame, Session, Settings};
+use ram_core::settings::{FavouriteGame, RecentGame, RemoteScope, Session, Settings};
 use ram_core::traits::{Backup, ImportPreview, LegacyImporter, RobloxApi, VaultData, VaultKey};
 use ram_core::{
     Account, AccountId, AccountRecord, AccountState, ApiError, Event, Explain, Proof, RedactedBody,
@@ -52,6 +52,7 @@ pub use error::EngineError;
 pub use notify::Notifier;
 pub use place_files::PlacesImported;
 pub use ram_watch::layout::Spread;
+pub use remote::ScriptChange;
 pub use store::Store;
 use store::find_mut;
 const EVENT_BUFFER: usize = 1024;
@@ -704,16 +705,26 @@ impl Engine {
     }
 
     pub async fn set_settings(&self, settings: Settings) -> Result<(), EngineError> {
-        self.change(|data| {
-            // Script hosts are approved and removed by their own calls only,
-            // so that a save made meanwhile cannot undo or add one.
-            let hosts = std::mem::take(&mut data.settings.scripts.hosts);
-            let retired = std::mem::take(&mut data.settings.scripts.retired);
-            data.settings = settings;
-            data.settings.scripts.hosts = hosts;
-            data.settings.scripts.retired = retired;
-        })
-        .await
+        let before = self.settings()?.remote;
+        // What a server wrote goes with its permission, or with the server.
+        let taken_back = before.allows(RemoteScope::Scripts)
+            && (!settings.remote.allows(RemoteScope::Scripts)
+                || settings.remote.endpoint != before.endpoint);
+        let saved = self
+            .change(|data| {
+                // Script hosts are approved and removed by their own calls only,
+                // so that a save made meanwhile cannot undo or add one.
+                let hosts = std::mem::take(&mut data.settings.scripts.hosts);
+                let retired = std::mem::take(&mut data.settings.scripts.retired);
+                data.settings = settings;
+                data.settings.scripts.hosts = hosts;
+                data.settings.scripts.retired = retired;
+            })
+            .await;
+        if taken_back {
+            self.clear_remote_scripts().await;
+        }
+        saved
     }
 
     pub fn sessions(&self) -> Result<Vec<Session>, EngineError> {

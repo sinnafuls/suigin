@@ -40,6 +40,32 @@ async fn one_request_gets_one_answer_and_a_second_holder_is_refused() {
     serving.await.unwrap();
 }
 
+#[tokio::test]
+async fn a_taken_name_is_waited_out() {
+    let name = format!(r"\\.\pipe\SuiginTest-{}", uuid::Uuid::new_v4());
+    let user = crate::win::security::current_user().unwrap();
+    let access = format!("D:P(A;;GA;;;{user})");
+    let holder = listen(&name, &access).unwrap();
+    let (stop, mut stopping) = watch::channel(false);
+    let pause = Duration::from_millis(10);
+    let mut said = false;
+    let freed = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        drop(holder);
+    };
+    let waiting = listen_when_free(&name, &access, pause, &mut stopping, || said = true);
+    let (server, ()) = tokio::join!(waiting, freed);
+    assert!(server.is_some() && said);
+    // Still taken, by the one just made, and then told to stop.
+    let told = async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        stop.send(true).unwrap();
+    };
+    let waiting = listen_when_free(&name, &access, pause, &mut stopping, || {});
+    let (none, ()) = tokio::join!(waiting, told);
+    assert!(none.is_none());
+}
+
 /// Windows accepts each access list as written. Applying the file ones needs
 /// an administrator, so that is a manual test.
 #[test]

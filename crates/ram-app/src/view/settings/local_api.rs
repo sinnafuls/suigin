@@ -8,7 +8,7 @@ use super::{error, risky, when};
 use crate::app::App;
 use crate::dialog::Risk;
 use crate::icons::Icon;
-use crate::services::ApiStatus;
+use crate::services::{ApiStatus, CookieRead};
 use crate::widgets::{self, Button, Tone, section, setting_row, switch};
 
 const SCOPES: [(ApiScope, &str); 6] = [
@@ -69,7 +69,8 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
             });
         }
     });
-    cookie_log(app, ui);
+    let reads = app.services.page.cookie_reads.as_deref();
+    cookie_log(app, ui, "Cookie access log", reads);
 }
 
 fn status(app: &mut App, ui: &mut Ui) {
@@ -126,13 +127,13 @@ fn token(app: &mut App, ui: &mut Ui) {
     });
 }
 
-fn cookie_log(app: &mut App, ui: &mut Ui) {
-    section(ui, "Cookie access log", |ui| {
+pub(super) fn cookie_log(app: &App, ui: &mut Ui, title: &str, reads: Option<&[CookieRead]>) {
+    section(ui, title, |ui| {
         egui::Frame::new().inner_margin(12).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
-            match &app.services.page.cookie_reads {
+            match reads {
                 None => widgets::working(ui, "Reading the log\u{2026}"),
-                Some(reads) if reads.is_empty() => {
+                Some([]) => {
                     widgets::hint(ui, "Nothing has asked for a cookie.");
                 }
                 Some(reads) => {

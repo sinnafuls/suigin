@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use ram_core::remote::{Seen, Status, usable_id};
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 /// The largest request or answer.
 pub const LARGEST: usize = 4096;
@@ -30,6 +30,12 @@ pub struct Request {
     pub token: String,
     pub command_id: String,
     pub action: Action,
+}
+
+impl Drop for Request {
+    fn drop(&mut self) {
+        self.token.zeroize();
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,9 +101,8 @@ impl Gate {
                 "a malformed request was refused",
             );
         };
-        let token = Zeroizing::new(request.token);
         // Nothing else about the request is looked at first.
-        if !self.knows(&token) {
+        if !self.knows(&request.token) {
             return (
                 answer(Status::Failed, "refused"),
                 "an unknown token was refused",

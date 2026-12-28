@@ -7,10 +7,12 @@ use eframe::egui::{self, Ui, WidgetInfo, accesskit::Role};
 use ram_core::settings::{RemoteScope, RemoteTransport};
 use ram_service::ServiceState;
 
+use super::local_api::cookie_log;
 use super::{risky, wide_field};
 use crate::app::App;
 use crate::background::update as apply;
 use crate::dialog::{Risk, SecretInput};
+use crate::services::CookieRead;
 use crate::view::forget;
 use crate::widgets::{self, Button, section, setting_row, switch};
 
@@ -20,6 +22,8 @@ pub(crate) struct State {
     /// The token being typed.
     token: SecretInput,
     pub has_token: bool,
+    /// `None` while the log is read.
+    pub cookie_reads: Option<Vec<CookieRead>>,
     /// How the connection is doing.
     pub status: Option<String>,
     /// `None` until Windows was asked.
@@ -30,6 +34,7 @@ impl State {
     pub fn leave(&mut self) {
         self.token.clear();
         self.service = None;
+        self.cookie_reads = None;
     }
 }
 
@@ -170,6 +175,8 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
             risky(app, ui, Risk::RemotePower, allowed, title, about);
         });
     });
+    let reads = app.services.page.remote.cookie_reads.as_deref();
+    cookie_log(app, ui, "Cookies read by the server", reads);
     service(app, ui);
 }
 
@@ -180,7 +187,7 @@ fn token(app: &mut App, ui: &mut Ui) {
         if saved {
             "A token is saved."
         } else {
-            "No token saved."
+            "No token saved for this address."
         },
     );
     let typed = &mut app.services.page.remote.token;
@@ -194,7 +201,7 @@ fn token(app: &mut App, ui: &mut Ui) {
         // Undo would bring a cleared token back.
         forget(ui.ctx(), id);
     }
-    let usable = typed.0.len() >= 16;
+    let usable = typed.0.len() >= 16 && !app.editing.remote.endpoint.is_empty();
     let (save, remove) = ui
         .horizontal(|ui| {
             let button = Button::new("Save").name("Save the remote token");
@@ -211,7 +218,8 @@ fn token(app: &mut App, ui: &mut Ui) {
         return;
     };
     let engine = Arc::clone(&app.engine);
-    app.change(async move { engine.set_remote_token(new).await });
+    let endpoint = app.editing.remote.endpoint.clone();
+    app.change(async move { engine.set_remote_token(new, &endpoint).await });
     if let Some(channel) = &mut app.services.remote {
         channel.renew();
     }

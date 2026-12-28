@@ -249,6 +249,16 @@ impl App {
                 self.services.page.remote.status = state.map(remote::words);
             }
             remote::Report::Failed(why) => self.services.page.remote.status = Some(why),
+            remote::Report::CookiesRead(accounts) => {
+                let text = explanation(
+                    &format!("A remote command read the cookies of {accounts} account(s)."),
+                    "See Settings, Remote. Turn off Read cookies there if you did not expect it.",
+                );
+                self.act_notice(Severity::Warning, text, None);
+                if self.settings_tab == Tab::Remote {
+                    self.load_remote_cookie_reads();
+                }
+            }
             remote::Report::Power(ram_server::PowerAction::Cancel) => {
                 self.notices
                     .retain(|n| n.action != Some(NoticeAction::CancelPower));
@@ -271,7 +281,11 @@ impl App {
 
     pub(crate) fn cancel_power(&mut self) {
         use ram_server::{Power, PowerAction, WindowsPower};
-        if WindowsPower.run(PowerAction::Cancel).is_err() {
+        if WindowsPower.run(PowerAction::Cancel).is_ok() {
+            if let Some(remote) = &self.services.remote {
+                remote.power_cancelled();
+            }
+        } else {
             self.warn(
                 "The restart or shutdown could not be cancelled.".to_owned(),
                 "Run shutdown /a in a terminal now.",
@@ -304,7 +318,9 @@ impl App {
             let settings = &self.settings.api;
             api.set(settings.enabled.then_some(settings.port));
         }
-        self.services.page.remote.has_token = matches!(self.engine.remote_token(), Ok(Some(_)));
+        let endpoint = &self.settings.remote.endpoint;
+        self.services.page.remote.has_token =
+            matches!(self.engine.remote_token(endpoint), Ok(Some(_)));
         if let Some(remote) = &self.services.remote {
             remote.set(&self.settings.remote);
         }
@@ -598,21 +614,35 @@ impl App {
         }
         if self.settings_tab == Tab::Remote {
             self.load_service_state();
+            self.load_remote_cookie_reads();
         }
     }
 
     fn load_cookie_reads(&mut self) {
+        self.load_reads("api-audit.log", |app, reads| {
+            app.services.page.cookie_reads = Some(reads);
+        });
+    }
+
+    fn load_remote_cookie_reads(&mut self) {
+        self.load_reads("remote-cookie-audit.log", |app, reads| {
+            app.services.page.remote.cookie_reads = Some(reads);
+        });
+    }
+
+    /// Reads the newest entries of a cookie log and hands them to `keep`.
+    fn load_reads(&mut self, name: &str, keep: fn(&mut App, Vec<CookieRead>)) {
         let Some(folder) = &self.services.data_folder else {
-            self.services.page.cookie_reads = Some(Vec::new());
+            keep(self, Vec::new());
             return;
         };
-        let log = folder.join("logs").join("api-audit.log");
+        let log = folder.join("logs").join(name);
         self.background.read(async move {
             let read = tokio::task::spawn_blocking(move || api::cookie_reads(&log, 20)).await;
             apply(move |app| match read {
-                Ok(Ok(reads)) => app.services.page.cookie_reads = Some(reads),
+                Ok(Ok(reads)) => keep(app, reads),
                 Ok(Err(error)) => {
-                    app.services.page.cookie_reads = Some(Vec::new());
+                    keep(app, Vec::new());
                     app.warn(
                         format!("The cookie access log could not be read: {error}."),
                         "Check that you can read Suigin's log folder.",
