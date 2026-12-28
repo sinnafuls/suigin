@@ -4,6 +4,7 @@ pub mod ages;
 mod hosts;
 pub mod layout;
 pub mod logs;
+mod memory;
 mod patterns;
 mod processes;
 pub mod relaunch;
@@ -13,6 +14,7 @@ mod win;
 pub mod workspace;
 
 pub use hosts::WindowsHosts;
+pub use memory::WindowsMemoryScanner;
 pub use processes::WindowsProcesses;
 pub use tuning::WindowsTuning;
 

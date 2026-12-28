@@ -3,9 +3,12 @@
 use std::time::Duration;
 
 use eframe::egui::{self, Ui};
+use ram_core::memory::{MAX_MESSAGE_CHARS, MAX_MESSAGES, MIN_MESSAGE_CHARS};
+use ram_core::settings::MemoryScanSettings;
 
-use super::{flag, optional, seconds};
+use super::{flag, optional, risky, seconds};
 use crate::app::App;
+use crate::dialog::Risk;
 use crate::widgets::{self, section, setting_row, switch};
 
 pub(super) fn show(app: &mut App, ui: &mut Ui) {
@@ -153,6 +156,47 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
         );
         setting_row(ui, "Look at clients every", "", |ui, label| {
             seconds(ui, label, &mut watch.scan_interval, 1..=60);
+        });
+    });
+    memory(app, ui);
+}
+
+/// The opt-in look into the memory of clients.
+fn memory(app: &mut App, ui: &mut Ui) {
+    let on = app.editing.memory.on();
+    section(ui, "Messages in client memory", |ui| {
+        let about = if on {
+            "On. A client that shows a ban or security check message is closed."
+        } else {
+            "Off. No client memory is read."
+        };
+        let title = "Look for messages in clients";
+        risky(app, ui, Risk::MemoryScan, on, title, about);
+        ui.add_enabled_ui(on, |ui| {
+            let how = &mut app.editing.memory;
+            setting_row(ui, "Look every", "", |ui, label| {
+                let shortest = MemoryScanSettings::SHORTEST_INTERVAL.as_secs();
+                seconds(ui, label, &mut how.interval, shortest..=600);
+            });
+            egui::Frame::new().inner_margin(12).show(ui, |ui| {
+                let mut text = how.messages.join("\n");
+                let edit = egui::TextEdit::multiline(&mut text)
+                    .desired_rows(2)
+                    // Less the margins of the field.
+                    .desired_width(ui.available_width() - 18.0);
+                let name = "Also close on these messages, one per line";
+                if widgets::labelled(ui, name, edit).changed() {
+                    let lines = text.split('\n').take(MAX_MESSAGES);
+                    how.messages = lines
+                        .map(|line| line.chars().take(MAX_MESSAGE_CHARS).collect())
+                        .collect();
+                }
+                let words = format!(
+                    "Exact text, {MIN_MESSAGE_CHARS} to {MAX_MESSAGE_CHARS} characters, \
+                     at most {MAX_MESSAGES}."
+                );
+                widgets::hint(ui, &words);
+            });
         });
     });
 }

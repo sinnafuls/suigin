@@ -80,6 +80,7 @@ pub(crate) struct PageState {
     pub has_webhook: bool,
     pub webhook_error: Option<Explanation>,
     pub captcha: crate::view::settings::captcha::Typed,
+    pub proxies: crate::view::settings::proxies::Typed,
     /// `None` while the log is read.
     pub cookie_reads: Option<Vec<CookieRead>>,
     /// `None` until the About page has asked.

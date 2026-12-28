@@ -259,7 +259,8 @@ impl Engine {
             }
             Err(error) => return Err(error),
         };
-        let NewLogin { user, cookie } = match self.api.validate(&who.cookie).await {
+        let answer = self.validate_session(id, &who.cookie).await?;
+        let NewLogin { user, cookie } = match answer {
             Ok(login) => login,
             // Says nothing, and the account is asked about again.
             Err(error @ ApiError::RateLimited { .. }) => return Err(error.into()),

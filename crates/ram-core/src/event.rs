@@ -7,6 +7,7 @@ use time::OffsetDateTime;
 use crate::account::AccountId;
 use crate::error::Explanation;
 use crate::instance::{InstanceSnapshot, ProcessKey, RelaunchStatus};
+use crate::memory::Marker;
 use crate::roblox::Presence;
 use crate::state::AccountState;
 
@@ -113,6 +114,11 @@ pub enum Event {
     CheckProgress {
         done: usize,
         total: usize,
+    },
+    /// A client's memory held a marker and it was closed. Never the text.
+    MemoryMarker {
+        account: AccountId,
+        marker: Marker,
     },
     Notice {
         severity: Severity,

@@ -19,6 +19,7 @@ mod challenges;
 mod chaos;
 mod finished;
 mod helper;
+mod memory;
 mod place_files;
 mod schedules;
 mod servers;

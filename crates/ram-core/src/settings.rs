@@ -27,6 +27,8 @@ pub struct Settings {
     pub regions: RegionSettings,
     pub scripts: ScriptSettings,
     pub captcha: CaptchaSettings,
+    pub memory: MemoryScanSettings,
+    pub proxies: ProxySettings,
 }
 
 impl Settings {
@@ -53,6 +55,75 @@ impl Settings {
         self.captcha.third_party = false;
         self.captcha.third_party_notice_accepted = false;
         self.captcha.in_app = false;
+        self.memory.enabled = false;
+        self.memory.notice_accepted = false;
+        self.proxies.enabled = false;
+        self.proxies.notice_accepted = false;
+        self.proxies.allow_direct_fallback = false;
+    }
+}
+
+/// Reading the memory of clients for a few exact messages. Off until the
+/// notice is accepted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MemoryScanSettings {
+    pub enabled: bool,
+    /// Set when the user accepted the notice. Required for the above.
+    pub notice_accepted: bool,
+    /// Between two scans of the same client.
+    pub interval: Duration,
+    /// The user's own error messages, see [`crate::memory::usable_messages`].
+    pub messages: Vec<String>,
+}
+
+impl MemoryScanSettings {
+    pub const SHORTEST_INTERVAL: Duration = Duration::from_secs(5);
+
+    pub fn on(&self) -> bool {
+        self.enabled && self.notice_accepted
+    }
+}
+
+impl Default for MemoryScanSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            notice_accepted: false,
+            interval: Duration::from_secs(12),
+            messages: Vec::new(),
+        }
+    }
+}
+
+/// Which proxy a session check goes through.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProxyMode {
+    /// Each check takes the next one.
+    #[default]
+    RoundRobin,
+    Random,
+    /// An account keeps its proxy while the app runs.
+    Sticky,
+}
+
+/// Proxies for session checks only. The list is in [`AppSecrets`]. Off until
+/// the notice is accepted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProxySettings {
+    pub enabled: bool,
+    /// Set when the user accepted the notice. Required for the above.
+    pub notice_accepted: bool,
+    pub mode: ProxyMode,
+    /// Ask Roblox directly when no proxy can be reached.
+    pub allow_direct_fallback: bool,
+}
+
+impl ProxySettings {
+    pub fn on(&self) -> bool {
+        self.enabled && self.notice_accepted
     }
 }
 
@@ -316,6 +387,8 @@ pub struct AppSecrets {
     pub third_party_solver_url: Option<SecretString>,
     pub third_party_solver_token: Option<SecretString>,
     pub status_report_url: Option<SecretString>,
+    /// One proxy per line, see [`crate::proxy::parse_list`].
+    pub proxies: Option<SecretString>,
 }
 
 /// Which image-captcha provider, if any, the user configured. Keys live in
@@ -447,6 +520,11 @@ mod tests {
         settings.captcha.third_party = true;
         settings.captcha.third_party_notice_accepted = true;
         settings.captcha.in_app = true;
+        settings.memory.enabled = true;
+        settings.memory.notice_accepted = true;
+        settings.proxies.enabled = true;
+        settings.proxies.notice_accepted = true;
+        settings.proxies.allow_direct_fallback = true;
         settings.leave_risky_off();
         let once = settings.clone();
         settings.leave_risky_off();

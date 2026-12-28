@@ -9,9 +9,11 @@ pub mod error;
 pub mod event;
 pub mod goals;
 pub mod instance;
+pub mod memory;
 #[cfg(any(test, feature = "mock"))]
 pub mod mock;
 pub mod place_file;
+pub mod proxy;
 pub mod quick_login;
 pub mod roblox;
 pub mod schedule;

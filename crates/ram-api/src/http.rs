@@ -10,6 +10,7 @@ use base64::engine::general_purpose::STANDARD;
 use ram_core::account::{AccountId, Credential};
 use ram_core::challenge::{Challenge, ChallengePass};
 use ram_core::error::{ApiError, NetworkFailure};
+use ram_core::proxy::MAX_PROXIES;
 use ram_core::secret::{RedactedBody, SecretString};
 use ram_core::traits::CookieSink;
 use reqwest::header::{self, HeaderMap, HeaderValue};
@@ -41,6 +42,9 @@ pub struct RobloxClient {
     csrf: Mutex<HashMap<(Option<AccountId>, Host), SecretString>>,
     /// Seconds Roblox's clock is ahead of this PC's, from the last reply.
     ahead: AtomicI64,
+    timeout: Duration,
+    /// A client for each proxy address used so far.
+    proxied: Mutex<Vec<(SecretString, reqwest::Client)>>,
 }
 
 /// Who a request is made as. A rotated cookie replaces `cookie`, so that later
@@ -51,6 +55,8 @@ pub(crate) struct Actor {
     /// Cookies this one replaced: they were sent, so errors must not show them.
     replaced: Vec<SecretString>,
     pub rotated: bool,
+    /// Asks through this client, which has a proxy, instead of the usual one.
+    pub via: Option<reqwest::Client>,
 }
 
 impl Actor {
@@ -60,6 +66,7 @@ impl Actor {
             cookie: None,
             replaced: Vec::new(),
             rotated: false,
+            via: None,
         }
     }
 
@@ -212,7 +219,42 @@ impl Reply {
     }
 }
 
+/// How long a proxy gets to connect.
+const PROXY_CONNECT: Duration = Duration::from_secs(10);
+
+/// No cookie jar, no automatic redirects and no automatic retries: each of
+/// those could send a cookie or repeat a write behind our back.
+fn builder(timeout: Duration) -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .user_agent(concat!("suigin/", env!("CARGO_PKG_VERSION")))
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .referer(false)
+        .timeout(timeout)
+}
+
 impl RobloxClient {
+    /// The client that goes through `proxy`, made once. The error of a failed
+    /// one is dropped: it could quote the address.
+    pub(crate) fn through(&self, proxy: &SecretString) -> Option<reqwest::Client> {
+        let mut made = self.proxied.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, client)) = made.iter().find(|(url, _)| url.expose() == proxy.expose()) {
+            return Some(client.clone());
+        }
+        let through = reqwest::Proxy::all(proxy.expose().as_str()).ok()?;
+        let client = builder(self.timeout)
+            .proxy(through)
+            .connect_timeout(PROXY_CONNECT.min(self.timeout))
+            .build()
+            .ok()?;
+        // Old entries are of lists that were replaced.
+        if made.len() >= MAX_PROXIES {
+            made.clear();
+        }
+        made.push((proxy.clone(), client.clone()));
+        Some(client)
+    }
+
     pub fn new(endpoints: Endpoints, sink: Arc<dyn CookieSink>) -> Result<Self, ApiError> {
         Self::with_timeout(endpoints, sink, TIMEOUT)
     }
@@ -227,14 +269,7 @@ impl RobloxClient {
         {
             return Err(ApiError::InvalidInput("The server address is not a URL."));
         }
-        // No cookie jar, no automatic redirects and no automatic retries: each
-        // of those could send a cookie or repeat a write behind our back.
-        let mut builder = reqwest::Client::builder()
-            .user_agent(concat!("suigin/", env!("CARGO_PKG_VERSION")))
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
-            .referer(false)
-            .timeout(timeout);
+        let mut builder = builder(timeout);
         if endpoints.test_server().is_some() {
             builder = builder.no_proxy();
         }
@@ -246,6 +281,8 @@ impl RobloxClient {
             sink,
             csrf: Mutex::default(),
             ahead: AtomicI64::new(0),
+            timeout,
+            proxied: Mutex::default(),
         })
     }
 
@@ -363,7 +400,8 @@ impl RobloxClient {
     ) -> Result<Reply, ApiError> {
         let method = call.route.method.clone();
         let path = call.route.path;
-        let mut request = self.http.request(method.clone(), url.clone());
+        let http = actor.via.as_ref().unwrap_or(&self.http);
+        let mut request = http.request(method.clone(), url.clone());
         if let Some(cookie) = actor.cookie.as_ref().filter(|_| self.trusts(&url))
             && let Some(value) = sensitive(&format!("{COOKIE_PREFIX}{}", cookie.expose()))
         {
@@ -417,6 +455,11 @@ impl RobloxClient {
         let status = response.status();
         let headers = response.headers().clone();
         tracing::debug!(%method, path, status = status.as_u16(), "roblox");
+        // The proxy refused, not Roblox.
+        if actor.via.is_some() && status == StatusCode::PROXY_AUTHENTICATION_REQUIRED {
+            tracing::warn!(%method, path, "the proxy refused the request");
+            return Err(ApiError::Network(NetworkFailure::Connect));
+        }
         // Before reading the body: the old cookie may already be dead.
         self.rotate(actor, &headers);
         self.note_server_time(&headers);

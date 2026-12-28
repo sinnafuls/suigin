@@ -26,6 +26,7 @@ struct DataOut<'a> {
     third_party_solver_url: Option<&'a str>,
     third_party_solver_token: Option<&'a str>,
     status_report_url: Option<&'a str>,
+    proxies: Option<&'a str>,
     schedules: &'a Schedules,
 }
 
@@ -62,6 +63,8 @@ struct DataIn {
     third_party_solver_token: Option<SecretString>,
     #[serde(default, deserialize_with = "secret")]
     status_report_url: Option<SecretString>,
+    #[serde(default, deserialize_with = "secret")]
+    proxies: Option<SecretString>,
     #[serde(default)]
     schedules: Schedules,
 }
@@ -119,6 +122,7 @@ pub(crate) fn encode(data: &VaultData) -> Result<Zeroizing<Vec<u8>>, VaultError>
         third_party_solver_url: exposed(&data.secrets.third_party_solver_url),
         third_party_solver_token: exposed(&data.secrets.third_party_solver_token),
         status_report_url: exposed(&data.secrets.status_report_url),
+        proxies: exposed(&data.secrets.proxies),
         schedules: &data.schedules,
     };
     let fail = |_| VaultError::Corrupt("the data could not be serialised");
@@ -159,6 +163,7 @@ pub(crate) fn decode(plain: &[u8]) -> Result<VaultData, VaultError> {
             third_party_solver_url: data.third_party_solver_url,
             third_party_solver_token: data.third_party_solver_token,
             status_report_url: data.status_report_url,
+            proxies: data.proxies,
         },
         schedules: data.schedules,
     })

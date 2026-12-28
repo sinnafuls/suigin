@@ -128,6 +128,7 @@ pub(crate) enum Tab {
     Windows,
     Notifications,
     Captcha,
+    Proxies,
     Scripts,
     LocalApi,
     Themes,
@@ -137,7 +138,7 @@ pub(crate) enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [(Self, &'static str); 13] = [
+    pub const ALL: [(Self, &'static str); 14] = [
         (Self::General, "General"),
         (Self::Launching, "Launching"),
         (Self::MultiInstance, "Multi-instance"),
@@ -145,6 +146,7 @@ impl Tab {
         (Self::Windows, "Windows"),
         (Self::Notifications, "Notifications"),
         (Self::Captcha, "Captcha"),
+        (Self::Proxies, "Proxies"),
         (Self::Scripts, "Scripts"),
         (Self::LocalApi, "Local API"),
         (Self::Themes, "Themes"),
@@ -522,8 +524,8 @@ impl App {
                 }
             }
             Event::ScriptsChanged => self.load_scripts(),
-            // Only the Running page shows these.
-            Event::QueuePaused { .. } | Event::Relaunch { .. } => {}
+            // Only the Running page shows these. A marker comes with a notice.
+            Event::QueuePaused { .. } | Event::Relaunch { .. } | Event::MemoryMarker { .. } => {}
         }
     }
 
@@ -1508,6 +1510,7 @@ impl App {
             Scene::Watcher => self.open_settings(Tab::Watcher),
             Scene::Notifications => self.open_settings(Tab::Notifications),
             Scene::Captcha => self.open_settings(Tab::Captcha),
+            Scene::Proxies => self.open_settings(Tab::Proxies),
             Scene::About => self.open_settings(Tab::About),
             Scene::WindowSettings => self.open_settings(Tab::Windows),
             Scene::ErrorReport => {
@@ -1603,6 +1606,14 @@ fn set_risky(settings: &mut Settings, risk: Risk, on: bool) {
             settings.captcha.third_party_notice_accepted |= on;
         }
         Risk::RemoveFinished => settings.general.remove_finished = on,
+        Risk::MemoryScan => {
+            settings.memory.enabled = on;
+            settings.memory.notice_accepted |= on;
+        }
+        Risk::Proxies => {
+            settings.proxies.enabled = on;
+            settings.proxies.notice_accepted |= on;
+        }
         Risk::Regions => {
             settings.regions.enabled = on;
             settings.regions.notice_accepted |= on;

@@ -6,6 +6,7 @@ mod limits;
 mod methods;
 mod private_server_create;
 mod private_servers;
+mod proxies;
 mod quick_login;
 mod requests;
 mod secrets;
