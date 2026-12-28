@@ -178,6 +178,12 @@ pub enum LaunchError {
     ExitedEarly,
     #[error("the launch was cancelled")]
     Cancelled,
+    /// The account is known to be signed out, so nothing was tried.
+    #[error("this account is signed out")]
+    AccountExpired,
+    /// The account is known to be restricted, so nothing was tried.
+    #[error("Roblox has restricted this account")]
+    AccountModerated,
     #[error("this is not supported: {0}")]
     Unsupported(&'static str),
     #[error("only one client can run at a time while multi-instance is off")]
@@ -196,6 +202,10 @@ impl Explain for LaunchError {
             Self::ClientSettings(_) => "Close Roblox and try again, or turn the FPS cap off.",
             Self::ExitedEarly => "Try again. Roblox may be updating.",
             Self::Cancelled => "Start it again when you are ready.",
+            Self::AccountExpired => "Sign in to the account again, or check its sign-in.",
+            Self::AccountModerated => {
+                "Open the account in a browser to read the notice, then check its sign-in."
+            }
             Self::Unsupported(_) => "Change the setting that asked for it.",
             Self::NeedsMultiInstance => {
                 "Launch one account, or turn on multi-instance in the settings."

@@ -167,7 +167,7 @@ In the tables, "-" means the original writes no value at start and reads false, 
 | `IPApiLink` | `http://ip-api.com/json/<ip>` | geolocation URL | no |
 | `WindowScale` | from screen height | UI scale | no |
 | `ScaleFonts` | true | scale fonts with the window | no |
-| `AutoCookieRefresh` | true | refresh stale cookies | yes, but nothing uses it yet |
+| `AutoCookieRefresh` | true | refresh stale cookies | left off, and the import says so |
 | `AutoCloseLastProcess` | true | close the account's previous instance | yes |
 | `ShowPresence` | true | presence dots | yes |
 | `PresenceUpdateRate` | 5 | minutes; ignored (fixed 2 min) | no |

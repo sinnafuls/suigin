@@ -8,6 +8,7 @@ use crate::account::AccountId;
 use crate::error::Explanation;
 use crate::instance::{InstanceSnapshot, ProcessKey, RelaunchStatus};
 use crate::roblox::Presence;
+use crate::state::AccountState;
 
 /// Whether an account can still sign in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -100,6 +101,16 @@ pub enum Event {
     Health {
         account: AccountId,
         health: SessionHealth,
+    },
+    /// Sent when the state or its reason changes.
+    AccountState {
+        account: AccountId,
+        state: AccountState,
+    },
+    /// How far a session check of several accounts is.
+    CheckProgress {
+        done: usize,
+        total: usize,
     },
     Notice {
         severity: Severity,

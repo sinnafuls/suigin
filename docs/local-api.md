@@ -63,6 +63,10 @@ need, and make a token. The port is 7963 unless you change it.
 | `POST /v1/accounts/{id}/cookie` | `read_cookies` | | `{"cookie"}` |
 | `GET /v1/events` | `read_accounts` | | server-sent events |
 
+An account known to be signed out or restricted is not launched: alone it gets
+409 `session_expired` or `moderated`, and among several (a saved session) only it
+is left out.
+
 A `queued` of 0 means the account was already waiting. Starting several accounts
 at once needs multi-instance. A client can be closed once it shows in
 `/v1/clients`.
@@ -75,8 +79,9 @@ server codes are never included. Cookies appear only on the cookie route.
 ## Events
 
 Each event is one `data:` line holding JSON with a `type`: `data_changed`,
-`launch`, `queue_paused`, `instance`, `instance_gone`, `presence`, `health` or
-`notice`. Events carry no secrets. A comment line is sent every 15 seconds while
+`launch`, `queue_paused`, `instance`, `instance_gone`, `relaunch`, `presence`,
+`health`, `account_state`, `check_progress` or `notice`. Events carry no
+secrets. A comment line is sent every 15 seconds while
 nothing happens. `data_changed` also stands in for events a slow reader missed,
 so fetch again when you see it. The stream ends when the permission is switched
 off, the token is renewed or the server stops.

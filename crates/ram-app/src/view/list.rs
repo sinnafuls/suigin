@@ -117,6 +117,9 @@ impl App {
     }
 
     pub(crate) fn sign_in(&self, id: AccountId) -> Status {
+        if let Some(status) = self.state_status(id) {
+            return status;
+        }
         match self.health.get(&id).copied().unwrap_or_default() {
             SessionHealth::Unknown => Status::new(Icon::Unknown, "Not checked", Tone::Muted),
             SessionHealth::Healthy => Status::new(Icon::OkCircle, "Healthy", Tone::Muted),
@@ -504,6 +507,8 @@ fn account_row(
         spoken.push(format!("Display name: {display}"));
     }
     spoken.push(format!("Sign-in: {}", sign_in.words));
+    let reason = app.state_reason(id).map(str::to_owned);
+    spoken.extend(reason.clone());
     spoken.push(format!("Presence: {}", activity.words));
     spoken.push(format!("Last used: {used}"));
     let spoken = spoken.join(", ");
@@ -603,6 +608,9 @@ fn account_row(
     let mut hover = Vec::new();
     if cut {
         hover.push(spoken.replace(", ", "\n"));
+    }
+    if !cut {
+        hover.extend(reason);
     }
     if let Some(days) = idle {
         hover.push(format!("Not used for {days} days"));

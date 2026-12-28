@@ -48,6 +48,8 @@ pub struct MockApi {
     /// Replaces the cookie of the next successful `validate`.
     pub rotate_on_validate: Mutex<Option<SecretString>>,
     pub calls: Mutex<Vec<&'static str>>,
+    /// The `validate` calls in flight, and the most there have been at once.
+    pub validating: Mutex<(usize, usize)>,
 }
 
 impl MockApi {
@@ -91,9 +93,31 @@ impl MockApi {
     }
 }
 
+async fn yield_once() {
+    let mut yielded = false;
+    std::future::poll_fn(|context| {
+        if std::mem::replace(&mut yielded, true) {
+            return std::task::Poll::Ready(());
+        }
+        context.waker().wake_by_ref();
+        std::task::Poll::Pending
+    })
+    .await;
+}
+
 #[async_trait]
 impl AuthApi for MockApi {
     async fn validate(&self, cookie: &SecretString) -> ApiResult<NewLogin> {
+        {
+            let mut busy = lock(&self.validating);
+            busy.0 += 1;
+            busy.1 = busy.1.max(busy.0);
+        }
+        // Lets others begin, so that calls made together overlap.
+        for _ in 0..8 {
+            yield_once().await;
+        }
+        lock(&self.validating).0 -= 1;
         let user = self.call_as("validate", cookie)?;
         let cookie = lock(&self.rotate_on_validate)
             .take()

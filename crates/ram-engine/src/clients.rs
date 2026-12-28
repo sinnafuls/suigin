@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
+use ram_core::clock::Now;
 use ram_core::instance::{InstanceSnapshot, ProcessKey, RelaunchStatus, WatchRules, WindowRect};
 use ram_core::roblox::ServerOrder;
 use ram_core::settings::{LaunchSettings, RecentGame, Session, SessionEntry};
@@ -12,8 +13,9 @@ use ram_core::traits::{
     ClientLauncher, LaunchRequest, ProcessControl, ProcessSample, SingletonGuard,
 };
 use ram_core::{
-    AccountId, ApiError, BrowserTrackerId, Credential, Event, JoinTarget, LaunchError, LaunchStage,
-    PlaceId, SessionHealth, Severity, WatchError,
+    AccountId, AccountState, ApiError, BrowserTrackerId, Credential, Event, Explain, JoinTarget,
+    LaunchError, LaunchStage, PlaceId, Proof, SecretString, SessionHealth, Severity, StateKind,
+    WatchError,
 };
 use ram_launch::queue::{LaunchQueue, Progress};
 use ram_watch::layout::{self, Spread, WindowSeen};
@@ -22,6 +24,7 @@ use time::OffsetDateTime;
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
+use crate::health::Verdict;
 use crate::watch::{Goal, Scan, Watch, Watched};
 use crate::{Engine, EngineError, store};
 
@@ -56,9 +59,13 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Quiet hours need local time. UTC when Windows does not give the offset.
-fn now_local() -> OffsetDateTime {
-    OffsetDateTime::now_local().unwrap_or_else(|_| OffsetDateTime::now_utc())
+/// Why the account is not started at all.
+fn refusal(state: &AccountState) -> Option<LaunchError> {
+    match state.kind {
+        StateKind::Expired => Some(LaunchError::AccountExpired),
+        StateKind::Moderated => Some(LaunchError::AccountModerated),
+        _ => None,
+    }
 }
 
 async fn blocking<T: Send + 'static>(
@@ -179,15 +186,42 @@ impl Engine {
 
     fn launch_goals(self: &Arc<Self>, jobs: Vec<(AccountId, Goal)>) -> Result<usize, EngineError> {
         let clients = self.clients()?;
-        if jobs.len() > 1 && !multi_instance(&self.settings()?.launch) {
+        let settings = self.settings()?.launch;
+        let alone = jobs.len() == 1;
+        let (mut ready, mut refused) = (Vec::new(), Vec::new());
+        for (account, goal) in jobs {
+            match self.refusal_of(account)? {
+                // Of several accounts, only the ones that cannot start are
+                // left out.
+                Some(error) if alone => return Err(error.into()),
+                Some(error) => refused.push((account, error)),
+                None => ready.push((account, goal)),
+            }
+        }
+        if ready.len() > 1 && !multi_instance(&settings) {
             return Err(LaunchError::NeedsMultiInstance.into());
         }
+        for (account, error) in refused {
+            clients.queue.refuse(account, error.explain());
+        }
         let mut accepted = 0;
-        for (account, goal) in jobs {
+        for (account, goal) in ready {
             lock(&clients.watch).forget_failures(account);
             accepted += usize::from(self.enqueue(clients, account, goal, false));
         }
         Ok(accepted)
+    }
+
+    fn refusal_of(&self, id: AccountId) -> Result<Option<LaunchError>, EngineError> {
+        self.store
+            .read(|data| refusal(&store::find(data, id)?.account.state))
+    }
+
+    /// Whether the account has a client, or is about to get one.
+    pub(crate) fn in_use(&self, id: AccountId) -> bool {
+        self.clients
+            .as_ref()
+            .is_some_and(|clients| clients.queue.knows(id) || lock(&clients.watch).has_client(id))
     }
 
     fn enqueue(
@@ -220,6 +254,7 @@ impl Engine {
     ) -> Result<Option<ProcessKey>, LaunchError> {
         let account = progress.account();
         let clients = self.clients.as_ref().ok_or(LaunchError::Cancelled)?;
+        let had = self.store.credential(account).ok().map(|who| who.cookie);
         let result = self
             .try_start(clients, goal, start, &progress)
             .await
@@ -231,7 +266,7 @@ impl Engine {
             });
         if let Err(error) = &result {
             if start.automatic && !matches!(error, LaunchError::Cancelled) {
-                lock(&clients.watch).relaunch_failed(account, now_local());
+                lock(&clients.watch).relaunch_failed(account, self.clock.now());
             }
             if matches!(error, LaunchError::Api(ApiError::SessionExpired)) {
                 self.emit(Event::Health {
@@ -239,8 +274,31 @@ impl Engine {
                     health: SessionHealth::Expired,
                 });
             }
+            self.note_launch_error(account, had.as_ref(), error).await;
         }
         result
+    }
+
+    async fn note_launch_error(
+        &self,
+        account: AccountId,
+        used: Option<&SecretString>,
+        error: &LaunchError,
+    ) {
+        let told = match error {
+            // Nothing was tried, so nothing was learned.
+            LaunchError::Cancelled
+            | LaunchError::NeedsMultiInstance
+            | LaunchError::AccountExpired
+            | LaunchError::AccountModerated => return,
+            LaunchError::Api(error) => AccountState::told_by(error),
+            _ => None,
+        };
+        let verdict = match told {
+            Some((kind, reason)) => Verdict::Fault(kind, reason.to_owned()),
+            None => Verdict::Fault(StateKind::LaunchFailed, error.explain().message),
+        };
+        self.judge_and_save(account, used, verdict).await;
     }
 
     async fn try_start(
@@ -266,6 +324,17 @@ impl Engine {
                 return Err(LaunchError::NeedsMultiInstance.into());
             }
         }
+        if let Some(error) = self.refusal_of(id)? {
+            return Err(error.into());
+        }
+        let state = self
+            .store
+            .read(|data| store::find(data, id).map(|r| r.account.state.clone()))?;
+        if start.automatic && state.is_some_and(|state| state.blocks_relaunch()) {
+            return Err(LaunchError::Cancelled.into());
+        }
+        // A sign-in that is being renewed is waited for.
+        drop(self.signing.lock().await);
         let who = self.store.credential(id)?;
         let resolved = match goal.target {
             JoinTarget::Place { place } if settings.shuffle_server => {
@@ -413,11 +482,16 @@ impl Engine {
             }
             None => None,
         };
+        let mut cleared = None;
         let saved = self
             .change(|data| {
                 if let Some(record) = store::find_mut(data, id) {
                     record.account.last_used = Some(OffsetDateTime::now_utc());
                     record.account.browser_tracker_id = Some(tracker);
+                    if let Some(state) = record.account.state.proved(Proof::Launch) {
+                        record.account.state = state.clone();
+                        cleared = Some(state);
+                    }
                 }
                 if let Some(game) = game {
                     data.recent.retain(|have| have.place != game.place);
@@ -428,6 +502,9 @@ impl Engine {
             .await;
         if let Err(error) = saved {
             self.warn(Severity::Error, &error);
+        }
+        if let Some(state) = cleared {
+            self.emit(Event::AccountState { account: id, state });
         }
     }
 
@@ -655,7 +732,8 @@ impl Engine {
         .await
     }
 
-    pub(crate) async fn scan(self: &Arc<Self>, now: OffsetDateTime) -> Result<(), EngineError> {
+    pub(crate) async fn scan(self: &Arc<Self>, now: impl Into<Now>) -> Result<(), EngineError> {
+        let now = now.into();
         let clients = self.clients()?;
         let known = lock(&clients.watch).known();
         let (processes, logs) = (Arc::clone(&clients.processes), Arc::clone(&clients.logs));
@@ -671,6 +749,7 @@ impl Engine {
                 id: record.account.id,
                 policy: record.account.relaunch.clone(),
                 tracker: record.account.browser_tracker_id,
+                held: record.account.state.blocks_relaunch(),
             });
             (data.settings.clone(), watched.collect::<Vec<_>>())
         })?;
@@ -687,7 +766,8 @@ impl Engine {
             self.enqueue(clients, account, goal, true);
         }
         self.place_windows(clients, plan.place).await?;
-        self.remember_windows(clients, settings.watch, now).await
+        self.remember_windows(clients, settings.watch, now.local)
+            .await
     }
 }
 
@@ -704,7 +784,7 @@ pub(crate) async fn watch_clients(engine: Weak<Engine>) {
         let Some(engine) = engine.upgrade() else {
             return;
         };
-        match engine.scan(now_local()).await {
+        match engine.scan(engine.clock.now()).await {
             Ok(()) | Err(EngineError::Locked) => {}
             Err(error) => tracing::warn!(%error, "clients could not be checked"),
         }

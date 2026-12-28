@@ -114,6 +114,7 @@ pub(crate) enum Risk {
     CookieFile,
     LocalApi,
     ReadCookies,
+    AutoRefresh,
 }
 
 impl Risk {
@@ -123,6 +124,7 @@ impl Risk {
             Self::CookieFile => "Hold the client cookie file open?",
             Self::LocalApi => "Turn on the local API?",
             Self::ReadCookies => "Let the local API read cookies?",
+            Self::AutoRefresh => "Renew old sign-ins by itself?",
         }
     }
 
@@ -158,6 +160,16 @@ impl Risk {
                 &[
                     "Any other program on this PC that gets hold of the token can do the same.",
                     "Only turn this on if you run a tool that needs it.",
+                ],
+            ),
+            Self::AutoRefresh => (
+                "An account that was not used or renewed for 20 days gets a new cookie, one \
+                 account at a time, while the app is open and unlocked.",
+                &[
+                    "The only known way is to sign out every other session: that account is \
+                     signed out on every other device, including your phone and browser.",
+                    "It has not yet been confirmed to work on live Roblox. A sign-in could be \
+                     lost, so keep a way to sign in again.",
                 ],
             ),
             Self::ReadCookies => (

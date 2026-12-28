@@ -890,9 +890,11 @@ fn cookie(ui: &mut Ui, d: &mut CookieEntry, act: &mut Option<Act>) {
     }
     widgets::text(
         ui,
-        "Paste the .ROBLOSECURITY value of your own account, or several on separate lines. \
-         Each is a full sign-in: never share one, and never paste one somebody sent you.",
+        "Paste the .ROBLOSECURITY value of your own account, or several on separate lines, \
+         alone or after username: or username:password:. Each cookie is a full sign-in: never \
+         share one, and never paste one somebody sent you.",
     );
+    crate::paste::keep_line_breaks(ui);
     ui.add_enabled_ui(!d.busy, |ui| {
         if password(ui, "Cookie", &mut d.cookie.0) {
             *act = Some(Act::Cookie);

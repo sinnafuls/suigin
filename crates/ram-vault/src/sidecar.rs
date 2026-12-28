@@ -122,10 +122,6 @@ fn settings(ini: &Ini, folder: &Path, out: &mut Settings, problems: &mut Vec<Imp
         ini.flag(G, "CheckForUpdates"),
     );
     set(&mut general.save_passwords, ini.flag(G, "SavePasswords"));
-    set(
-        &mut general.auto_refresh_cookies,
-        ini.flag(G, "AutoCookieRefresh"),
-    );
     set(&mut general.show_presence, ini.flag(G, "ShowPresence"));
     set(&mut general.hide_usernames, ini.flag(G, "HideUsernames"));
     set(
@@ -222,6 +218,11 @@ fn settings(ini: &Ini, folder: &Path, out: &mut Settings, problems: &mut Vec<Imp
     left_off(
         ini.on(G, "EnableMultiRbx"),
         "multi-instance was on; it is left off until you turn it on and accept the risk",
+    );
+    left_off(
+        ini.on(G, "AutoCookieRefresh"),
+        "automatic cookie refresh was on; it is left off until you turn it on and accept that \
+         it signs out other devices",
     );
     left_off(
         ini.on("Developer", "EnableWebServer"),

@@ -158,6 +158,8 @@ pub(crate) enum NoticeAction {
     /// Opens the multi-instance settings.
     MultiInstance,
     SignIn(AccountId),
+    /// Opens the account's browser, to answer a security check.
+    OpenBrowser(AccountId),
     /// Opens About, where an update is offered.
     Update,
 }
@@ -257,6 +259,8 @@ pub(crate) struct App {
     pub notices: Vec<Notice>,
     /// Set while changes are in memory only.
     pub unsaved: Option<Explanation>,
+    /// Accounts checked so far and in all, while several are being checked.
+    pub checking: Option<(usize, usize)>,
     pub exiting: bool,
     pub may_close: bool,
 
@@ -346,6 +350,7 @@ impl App {
             new_key: Gate::default(),
             notices: Vec::new(),
             unsaved: None,
+            checking: None,
             exiting: false,
             may_close: false,
             events,
@@ -458,6 +463,12 @@ impl App {
             Event::DataChanged => self.refetch(),
             Event::Health { account, health } => {
                 self.health.insert(account, health);
+            }
+            Event::AccountState { account, state } => self.on_account_state(account, state),
+            Event::CheckProgress { done, total } => {
+                if self.checking.is_some() {
+                    self.checking = Some((done, total));
+                }
             }
             Event::Presence { presences } => {
                 self.presence
@@ -1038,11 +1049,7 @@ impl App {
         match stage {
             LaunchStage::Failed { message, next_step } => {
                 self.stages.remove(&account);
-                let message = format!("{}: {message}", self.name_of(account));
-                let action = (self.health.get(&account) == Some(&SessionHealth::Expired))
-                    .then_some(NoticeAction::SignIn(account));
-                let text = Explanation { message, next_step };
-                self.act_notice(Severity::Error, text, action);
+                self.launch_failure(account, Explanation { message, next_step });
             }
             LaunchStage::Started { .. } | LaunchStage::Cancelled => {
                 self.stages.remove(&account);
@@ -1078,18 +1085,6 @@ impl App {
             self.drop_on(&chosen, &DropTarget::Beside { id, after: down });
             self.scroll_to_cursor = true;
         }
-    }
-
-    pub fn check_health(&mut self, ids: Vec<AccountId>) {
-        let engine = Arc::clone(&self.engine);
-        self.background.read(async move {
-            let checked = engine.check_health(&ids).await;
-            update(move |app| {
-                if let Err(error) = checked {
-                    app.report(&error);
-                }
-            })
-        });
     }
 
     pub fn sign_out_others(&mut self, id: AccountId) {
@@ -1302,7 +1297,7 @@ impl App {
                 // Give the cancellation a moment, but never hang on it.
                 let _ = tokio::time::timeout(Duration::from_secs(3), offer).await;
             }
-            let flushed = engine.flush().await;
+            let flushed = engine.close().await;
             update(move |app| match flushed {
                 Ok(()) => app.may_close = true,
                 Err(error) => {
@@ -1537,6 +1532,10 @@ fn set_risky(settings: &mut Settings, risk: Risk, on: bool) {
             settings.launch.multi_instance_risk_accepted |= on;
         }
         Risk::CookieFile => settings.launch.hold_client_cookie_file = on,
+        Risk::AutoRefresh => {
+            settings.general.auto_refresh_cookies = on;
+            settings.general.auto_refresh_risk_accepted |= on;
+        }
         Risk::LocalApi => settings.api.enabled = on,
         Risk::ReadCookies => {
             settings.api.scopes.retain(|s| *s != ApiScope::ReadCookies);
@@ -1554,8 +1553,10 @@ fn leave_risky_off(settings: &mut Settings) {
         Risk::CookieFile,
         Risk::LocalApi,
         Risk::ReadCookies,
+        Risk::AutoRefresh,
     ] {
         set_risky(settings, risk, false);
     }
     settings.launch.multi_instance_risk_accepted = false;
+    settings.general.auto_refresh_risk_accepted = false;
 }

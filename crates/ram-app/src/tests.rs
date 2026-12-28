@@ -29,6 +29,7 @@ mod access;
 mod chaos;
 mod safety;
 mod screens_games;
+mod states;
 
 #[derive(Default)]
 struct FlakyVault {
@@ -84,6 +85,8 @@ impl LegacyImporter for FakeImporter {
         settings.launch.multi_instance_risk_accepted = true;
         settings.launch.hold_client_cookie_file = true;
         settings.api.enabled = true;
+        settings.general.auto_refresh_cookies = true;
+        settings.general.auto_refresh_risk_accepted = true;
         settings.general.show_presence = false;
         Ok(preview)
     }
@@ -865,6 +868,8 @@ fn import_previews_first_and_never_turns_on_risky_settings() {
     assert!(!settings.launch.multi_instance_risk_accepted);
     assert!(!settings.launch.hold_client_cookie_file);
     assert!(!settings.api.enabled);
+    assert!(!settings.general.auto_refresh_cookies);
+    assert!(!settings.general.auto_refresh_risk_accepted);
 }
 
 #[test]

@@ -182,9 +182,23 @@ Launch an account and watch its State on the Running page.
 2. Launch an account and end it in Task Manager. Pass: a Windows notification and a
    Discord message arrive, once each.
 
+### 17. Automatic cookie refresh
+
+**Use a spare account.** This signs it out everywhere else and may lose the
+sign-in.
+
+1. Use a spare account that was neither used nor renewed for more than 20 days,
+   for example one imported from a long-unused `AccountData.json`. Sign it in on
+   another device or browser too, and keep no client of it running. Turn **Auto
+   renew** off, in the account details, for every other account.
+2. In Settings, General, turn on **Renew old sign-ins by itself** and accept the
+   notice. Keep the app open and unlocked for about 6 minutes.
+3. Pass: **Check** shows the sign-in as healthy, a launch works and the other
+   device is signed out. Restart the app and check again.
+
 ## Not ready to run
 
-### 17. Updates
+### 18. Updates
 
 Needs two signed releases ([releasing.md](releasing.md)). Until then
 Settings, About says "Updates are off in this build." It has to prove that an

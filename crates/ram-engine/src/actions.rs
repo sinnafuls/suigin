@@ -15,13 +15,17 @@ use crate::{Engine, EngineError, store};
 type Answer<T> = Result<T, EngineError>;
 
 impl Engine {
-    /// Shows an expired session in the list as soon as any call finds it.
-    fn seen<T>(&self, account: AccountId, answer: Result<T, ApiError>) -> Answer<T> {
-        if matches!(answer, Err(ApiError::SessionExpired)) {
-            self.emit(Event::Health {
-                account,
-                health: SessionHealth::Expired,
-            });
+    /// Shows an expired session, or what else an error says about the account,
+    /// as soon as any call finds it.
+    pub(crate) async fn seen<T>(&self, who: &Credential, answer: Result<T, ApiError>) -> Answer<T> {
+        if let Err(error) = &answer {
+            if matches!(error, ApiError::SessionExpired) {
+                self.emit(Event::Health {
+                    account: who.account,
+                    health: SessionHealth::Expired,
+                });
+            }
+            self.note_error(who, error).await;
         }
         Ok(answer?)
     }
@@ -63,7 +67,8 @@ impl Engine {
         cursor: Option<&str>,
     ) -> Answer<Page<PrivateServer>> {
         let who = self.store.credential(id)?;
-        self.seen(id, self.api.private_servers(&who, place, cursor).await)
+        self.seen(&who, self.api.private_servers(&who, place, cursor).await)
+            .await
     }
 
     pub async fn probe_server(
@@ -73,7 +78,8 @@ impl Engine {
         job: JobId,
     ) -> Answer<JoinProbe> {
         let who = self.store.credential(id)?;
-        self.seen(id, self.api.probe_server(&who, place, job).await)
+        self.seen(&who, self.api.probe_server(&who, place, job).await)
+            .await
     }
 
     /// Slow: reads the server list page by page.
@@ -91,12 +97,12 @@ impl Engine {
 
     pub async fn pin_state(&self, id: AccountId) -> Answer<PinState> {
         let who = self.store.credential(id)?;
-        self.seen(id, self.api.pin_state(&who).await)
+        self.seen(&who, self.api.pin_state(&who).await).await
     }
 
     pub async fn unlock_pin(&self, id: AccountId, pin: &SecretString) -> Answer<()> {
         let who = self.store.credential(id)?;
-        self.seen(id, self.api.unlock_pin(&who, pin).await)
+        self.seen(&who, self.api.unlock_pin(&who, pin).await).await
     }
 
     /// Also saves the new password if the old one was saved, or if saving
@@ -109,7 +115,7 @@ impl Engine {
     ) -> Answer<()> {
         let who = self.store.credential(id)?;
         let answer = self.api.change_password(&who, current, &new).await;
-        let cookie = self.seen(id, answer)?;
+        let cookie = self.seen(&who, answer).await?;
         self.change(|data| {
             let keep = data.settings.general.save_passwords;
             if let Some(record) = store::find_mut(data, id) {
@@ -131,12 +137,14 @@ impl Engine {
         email: &str,
     ) -> Answer<()> {
         let who = self.store.credential(id)?;
-        self.seen(id, self.api.change_email(&who, password, email).await)
+        self.seen(&who, self.api.change_email(&who, password, email).await)
+            .await
     }
 
     pub async fn set_follow_privacy(&self, id: AccountId, value: FollowPrivacy) -> Answer<()> {
         let who = self.store.credential(id)?;
-        self.seen(id, self.api.set_follow_privacy(&who, value).await)
+        self.seen(&who, self.api.set_follow_privacy(&who, value).await)
+            .await
     }
 
     pub async fn set_display_name(&self, id: AccountId, name: &str) -> Answer<()> {
@@ -145,24 +153,27 @@ impl Engine {
             .store
             .read(|data| store::find(data, id).map(|r| r.account.user_id))?
             .ok_or(EngineError::NoSuchAccount)?;
-        self.seen(id, self.api.set_display_name(&who, user, name).await)?;
+        self.seen(&who, self.api.set_display_name(&who, user, name).await)
+            .await?;
         self.edit_account(id, |a| a.display_name = Some(name.to_owned()))
             .await
     }
 
     pub async fn send_friend_request(&self, id: AccountId, to: UserId) -> Answer<()> {
         let who = self.store.credential(id)?;
-        self.seen(id, self.api.send_friend_request(&who, to).await)
+        self.seen(&who, self.api.send_friend_request(&who, to).await)
+            .await
     }
 
     pub async fn set_blocked(&self, id: AccountId, user: UserId, blocked: bool) -> Answer<()> {
         let who = self.store.credential(id)?;
-        self.seen(id, self.api.set_blocked(&who, user, blocked).await)
+        self.seen(&who, self.api.set_blocked(&who, user, blocked).await)
+            .await
     }
 
     pub async fn blocked_users(&self, id: AccountId) -> Answer<Vec<User>> {
         let who = self.store.credential(id)?;
-        self.seen(id, self.api.blocked_users(&who).await)
+        self.seen(&who, self.api.blocked_users(&who).await).await
     }
 
     pub async fn outfits(&self, user: UserId) -> Answer<Vec<Outfit>> {
@@ -171,6 +182,7 @@ impl Engine {
 
     pub async fn wear_outfit(&self, id: AccountId, outfit: u64) -> Answer<WearResult> {
         let who = self.store.credential(id)?;
-        self.seen(id, self.api.wear_outfit(&who, outfit).await)
+        self.seen(&who, self.api.wear_outfit(&who, outfit).await)
+            .await
     }
 }

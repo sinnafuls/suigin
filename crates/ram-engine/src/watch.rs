@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use ram_core::clock::Now;
 use ram_core::instance::{
     ConnectionState, InstanceSnapshot, ProcessKey, RelaunchPolicy, RelaunchStatus, WindowRect,
 };
@@ -37,6 +38,8 @@ pub(crate) struct Scan {
 pub(crate) struct Watched {
     pub id: AccountId,
     pub policy: RelaunchPolicy,
+    /// The account's state forbids starting it without being asked.
+    pub held: bool,
     /// Of its last launch, so clients are recognised after a restart.
     pub tracker: Option<BrowserTrackerId>,
 }
@@ -86,6 +89,10 @@ impl Watch {
             relaunch: RelaunchTracker::new(),
             waiting: HashMap::new(),
         }
+    }
+
+    pub fn has_client(&self, account: AccountId) -> bool {
+        self.clients.values().any(|c| c.account == Some(account))
     }
 
     pub fn known(&self) -> Vec<ProcessKey> {
@@ -203,17 +210,17 @@ impl Watch {
         }
     }
 
-    pub fn relaunch_failed(&mut self, account: AccountId, now: OffsetDateTime) {
+    pub fn relaunch_failed(&mut self, account: AccountId, now: Now) {
         self.relaunch.launch_failed(account, now);
     }
 
-    /// `now` must carry the local offset, for quiet hours.
+    /// The local time of `now` must carry the offset, for quiet hours.
     pub fn apply(
         &mut self,
         scan: &Scan,
         settings: &Settings,
         accounts: &[Watched],
-        now: OffsetDateTime,
+        now: Now,
     ) -> Plan {
         let mut plan = Plan::default();
         for account in accounts {
@@ -233,7 +240,7 @@ impl Watch {
         self.running(scan, &policies, log_of, now, &mut plan);
         self.enforce(scan, settings, &policies, log_of, now, &mut plan);
         self.decide(settings, accounts, now, &mut plan);
-        self.place(scan, now, &mut plan);
+        self.place(scan, now.local, &mut plan);
         plan
     }
 
@@ -263,7 +270,7 @@ impl Watch {
         scan: &'a Scan,
         policies: &HashMap<AccountId, &RelaunchPolicy>,
         log_of: impl Fn(ProcessKey) -> Option<&'a LogSnapshot>,
-        now: OffsetDateTime,
+        now: Now,
         plan: &mut Plan,
     ) {
         let alive: HashSet<_> = scan.samples.iter().map(|s| s.key).collect();
@@ -311,7 +318,7 @@ impl Watch {
         scan: &'a Scan,
         policies: &HashMap<AccountId, &RelaunchPolicy>,
         log_of: impl Fn(ProcessKey) -> Option<&'a LogSnapshot>,
-        now: OffsetDateTime,
+        now: Now,
         plan: &mut Plan,
     ) {
         for sample in &scan.samples {
@@ -370,7 +377,7 @@ impl Watch {
         settings: &Settings,
         policies: &HashMap<AccountId, &RelaunchPolicy>,
         log_of: impl Fn(ProcessKey) -> Option<&'a LogSnapshot>,
-        now: OffsetDateTime,
+        now: Now,
         plan: &mut Plan,
     ) {
         let observed: Vec<_> = scan
@@ -383,7 +390,7 @@ impl Watch {
                 since: log_of(sample.key).and_then(|log| log.since),
             })
             .collect();
-        for close in rules::evaluate(&settings.watch, &observed, self.since, now) {
+        for close in rules::evaluate(&settings.watch, &observed, self.since, now.local) {
             let account = self.account_of(close.process);
             if let Some(account) = account
                 && let Some(policy) = policies.get(&account)
@@ -400,15 +407,17 @@ impl Watch {
         }
     }
 
-    fn decide(
-        &mut self,
-        settings: &Settings,
-        accounts: &[Watched],
-        now: OffsetDateTime,
-        plan: &mut Plan,
-    ) {
+    fn decide(&mut self, settings: &Settings, accounts: &[Watched], now: Now, plan: &mut Plan) {
         let before = std::mem::take(&mut self.waiting);
-        for Watched { id, policy, .. } in accounts {
+        for Watched {
+            id, policy, held, ..
+        } in accounts
+        {
+            if *held {
+                // Forgotten, so that it does not start later of its own accord.
+                self.relaunch.forget(*id);
+                continue;
+            }
             // Without multi-instance a relaunch would close whatever else runs.
             let in_the_way = !multi_instance(&settings.launch)
                 && self
