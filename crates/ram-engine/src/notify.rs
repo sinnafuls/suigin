@@ -31,6 +31,17 @@ pub trait Notifier: Send + Sync {
     async fn condition(&self, _url: &SecretString, _body: &str) -> Option<bool> {
         None
     }
+    /// Posts `body`, which holds a cookie, to the user's captcha solver under
+    /// the same rules as [`Self::completion`], with `token` as a bearer token,
+    /// and returns its reply. `None` when no usable answer came.
+    async fn solve(
+        &self,
+        _url: &SecretString,
+        _token: Option<&SecretString>,
+        _body: &SecretString,
+    ) -> Option<String> {
+        None
+    }
 }
 
 impl Engine {

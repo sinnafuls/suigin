@@ -107,6 +107,7 @@ pub enum Scene {
     Launching,
     Watcher,
     Notifications,
+    Captcha,
     About,
     WindowSettings,
     ErrorReport,

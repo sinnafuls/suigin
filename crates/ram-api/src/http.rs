@@ -5,7 +5,10 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use ram_core::account::{AccountId, Credential};
+use ram_core::challenge::{Challenge, ChallengePass};
 use ram_core::error::{ApiError, NetworkFailure};
 use ram_core::secret::{RedactedBody, SecretString};
 use ram_core::traits::CookieSink;
@@ -28,6 +31,7 @@ const COOKIE_PREFIX: &str = ".ROBLOSECURITY=";
 const CSRF_HEADER: &str = "x-csrf-token";
 const CHALLENGE_ID: &str = "rblx-challenge-id";
 const CHALLENGE_TYPE: &str = "rblx-challenge-type";
+const CHALLENGE_METADATA: &str = "rblx-challenge-metadata";
 
 /// The Roblox web client. See [`ram_core::traits::RobloxApi`].
 pub struct RobloxClient {
@@ -93,6 +97,7 @@ pub(crate) struct Call<'a> {
     referer: Option<&'static str>,
     origin: Option<&'static str>,
     agent: Option<&'static str>,
+    pass: Option<&'a ChallengePass>,
     /// Values in this request that must never appear in an error.
     secrets: Vec<&'a str>,
 }
@@ -107,6 +112,7 @@ impl<'a> Call<'a> {
             referer: None,
             origin: None,
             agent: None,
+            pass: None,
             secrets: Vec::new(),
         }
     }
@@ -146,6 +152,16 @@ impl<'a> Call<'a> {
         self
     }
 
+    /// Sends a completed challenge along.
+    pub(crate) fn pass(mut self, pass: Option<&'a ChallengePass>) -> Self {
+        self.pass = pass;
+        if let Some(pass) = pass {
+            self.secrets.push(pass.id.expose());
+            self.secrets.push(pass.metadata.expose());
+        }
+        self
+    }
+
     pub(crate) fn secret(mut self, value: &'a str) -> Self {
         self.secrets.push(value);
         self
@@ -182,6 +198,17 @@ impl Reply {
 
     pub(crate) fn is_challenge(&self) -> bool {
         self.headers.contains_key(CHALLENGE_ID) || self.headers.contains_key(CHALLENGE_TYPE)
+    }
+
+    /// The challenge of this reply. A type that could carry anything but a
+    /// plain name is dropped.
+    pub(crate) fn challenge(&self) -> Option<Challenge> {
+        let text = |name| self.headers.get(name).and_then(|v| v.to_str().ok());
+        self.is_challenge().then(|| Challenge {
+            id: text(CHALLENGE_ID).unwrap_or_default().into(),
+            kind: safe_kind(text(CHALLENGE_TYPE).unwrap_or_default()),
+            metadata: text(CHALLENGE_METADATA).unwrap_or_default().into(),
+        })
     }
 }
 
@@ -354,6 +381,18 @@ impl RobloxClient {
         if let Some(agent) = call.agent {
             request = request.header(header::USER_AGENT, agent);
         }
+        if let Some(pass) = call.pass {
+            let metadata = pass.metadata.expose();
+            for (name, value) in [
+                (CHALLENGE_ID, pass.id.expose().as_str()),
+                (CHALLENGE_TYPE, pass.kind.as_str()),
+                (CHALLENGE_METADATA, metadata.as_str()),
+            ] {
+                if let Some(value) = sensitive(value) {
+                    request = request.header(name, value);
+                }
+            }
+        }
         request = match &call.body {
             Body::Empty => request,
             Body::Json(json) => request
@@ -468,17 +507,9 @@ impl RobloxClient {
 
     /// The error a non-success reply stands for.
     pub(crate) fn failure(&self, reply: &Reply, actor: &Actor, call: &Call<'_>) -> ApiError {
-        if reply.is_challenge() {
-            // Stop here and tell the user. A challenge is never answered.
-            let kind = reply
-                .headers
-                .get(CHALLENGE_TYPE)
-                .and_then(|v| v.to_str().ok())
-                .filter(|v| {
-                    v.len() <= 40 && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-                })
-                .map(str::to_owned);
-            return ApiError::ChallengeRequired { kind };
+        if let Some(challenge) = reply.challenge() {
+            // Only the launch path answers one, and only if the user asked.
+            return challenged(&challenge);
         }
         match reply.status.as_u16() {
             // Without a cookie it says nothing about any account.
@@ -527,6 +558,22 @@ impl RobloxClient {
     ) -> Result<T, ApiError> {
         self.ok(actor, call).await?.json(what)
     }
+}
+
+pub(crate) fn safe_kind(kind: &str) -> String {
+    let plain = kind.len() <= 40 && kind.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    if plain { kind } else { "" }.to_owned()
+}
+
+pub(crate) fn challenged(challenge: &Challenge) -> ApiError {
+    ApiError::ChallengeRequired {
+        kind: Some(challenge.kind.clone()).filter(|kind| !kind.is_empty()),
+    }
+}
+
+/// Metadata from a reply body, in the form the header carries it.
+pub(crate) fn header_form(json: &str) -> SecretString {
+    SecretString::new(STANDARD.encode(json))
 }
 
 fn sensitive(value: &str) -> Option<HeaderValue> {

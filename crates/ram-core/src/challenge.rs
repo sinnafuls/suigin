@@ -27,7 +27,9 @@ impl Challenge {
         self.kind.eq_ignore_ascii_case("proofofwork")
     }
     pub fn is_captcha(&self) -> bool {
-        self.kind.eq_ignore_ascii_case("captcha") || self.kind.eq_ignore_ascii_case("challenge")
+        ["captcha", "captchav2"]
+            .iter()
+            .any(|kind| self.kind.eq_ignore_ascii_case(kind))
     }
     pub fn is_proof_of_space(&self) -> bool {
         self.kind.eq_ignore_ascii_case("proofofspace")
@@ -55,14 +57,6 @@ pub struct ChallengePass {
     pub metadata: SecretString,
 }
 
-/// What a join probe found.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ChallengeProbe {
-    /// No authentication challenge was attached to the reply.
-    Clear,
-    Challenge(Challenge),
-}
-
 /// One proof-of-work puzzle, as the service returned it. Artifacts remain the
 /// JSON text until the solver parses and bounds them.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,12 +74,19 @@ pub enum ContinueResult {
     Next(Challenge),
 }
 
-/// Normalised outcome of a configured image solver.
+/// What asking for a launch ticket gave, when a challenge is to be handled.
+#[derive(Clone, Debug)]
+pub enum TicketReply {
+    Ticket(SecretString),
+    Challenge(Challenge),
+}
+
+/// What an image solver has to say about one picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProviderAnswer {
-    /// A zero-based tile index or a small set of indices to click.
-    Indices(&'static [usize]),
-    /// The provider has no task for this image yet.
+    /// The position of the right picture, as the provider counts it.
+    Index(u32),
+    /// Not solved yet.
     Processing,
     /// The provider refused or could not solve it. Never carries response text.
     Failed,

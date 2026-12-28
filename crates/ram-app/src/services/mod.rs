@@ -79,6 +79,7 @@ pub(crate) struct PageState {
     pub webhook: SecretInput,
     pub has_webhook: bool,
     pub webhook_error: Option<Explanation>,
+    pub captcha: crate::view::settings::captcha::Typed,
     /// `None` while the log is read.
     pub cookie_reads: Option<Vec<CookieRead>>,
     /// `None` until the About page has asked.
@@ -526,6 +527,7 @@ impl App {
         self.services.page.token = None;
         self.services.page.webhook.clear();
         self.services.page.webhook_error = None;
+        self.services.page.captcha = Default::default();
         self.schedule.webhook.clear();
         self.schedule.webhook_error = None;
         self.schedule.skipped = None;

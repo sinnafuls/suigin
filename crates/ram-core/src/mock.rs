@@ -15,6 +15,7 @@ use crate::RedactedBody;
 use crate::account::{
     AccountId, Credential, JobId, JoinTarget, PlaceId, PrivateCode, UniverseId, UserId,
 };
+use crate::challenge::{Challenge, ChallengePass, ContinueResult, PowPuzzle, TicketReply};
 use crate::error::{ApiError, LaunchError, VaultError, WatchError};
 use crate::instance::{ProcessKey, ProcessPriority, WindowRect};
 use crate::quick_login::{DeviceInfo, LoginOffer, OfferStatus, PendingApproval, QuickLoginCode};
@@ -25,9 +26,9 @@ use crate::roblox::{
 use crate::secret::SecretString;
 use crate::settings::SingletonMode;
 use crate::traits::{
-    AccountActionsApi, AuthApi, Backup, ClientLauncher, CookieSink, GamesApi, LaunchRequest,
-    ProcessControl, ProcessSample, QuickLoginApi, SingletonGuard, UsersApi, Vault, VaultData,
-    VaultKey,
+    AccountActionsApi, AuthApi, Backup, ChallengeApi, ClientLauncher, CookieSink, GamesApi,
+    LaunchRequest, ProcessControl, ProcessSample, QuickLoginApi, SingletonGuard, UsersApi, Vault,
+    VaultData, VaultKey,
 };
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -47,6 +48,8 @@ pub struct MockApi {
     pub banned: Mutex<Option<String>>,
     /// The next `experience_ban` is rate limited for this long.
     pub ban_limit: Mutex<Option<std::time::Duration>>,
+    /// The next `experience_ban` meets a security check.
+    pub ban_challenge: Mutex<bool>,
     pub private: Mutex<Vec<PrivateServer>>,
     pub servers: Mutex<Vec<GameServer>>,
     pub presences: Mutex<Vec<Presence>>,
@@ -54,6 +57,10 @@ pub struct MockApi {
     pub picture: Mutex<Option<Vec<u8>>>,
     pub offer_states: Mutex<VecDeque<OfferStatus>>,
     pub failures: Mutex<VecDeque<ApiError>>,
+    /// Challenges the next ticket requests meet, one per request.
+    pub challenges: Mutex<VecDeque<Challenge>>,
+    /// What the next continued challenges answer. `Done` when empty.
+    pub continued: Mutex<VecDeque<ContinueResult>>,
     /// Replaces the cookie of the next successful `validate`.
     pub rotate_on_validate: Mutex<Option<SecretString>>,
     pub calls: Mutex<Vec<&'static str>>,
@@ -118,6 +125,53 @@ async fn yield_once() {
     .await;
 }
 
+/// The puzzle is made up: 2^(2^3) mod 253 is 3.
+#[async_trait]
+impl ChallengeApi for MockApi {
+    async fn ticket_or_challenge(
+        &self,
+        who: &Credential,
+        _pass: Option<&ChallengePass>,
+    ) -> ApiResult<TicketReply> {
+        self.call_as("ticket_or_challenge", &who.cookie)?;
+        Ok(match lock(&self.challenges).pop_front() {
+            Some(challenge) => TicketReply::Challenge(challenge),
+            None => TicketReply::Ticket("FAKE-TICKET".into()),
+        })
+    }
+
+    async fn pow_puzzle(&self, who: &Credential, _session: &SecretString) -> ApiResult<PowPuzzle> {
+        self.call_as("pow_puzzle", &who.cookie)?;
+        Ok(PowPuzzle {
+            puzzle_type: "1".to_owned(),
+            artifacts: r#"{"N":"253","A":2,"T":3}"#.to_owned(),
+        })
+    }
+
+    async fn pow_answer(
+        &self,
+        who: &Credential,
+        _session: &SecretString,
+        solution: &str,
+    ) -> ApiResult<Option<SecretString>> {
+        self.call_as("pow_answer", &who.cookie)?;
+        Ok((solution == "3").then(|| "FAKE-REDEMPTION".into()))
+    }
+
+    async fn continue_challenge(
+        &self,
+        who: &Credential,
+        _id: &SecretString,
+        _kind: &str,
+        _metadata: &SecretString,
+    ) -> ApiResult<ContinueResult> {
+        self.call_as("continue_challenge", &who.cookie)?;
+        Ok(lock(&self.continued)
+            .pop_front()
+            .unwrap_or(ContinueResult::Done))
+    }
+}
+
 #[async_trait]
 impl AuthApi for MockApi {
     async fn validate(&self, cookie: &SecretString) -> ApiResult<NewLogin> {
@@ -140,6 +194,10 @@ impl AuthApi for MockApi {
     }
     async fn auth_ticket(&self, who: &Credential) -> ApiResult<SecretString> {
         self.call_as("auth_ticket", &who.cookie)?;
+        if let Some(challenge) = lock(&self.challenges).pop_front() {
+            let kind = Some(challenge.kind);
+            return Err(ApiError::ChallengeRequired { kind });
+        }
         Ok("FAKE-TICKET".into())
     }
     async fn sign_out_others(&self, who: &Credential) -> ApiResult<SecretString> {
@@ -327,6 +385,9 @@ impl GamesApi for MockApi {
     }
     async fn experience_ban(&self, who: &Credential, _: PlaceId) -> ApiResult<Option<String>> {
         self.call_as("experience_ban", &who.cookie)?;
+        if std::mem::take(&mut *lock(&self.ban_challenge)) {
+            return Err(ApiError::ChallengeRequired { kind: None });
+        }
         if let Some(wait) = lock(&self.ban_limit).take() {
             return Err(ApiError::RateLimited {
                 retry_after: Some(wait),

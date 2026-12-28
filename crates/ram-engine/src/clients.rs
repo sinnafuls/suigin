@@ -450,8 +450,7 @@ impl Engine {
         }
         // Read again: the cookie may have been replaced meanwhile. The ticket
         // comes last because it is short-lived.
-        let who = self.store.credential(id)?;
-        let ticket = self.api.auth_ticket(&who).await?;
+        let ticket = self.launch_ticket(id).await?;
         let account = self
             .store
             .read(|data| store::find(data, id).map(|r| r.account.clone()))?

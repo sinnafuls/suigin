@@ -15,6 +15,7 @@ use time::macros::datetime;
 use super::*;
 
 mod ban;
+mod challenges;
 mod chaos;
 mod finished;
 mod helper;

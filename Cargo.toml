@@ -17,6 +17,7 @@ ram-launch = { path = "crates/ram-launch" }
 ram-watch = { path = "crates/ram-watch" }
 ram-server = { path = "crates/ram-server" }
 ram-browser = { path = "crates/ram-browser" }
+ram-captcha = { path = "crates/ram-captcha" }
 ram-engine = { path = "crates/ram-engine" }
 
 async-trait = "0.1.95"

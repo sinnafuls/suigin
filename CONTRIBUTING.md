@@ -40,7 +40,9 @@ sign out of all Roblox sessions and change the password.
 
 These will not be merged, in any form:
 
-- solving or bypassing captchas;
+- solving or bypassing captchas, beyond the opt-in that exists: proof-of-work at launch and handing a captcha to a
+  service the user configured, both off by default behind their own notices;
+- guessing at challenge formats nobody has documented;
 - creating accounts in bulk;
 - injecting code into the client;
 - reading or writing the client's memory;

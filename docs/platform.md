@@ -335,6 +335,10 @@ Recommended design (judgement):
   `GetAvailableCoreWebView2BrowserVersionString`; on failure link to Microsoft's
   installer.
 
+Captchas (2026-12-28): the app solves none in a web view. A check it cannot answer is completed by the user in the
+account's browser window, which opens on `https://www.roblox.com/home` with the account's cookie; that Roblox shows
+the check there is assumed. No WebView2 debug port is opened.
+
 ## 7. Open questions, in order
 
 1. Section 1 test on the current build.

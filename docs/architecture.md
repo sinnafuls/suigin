@@ -13,6 +13,9 @@ vault   api   launch  watch  browser
              ram-core               types, errors, Secret, traits, events
 ```
 
+`ram-captcha` is a pure crate used by `ram-engine`: challenge classification, the proof-of-work arithmetic and the
+reply formats of solvers. It depends only on `ram-core` and does no input or output.
+
 `ram-vault`, `ram-api`, `ram-launch`, `ram-watch` and `ram-browser` never depend
 on each other. Only `ram-engine`, `ram-app` and `ram-cli` join them together.
 
@@ -27,6 +30,7 @@ Constructors the engine and front ends rely on. Errors are the `ram-core` types.
 | `ram-launch` | `WindowsLauncher::new(LaunchSettings)` with `set_settings(&self, LaunchSettings)` implements `ClientLauncher`; `NamedObjectGuard::new()` implements `SingletonGuard`; `queue::LaunchQueue` |
 | `ram-watch` | `WindowsProcesses::new()` implements `ProcessControl`; `logs::LogTracker`; `rules` (close rules), `relaunch::RelaunchTracker`, `layout` |
 | `ram-browser` | `BrowserHost` starts the WebView2 helper process |
+| `ram-captcha` | `classify`, `PowChallenge`, `TimeLock`, `solver_status`, `omocaptcha` |
 | `ram-engine` | `Engine`, the only object front ends talk to |
 | `ram-server` | `start(Arc<Engine>, Options) -> Result<Handle, StartError>`, see `local-api.md` |
 | `ram-update` | `Updater`, `recover(exe)`, `updates_enabled()`, see `releasing.md` |
@@ -99,8 +103,8 @@ Constructors the engine and front ends rely on. Errors are the `ram-core` types.
 
 - A state is saved with the account. Only what Roblox says about the account sets
   `expired`, `moderated` or `needs_security_check`; a network fault, a rate limit
-  or an unknown answer never does. A security check is only ever answered by the
-  user.
+  or an unknown answer never does. A security check is answered by the user,
+  unless they turned on answering in Settings, Captcha (see below).
 - Renewing a sign-in means signing out every other session, so it needs the
   setting and its accepted notice. The attempt is written to disk before the
   request is sent. When the answer is lost or holds no cookie, the old cookie is
@@ -146,6 +150,18 @@ Constructors the engine and front ends rely on. Errors are the `ram-core` types.
 - A place list is looked for under the account, then its group, then
   `ListOwner::Global`. A list file (`ram_core::place_file`) only ever adds to a
   list and never holds private server codes.
+
+## Launch challenges
+
+- With Captcha settings off, a launch asks for its ticket as before; a challenge is `ChallengeRequired`, which marks
+  the account `needs_security_check`, stops its group's schedule and offers the account's browser window.
+- With them on, `ram-engine/src/challenges.rs` takes over the ticket request only. Proof-of-work is solved on a
+  blocking thread that stops when the launch is cancelled. A captcha goes to the third-party solver if that has its
+  own accepted notice. At most `max_calls` challenges (never more than 5) are answered per launch.
+- Anything else stops as above: unknown types, proof-of-space, unreadable metadata or puzzles, refused answers. A
+  ban or a dead cookie met on the way is reported as what it is.
+- The solver gets the cookie over the same transport as the completion webhook: `https`, public addresses only,
+  checked and pinned, no proxy, no redirect, 10 s to connect and 120 s in all.
 
 ## Around a launch
 

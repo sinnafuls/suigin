@@ -10,6 +10,7 @@ use crate::account::{
     AccountId, AccountRecord, BrowserTrackerId, Credential, JobId, JoinTarget, PlaceId, UniverseId,
     UserId,
 };
+use crate::challenge::{ChallengePass, ContinueResult, PowPuzzle, TicketReply};
 use crate::error::{ApiError, LaunchError, VaultError, WatchError};
 use crate::instance::{ConnectionState, ProcessKey, ProcessPriority, WindowRect};
 use crate::quick_login::{LoginOffer, OfferStatus, PendingApproval, QuickLoginCode};
@@ -44,6 +45,34 @@ pub trait AuthApi: Send + Sync {
     async fn auth_ticket(&self, who: &Credential) -> ApiResult<SecretString>;
     /// Signs out every other session and returns the replacement cookie.
     async fn sign_out_others(&self, who: &Credential) -> ApiResult<SecretString>;
+}
+
+/// Launch challenges. Used only when the user turned solving on. The formats
+/// are unverified on live Roblox (docs/roblox-api.md).
+#[async_trait]
+pub trait ChallengeApi: Send + Sync {
+    /// Like [`AuthApi::auth_ticket`], keeping what a challenge said. `pass`
+    /// sends a completed challenge along with the request.
+    async fn ticket_or_challenge(
+        &self,
+        who: &Credential,
+        pass: Option<&ChallengePass>,
+    ) -> ApiResult<TicketReply>;
+    async fn pow_puzzle(&self, who: &Credential, session: &SecretString) -> ApiResult<PowPuzzle>;
+    /// The redemption token, or `None` when the answer was not accepted.
+    async fn pow_answer(
+        &self,
+        who: &Credential,
+        session: &SecretString,
+        solution: &str,
+    ) -> ApiResult<Option<SecretString>>;
+    async fn continue_challenge(
+        &self,
+        who: &Credential,
+        id: &SecretString,
+        kind: &str,
+        metadata: &SecretString,
+    ) -> ApiResult<ContinueResult>;
 }
 
 #[async_trait]
@@ -164,8 +193,14 @@ pub trait AccountActionsApi: Send + Sync {
 }
 
 /// The whole web client.
-pub trait RobloxApi: AuthApi + QuickLoginApi + UsersApi + GamesApi + AccountActionsApi {}
-impl<T: AuthApi + QuickLoginApi + UsersApi + GamesApi + AccountActionsApi> RobloxApi for T {}
+pub trait RobloxApi:
+    AuthApi + QuickLoginApi + UsersApi + GamesApi + AccountActionsApi + ChallengeApi
+{
+}
+impl<T: ChallengeApi + AuthApi + QuickLoginApi + UsersApi + GamesApi + AccountActionsApi> RobloxApi
+    for T
+{
+}
 
 // -------------------------------------------------------------------- storage
 

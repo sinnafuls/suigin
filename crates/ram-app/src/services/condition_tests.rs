@@ -28,6 +28,7 @@ async fn only_a_short_plain_answer_is_taken() {
         let completion = Completion {
             answers: Some(vec!["93.184.215.14".parse().unwrap()]),
             test_origin: Some(Url::parse(&server.uri()).unwrap()),
+            limit: None,
         };
         let address = "https://hooks.example.com/met/FAKE".into();
         let got = completion.condition(&address, "{}").await;

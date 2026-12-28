@@ -93,3 +93,18 @@ async fn a_ban_turns_the_groups_switch_off() {
     assert!(!kept.switch("Default").unwrap().enabled);
     assert_eq!(rig.launches(), 0);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_challenged_ban_check_stops_the_launch() {
+    let mut rig = checking().await;
+    *rig.api.ban_challenge.lock().unwrap() = true;
+    rig.engine.launch(vec![(rig.first, place(1234))]).unwrap();
+    assert!(matches!(
+        rig.outcome(rig.first).await,
+        LaunchStage::Failed { .. }
+    ));
+    assert_eq!(rig.launches(), 0);
+    let accounts = rig.engine.accounts().unwrap();
+    let account = accounts.iter().find(|a| a.id == rig.first).unwrap();
+    assert_eq!(account.state.kind, StateKind::NeedsSecurityCheck);
+}

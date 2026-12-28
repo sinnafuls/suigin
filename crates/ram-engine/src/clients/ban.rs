@@ -69,6 +69,10 @@ impl Engine {
         let at = Instant::now();
         let ban = match answer {
             Ok(ban) => ban,
+            // Never gone past: the launch stops and the user is asked.
+            Err(error @ ApiError::ChallengeRequired { .. }) => {
+                return Err(LaunchError::Api(error));
+            }
             Err(error) => {
                 tracing::warn!(%error, "the ban check failed, so the launch goes on");
                 if let ApiError::RateLimited { retry_after } = error {

@@ -128,6 +128,14 @@ routes! {
     /// confirmed, but v1 against v2 is unproven. v2 is deliberately not tried.
     SIGN_OUT_OTHERS = POST Auth "/v1/logoutfromallsessionsandreauthenticate";
 
+    // ---- Launch challenges. All assumed from public reverse engineering.
+    /// assumed; unverified live
+    POW_PUZZLE = GET Apis "/proof-of-work-service/v1/pow-puzzle";
+    /// assumed; unverified live
+    POW_ANSWER = POST Apis "/proof-of-work-service/v1/pow-puzzle";
+    /// assumed; unverified live
+    CHALLENGE_CONTINUE = POST Apis "/challenge/v1/continue";
+
     // ---- Users, presence, thumbnails
     /// confirmed
     USERNAMES = POST Users "/v1/usernames/users";

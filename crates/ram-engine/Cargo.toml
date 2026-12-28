@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 async-trait.workspace = true
+ram-captcha.workspace = true
 ram-core.workspace = true
 ram-launch.workspace = true
 ram-watch.workspace = true
