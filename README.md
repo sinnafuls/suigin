@@ -11,13 +11,13 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/status-in%20development-d29922?style=flat&colorA=222222" alt="Status: in development">
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-c8c8cc?style=flat&colorA=222222" alt="Windows 10 and 11">
   <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/Rust-DEA584?style=flat&colorA=222222&logo=rust&logoColor=white" alt="Rust"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-GPL--3.0-3FB950?style=flat&colorA=222222" alt="Licence: GPL-3.0"></a>
 </p>
 
 <p align="center">
+  <a href="#download">Download</a> ·
   <a href="#build">Build</a> ·
   <a href="#your-accounts">Your accounts</a> ·
   <a href="#documentation">Documentation</a> ·
@@ -31,8 +31,13 @@ helps you fix what broke. It is a Rust rebuild of
 [Roblox Account Manager](https://github.com/ic3w0lf22/Roblox-Account-Manager) by ic3w0lf22, which is now archived.
 
 > [!NOTE]
-> There is no release yet. Tests run against a mock server, and only the basics have been tried on live
-> Roblox. The [manual tests](docs/manual-tests.md) list what still needs checking there.
+> Launching, game tracking and the server list have been tried on live Roblox. Most other features have only been
+> tested against a mock server. The [manual tests](docs/manual-tests.md) list what still needs checking there.
+
+## Download
+
+Get the setup or the portable zip from [Releases](https://github.com/sinnafuls/suigin/releases). It needs Windows 10
+or 11 (x64). The programs have no code-signing certificate, so Windows may warn about an unknown publisher.
 
 ## At a glance
 

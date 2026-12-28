@@ -5,15 +5,10 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 
 ## [Unreleased]
 
-Nothing has been released. A first try on live Roblox worked for launching and browsing games; most features have
-not been tried there.
+## [1.0.0] - 2026-12-28
 
-### Fixed
-
-- Presence is asked for as a signed-in account, because Roblox now refuses it otherwise. The refusal was shown as
-  "This account is signed out" although the account was fine.
-- "Remove" is in line with "Launch", the lines above them meet, and a long sign-in state no longer pushes the side
-  panel out of place.
+The first release. Launching, game tracking, the server list and the signed-in browser have been tried on live
+Roblox. Most other features have been tested only against a mock server; `docs/manual-tests.md` lists them.
 
 ### Added
 
@@ -54,15 +49,9 @@ not been tried there.
 - Joining games through a launch queue that spaces launches out and retries only what failed, with optional running
   of several clients at once (off by default).
 - Watching running clients, with rules for closing and relaunching them.
-- Engine support, without screens yet, for saved sessions, window layouts, notifications, account tools and server
-  choice.
-- A library for signed updates, not yet offered by the window.
+- Saved sessions with window layouts, notifications, account tools, and a server list to choose from.
+- Signed updates, checked for and installed from About.
 - Portable zip and per-user installer packaging.
 - **Open browser at…**: a Roblox address, group link or group ID, opened signed in as each selected account. Joining
   a group is still a button you press in the window.
 - **Copy**, **Launch link**: the `roblox://` link of a game, server or private server, which signs nobody in.
-
-### Fixed
-
-- A frame rate cap that a closing client wrote back is restored once no client runs.
-- Another program's window can no longer make Suigin exit at start as if it were already open.

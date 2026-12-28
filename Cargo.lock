@@ -3438,7 +3438,7 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "ram-api"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "ram-core",
@@ -3456,7 +3456,7 @@ dependencies = [
 
 [[package]]
 name = "ram-app"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "arboard",
  "async-trait",
@@ -3492,7 +3492,7 @@ dependencies = [
 
 [[package]]
 name = "ram-browser"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "ram-core",
  "rcgen",
@@ -3511,7 +3511,7 @@ dependencies = [
 
 [[package]]
 name = "ram-cli"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "clap",
  "http-body-util",
@@ -3534,7 +3534,7 @@ dependencies = [
 
 [[package]]
 name = "ram-core"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "proptest",
@@ -3549,7 +3549,7 @@ dependencies = [
 
 [[package]]
 name = "ram-engine"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "ram-core",
@@ -3566,7 +3566,7 @@ dependencies = [
 
 [[package]]
 name = "ram-launch"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "percent-encoding",
@@ -3583,7 +3583,7 @@ dependencies = [
 
 [[package]]
 name = "ram-server"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "form_urlencoded",
  "http-body-util",
@@ -3605,7 +3605,7 @@ dependencies = [
 
 [[package]]
 name = "ram-update"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "minisign",
  "minisign-verify",
@@ -3624,7 +3624,7 @@ dependencies = [
 
 [[package]]
 name = "ram-vault"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -3644,7 +3644,7 @@ dependencies = [
 
 [[package]]
 name = "ram-watch"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "proptest",
  "ram-core",
