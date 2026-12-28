@@ -4,6 +4,7 @@
 //! A page is a variant of [`Page`] and a file that exports a [`PageDef`].
 
 mod accounts;
+mod browser_at;
 mod detail;
 mod dialogs;
 mod frame;

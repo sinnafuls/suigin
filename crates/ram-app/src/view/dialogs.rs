@@ -17,6 +17,7 @@ use crate::quick_login::{APPROVE_AFTER, AddAccount, AddStep, QuickLogin, Step, i
 use crate::theme::{self, Type};
 use crate::widgets::{self, Button, RiskAnswer, Status, Tone, Width};
 
+use super::browser_at;
 use super::forget;
 use super::gate::{error, password};
 use super::palette::{self, Choice};
@@ -201,6 +202,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) -> Option<Rect> {
                 browser_sign_in(ui, d, act);
             }),
         },
+        Dialog::BrowserAt(d) => act = browser_at::dialog(app, ui, d).map(Act::Run),
         Dialog::Secret(id, kind) => secret(ui, &app.name_of(*id), *id, *kind, &mut act),
         Dialog::Palette(d) => {
             if let Some(choice) = palette::show(app, ui, d) {
