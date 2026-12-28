@@ -14,7 +14,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     BrowserProcessExitedEventHandler, CoreWebView2EnvironmentOptions,
     CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
-    DownloadStartingEventHandler, GetCookiesCompletedHandler,
+    DownloadStartingEventHandler, ExecuteScriptCompletedHandler, GetCookiesCompletedHandler,
     LaunchingExternalUriSchemeEventHandler, NavigationCompletedEventHandler,
     NavigationStartingEventHandler, NewWindowRequestedEventHandler,
     PermissionRequestedEventHandler, ProcessFailedEventHandler, WebResourceRequestedEventHandler,
@@ -32,7 +32,7 @@ use windows::core::{BOOL, HSTRING, PCWSTR, PWSTR, w};
 use windows_core::Interface;
 use zeroize::Zeroizing;
 
-use crate::protocol::{self, Failure, Reply, Request, Task};
+use crate::protocol::{self, Failure, Fill, Reply, Request, Task};
 use crate::{BrowserError, policy, profile};
 
 const SIGN_IN_URL: &str = "https://www.roblox.com/login";
@@ -47,6 +47,32 @@ const EXIT_TICKS: u64 = 100;
 /// How much of that may go on removing the session cookie.
 const FORGET_TICKS: u64 = 50;
 const REMEMBERED_REFUSALS: usize = 64;
+const FILL_EVERY: u64 = 5;
+/// How long the sign-in fields are waited for.
+const FILL_TICKS: u64 = 200;
+
+/// Types the two values into the sign-in page and nothing else: it never
+/// submits or presses anything. The values arrive as a JSON argument, so none
+/// of their text is read as script. The field ids are those the original app
+/// used and are unverified on live Roblox.
+const FILL_SCRIPT: &str = r#"(function (values) {
+  if (window.top !== window || location.protocol !== "https:"
+      || location.host !== "www.roblox.com" || location.pathname.toLowerCase() !== "/login") {
+    return false;
+  }
+  const name = document.getElementById("login-username");
+  const password = document.getElementById("login-password");
+  if (!(name instanceof HTMLInputElement) || !(password instanceof HTMLInputElement)) {
+    return false;
+  }
+  const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+  for (const [field, value] of [[name, values.username], [password, values.password]]) {
+    set.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  return true;
+})"#;
 
 /// Set only by the window tests, in code. The shipped helper uses the default,
 /// and nothing on its command line or in its environment changes it.
@@ -88,6 +114,10 @@ struct App {
     forgotten: Cell<bool>,
     forgetting: Cell<bool>,
     browser_gone: Cell<bool>,
+    /// The script still to run, with the values in it. Wiped once it worked.
+    fill: RefCell<Option<Zeroizing<Vec<u16>>>>,
+    filling: Cell<bool>,
+    fill_until: Cell<Option<u64>>,
 }
 
 fn send(reply: &Reply) {
@@ -188,7 +218,11 @@ fn open(request: &Request, options: &Options) -> Result<(), Failure> {
     }
 
     let environment = create_environment(&request.profile, &runtime, options)?;
-    let signing_in = matches!(request.task, Task::SignIn);
+    let signing_in = matches!(request.task, Task::SignIn { .. });
+    let fill = match &request.task {
+        Task::SignIn { fill: Some(fill) } => Some(fill_script(fill)?),
+        _ => None,
+    };
     let app = Rc::new(App {
         environment,
         signing_in,
@@ -201,6 +235,9 @@ fn open(request: &Request, options: &Options) -> Result<(), Failure> {
         forgotten: Cell::new(false),
         forgetting: Cell::new(false),
         browser_gone: Cell::new(false),
+        fill: RefCell::default(),
+        filling: Cell::new(false),
+        fill_until: Cell::new(None),
     });
     APP.set(Some(app.clone()));
     app.watch_browser_process().map_err(window_failure)?;
@@ -223,7 +260,7 @@ fn open(request: &Request, options: &Options) -> Result<(), Failure> {
     app.cookies.replace(Some(cookies.clone()));
 
     let url = match &request.task {
-        Task::SignIn => {
+        Task::SignIn { .. } => {
             // An earlier attempt may have been cut off after signing in.
             // SAFETY: a COM call on a live interface on its own thread.
             unsafe { cookies.DeleteAllCookies() }.map_err(window_failure)?;
@@ -248,7 +285,35 @@ fn open(request: &Request, options: &Options) -> Result<(), Failure> {
     // SAFETY: the HSTRING lives for the call.
     unsafe { webview.Navigate(&HSTRING::from(url)) }.map_err(window_failure)?;
     send(&Reply::Ready);
+    // Set only now, so that `Unfilled` can never come before `Ready`.
+    app.fill.replace(fill);
     Ok(())
+}
+
+/// The script with its argument, NUL terminated.
+fn fill_script(fill: &Fill) -> Result<Zeroizing<Vec<u16>>, Failure> {
+    #[derive(serde::Serialize)]
+    struct Values<'a> {
+        username: &'a str,
+        password: &'a str,
+    }
+    // Large enough that neither buffer moves and leaves a copy behind: JSON
+    // writes one byte as six at most.
+    let size = (fill.username.len() + fill.password.expose().len()) * 6 + FILL_SCRIPT.len() + 64;
+    let mut script = Zeroizing::new(Vec::with_capacity(size));
+    script.extend_from_slice(FILL_SCRIPT.as_bytes());
+    script.push(b'(');
+    let values = Values {
+        username: &fill.username,
+        password: fill.password.expose(),
+    };
+    serde_json::to_writer(&mut *script, &values).map_err(|_| Failure::BadRequest)?;
+    script.push(b')');
+    let script = std::str::from_utf8(&script).map_err(|_| Failure::BadRequest)?;
+    let mut wide = Zeroizing::new(Vec::with_capacity(size + 1));
+    wide.extend(script.encode_utf16());
+    wide.push(0);
+    Ok(wide)
 }
 
 fn create_environment(
@@ -667,6 +732,9 @@ impl App {
             if self.signing_in && tick.is_multiple_of(COOKIE_EVERY) {
                 self.look_for_sign_in();
             }
+            if tick.is_multiple_of(FILL_EVERY) {
+                self.try_fill(tick);
+            }
             return;
         }
         let exit_at = match self.exit_at.get() {
@@ -735,6 +803,56 @@ impl App {
         });
         if started.is_err() {
             self.forgetting.set(false);
+        }
+    }
+
+    /// Types the username and password once the sign-in page has its fields.
+    fn try_fill(self: &Rc<Self>, tick: u64) {
+        if self.fill.borrow().is_none() {
+            return;
+        }
+        let Some((window, controller)) = self
+            .views
+            .borrow()
+            .first()
+            .map(|view| (view.window, view.controller.clone()))
+        else {
+            return;
+        };
+        let until = self.fill_until.get().unwrap_or(tick + FILL_TICKS);
+        self.fill_until.set(Some(until));
+        if tick >= until {
+            self.fill.replace(None);
+            send(&Reply::Unfilled);
+            // SAFETY: our own window and a constant string.
+            let _ =
+                unsafe { SetWindowTextW(window, w!("Type your username and password - Suigin")) };
+            return;
+        }
+        // SAFETY: a COM call on a live controller on its own thread.
+        let Ok(webview) = (unsafe { controller.CoreWebView2() }) else {
+            return;
+        };
+        // SAFETY: a COM call with a valid out pointer.
+        let page = uri(|out| unsafe { webview.Source(out) });
+        if !page.is_ok_and(|page| policy::is_login_page(&page)) || self.filling.replace(true) {
+            return;
+        }
+        let app = self.clone();
+        let handler = ExecuteScriptCompletedHandler::create(Box::new(move |result, value| {
+            if result.is_ok() && value == "true" {
+                app.fill.replace(None);
+            }
+            app.filling.set(false);
+            Ok(())
+        }));
+        let started = self.fill.borrow().as_ref().map(|script| {
+            // SAFETY: `script` is NUL terminated and outlives the call, which
+            // copies it.
+            unsafe { webview.ExecuteScript(PCWSTR(script.as_ptr()), &handler) }
+        });
+        if !matches!(started, Some(Ok(()))) {
+            self.filling.set(false);
         }
     }
 

@@ -28,7 +28,10 @@ pub(crate) struct Request {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) enum Task {
-    SignIn,
+    SignIn {
+        /// Typed into the sign-in page. Nothing is ever submitted.
+        fill: Option<Fill>,
+    },
     Browse {
         #[serde(serialize_with = "expose", deserialize_with = "wrap")]
         cookie: SecretString,
@@ -37,11 +40,20 @@ pub(crate) enum Task {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct Fill {
+    pub username: String,
+    #[serde(serialize_with = "expose", deserialize_with = "wrap")]
+    pub password: SecretString,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) enum Reply {
     /// Sent every couple of seconds so a hung helper is noticed.
     Alive,
     /// The window is open and loading its first page.
     Ready,
+    /// The sign-in fields were not found, so the user has to type.
+    Unfilled,
     SignedIn {
         #[serde(serialize_with = "expose", deserialize_with = "wrap")]
         cookie: SecretString,
@@ -212,7 +224,13 @@ mod tests {
         let reply = Reply::SignedIn {
             cookie: "FAKE-COOKIE-1".into(),
         };
-        let shown = format!("{:?} {reply:?}", browse("x"));
+        let fill = Task::SignIn {
+            fill: Some(Fill {
+                username: "zz_a".into(),
+                password: "FAKE-PASSWORD".into(),
+            }),
+        };
+        let shown = format!("{:?} {reply:?} {fill:?}", browse("x"));
         assert!(!shown.contains("FAKE"), "{shown}");
         let body = br#"{"SignedIn":{"cookie":["FAKE-COOKIE-1"]}}"#;
         let error = decode::<Reply>(body).unwrap_err();

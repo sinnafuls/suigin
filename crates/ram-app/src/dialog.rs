@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use ram_core::roblox::NewLogin;
 use ram_core::traits::{Backup, ImportPreview};
 use ram_core::{AccountId, Explanation, SecretString};
 use ram_engine::ImportSummary;
@@ -12,6 +13,7 @@ use crate::browser_at::BrowserAt;
 use crate::clipboard::SecretKind;
 use crate::paste::CookieLine;
 use crate::quick_login::{AddAccount, QuickLogin};
+use crate::signin_list::LoginWindow;
 use crate::view::{GameDialog, PaletteState, ScheduleDialog, ToolDialog};
 
 /// The text of a password or cookie field. Wiped when dropped.
@@ -56,6 +58,12 @@ pub(crate) struct CookieEntry {
     pub cookie: SecretInput,
     /// Several cookies being added one by one.
     pub lines: Vec<CookieLine>,
+    /// The lines were shown and the user started them.
+    pub started: bool,
+    /// The sign-in window of a `username:password` line.
+    pub window: Option<LoginWindow>,
+    /// Who signed in, when it was not the user the line names.
+    pub other: Option<NewLogin>,
     pub busy: bool,
     pub error: Option<Explanation>,
 }
@@ -116,6 +124,7 @@ pub(crate) enum Risk {
     LocalApi,
     ReadCookies,
     AutoRefresh,
+    Regions,
 }
 
 impl Risk {
@@ -126,6 +135,7 @@ impl Risk {
             Self::LocalApi => "Turn on the local API?",
             Self::ReadCookies => "Let the local API read cookies?",
             Self::AutoRefresh => "Renew old sign-ins by itself?",
+            Self::Regions => "Show where servers are?",
         }
     }
 
@@ -171,6 +181,17 @@ impl Risk {
                      signed out on every other device, including your phone and browser.",
                     "It has not yet been confirmed to work on live Roblox. A sign-in could be \
                      lost, so keep a way to sign in again.",
+                ],
+            ),
+            Self::Regions => (
+                "Adds a Show regions button to the server list on the Games page. Nothing is \
+                 asked until you press it.",
+                &[
+                    "Roblox is asked about each listed server as the chosen account, as if it \
+                     were about to join.",
+                    "The IP address of each game server is sent to the lookup service you \
+                     enter. No cookie or account data is sent, but the service sees your IP \
+                     address.",
                 ],
             ),
             Self::ReadCookies => (

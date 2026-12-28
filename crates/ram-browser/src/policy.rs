@@ -32,6 +32,14 @@ pub(crate) fn allows_page(url: &str, signing_in: bool) -> bool {
         || (signing_in && SIGN_IN_HOSTS.contains(&host))
 }
 
+/// Roblox's sign-in page, the only one a username and password are typed into.
+pub(crate) fn is_login_page(url: &str) -> bool {
+    allows_page(url, false)
+        && Url::parse(url).is_ok_and(|url| {
+            url.host_str() == Some("www.roblox.com") && url.path().eq_ignore_ascii_case("/login")
+        })
+}
+
 /// The top-level page, or a new window. `about:blank` is what both start as.
 pub(crate) fn allows_top_level(url: &str, signing_in: bool) -> bool {
     url == "about:blank" || allows_page(url, signing_in)
@@ -94,6 +102,26 @@ mod tests {
         for (url, account, sign_in) in table {
             assert_eq!(allows_page(url, false), account, "{url} (account)");
             assert_eq!(allows_page(url, true), sign_in, "{url} (sign-in)");
+        }
+    }
+
+    #[test]
+    fn only_the_login_page_is_filled() {
+        for (url, filled) in [
+            ("https://www.roblox.com/login", true),
+            ("https://www.roblox.com/Login?returnUrl=x#y", true),
+            ("https://roblox.com/login", false),
+            ("https://web.roblox.com/login", false),
+            ("https://www.roblox.com/", false),
+            ("https://www.roblox.com/login/help", false),
+            ("https://www.roblox.com/upgrades/login", false),
+            ("http://www.roblox.com/login", false),
+            ("https://www.roblox.com:8443/login", false),
+            ("https://www.roblox.com.evil.example/login", false),
+            ("https://evil.example/https://www.roblox.com/login", false),
+            ("about:blank", false),
+        ] {
+            assert_eq!(is_login_page(url), filled, "{url}");
         }
     }
 

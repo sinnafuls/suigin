@@ -160,11 +160,11 @@ In the tables, "-" means the original writes no value at start and reads false, 
 | `AsyncJoin` | false | wait for the launcher instead of a delay | no |
 | `DisableAgingAlert` | false | hide the aging indicator | yes, when true |
 | `SavePasswords` | true | keep passwords typed at login | yes |
-| `ServerRegionFormat` | `<city>, <countryCode>` | region text template | no |
+| `ServerRegionFormat` | `<city>, <countryCode>` | region text template | yes, as text |
 | `MaxRecentGames` | 8 | recent games kept | yes |
 | `ShuffleChoosesLowestServer` | false | stored only; never read | no |
 | `ShufflePageCount` | 5 | server pages scanned when shuffling | yes |
-| `IPApiLink` | `http://ip-api.com/json/<ip>` | geolocation URL | no |
+| `IPApiLink` | `http://ip-api.com/json/<ip>` | geolocation URL | only an `https` one with `<ip>`; the default is dropped, another is reported. Server regions stay off |
 | `WindowScale` | from screen height | UI scale | no |
 | `ScaleFonts` | true | scale fonts with the window | no |
 | `AutoCookieRefresh` | true | refresh stale cookies | left off, and the import says so |

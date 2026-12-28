@@ -20,6 +20,7 @@ fn main() {
 #[cfg(windows)]
 mod imp {
     use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
     use std::{env, fs};
@@ -77,6 +78,10 @@ mod imp {
         hits: Mutex<Vec<Hit>>,
         /// Script run by `/login`, and whether it sets the session cookie.
         login: Mutex<(&'static str, bool)>,
+        /// The page of `/login` when it is a form, and where else it is served.
+        form: Mutex<Option<String>>,
+        /// Where `www.roblox.com/login` sends the window instead.
+        away: Mutex<Option<&'static str>>,
     }
 
     impl Site {
@@ -101,7 +106,17 @@ mod imp {
             panic!("no request for {path}; saw {seen:?}");
         }
 
-        fn respond(&self, path: &str) -> String {
+        fn respond(&self, host: &str, path: &str) -> String {
+            let away = *self.away.lock().unwrap();
+            if let Some(away) = away
+                && host == "www.roblox.com"
+                && path == "/login"
+            {
+                return format!(
+                    "HTTP/1.1 302 Found\r\nLocation: {away}\r\nContent-Length: 0\r\n\
+                     Connection: close\r\n\r\n"
+                );
+            }
             let page = |script: &str, headers: &str| {
                 let body = format!("<!doctype html><title>t</title><script>{script}</script>");
                 format!(
@@ -110,7 +125,16 @@ mod imp {
                     body.len()
                 )
             };
+            let form = self.form.lock().unwrap().clone();
             match path {
+                "/login" | "/other" if form.is_some() => {
+                    let body = form.unwrap_or_default();
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\
+                         Cache-Control: no-store\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                }
                 "/login" => {
                     let (script, sets_cookie) = *self.login.lock().unwrap();
                     let cookie = if sets_cookie {
@@ -212,7 +236,7 @@ mod imp {
                 .map_or_else(String::new, |(_, value)| value.trim().to_owned())
         };
         let path = head.split_whitespace().nth(1).unwrap_or("/").to_owned();
-        let reply = site.respond(&path);
+        let reply = site.respond(&header("host"), &path);
         site.hits.lock().unwrap().push(Hit {
             host: header("host"),
             path,
@@ -277,6 +301,103 @@ mod imp {
             close_window(helper).await;
         });
         result
+    }
+
+    /// A stand-in for the sign-in form. It reports what its fields hold, and
+    /// anything that submits or presses.
+    const FORM: &str = r#"<!doctype html><title>t</title>
+<form action="/submitted" method="post">
+<input id="login-username"><input id="login-password" type="password">
+<button id="login-button" type="submit">Log In</button></form>
+<script>
+const hex = (v) => Array.from(new TextEncoder().encode(v), (b) => b.toString(16).padStart(2, "0")).join("");
+const [name, password] = ["login-username", "login-password"].map((id) => document.getElementById(id));
+document.forms[0].addEventListener("submit", () => fetch("/submit-event"));
+document.querySelector("button").addEventListener("click", () => fetch("/clicked"));
+const report = setInterval(() => {
+  if (!name.value || !password.value) return;
+  clearInterval(report);
+  setTimeout(() => fetch(`/filled/${hex(name.value)}/${hex(password.value)}/${window.broke ?? "no"}`), 500);
+}, 100);
+fetch("/loaded");
+</script>"#;
+
+    /// Signs in with `password` typed, until `page` is done with the window.
+    /// Returns how often the fields were reported missing.
+    async fn filled_sign_in(
+        host: &BrowserHost,
+        helper: &Path,
+        site: &Site,
+        password: &SecretString,
+        page: impl Future<Output = ()>,
+    ) -> usize {
+        site.hits.lock().unwrap().clear();
+        let missed = AtomicUsize::new(0);
+        let window = host.sign_in_filled("zz_alpha", password, || {
+            missed.fetch_add(1, Ordering::SeqCst);
+        });
+        let (ended, ()) = tokio::join!(timeout(Duration::from_secs(60), window), async {
+            page.await;
+            close_window(helper).await;
+        });
+        let ended = ended.expect("sign-in did not finish").unwrap();
+        assert!(matches!(ended, SignIn::Closed), "{ended:?}");
+        missed.load(Ordering::SeqCst)
+    }
+
+    fn sent(site: &Site, start: &str) -> Vec<String> {
+        let paths = site.hits().into_iter().map(|h| h.path);
+        paths.filter(|p| p.starts_with(start)).collect()
+    }
+
+    async fn fills(site: &Site, host: &BrowserHost, helper: &Path) {
+        let hex = |text: &str| text.bytes().map(|b| format!("{b:02x}")).collect::<String>();
+        // Would run if it were ever read as script or markup.
+        let hostile = "\"');window.broke='yes';//\\\" </script>\u{2028}`${window.broke='yes'}`\\";
+        *site.form.lock().unwrap() = Some(FORM.to_owned());
+
+        let password = SecretString::from(hostile);
+        filled_sign_in(host, helper, site, &password, async {
+            for _ in 0..300 {
+                if !sent(site, "/filled/").is_empty() {
+                    break;
+                }
+                sleep(Duration::from_millis(100)).await;
+            }
+            sleep(Duration::from_secs(1)).await;
+        })
+        .await;
+        let expected = format!("/filled/{}/{}/no", hex("zz_alpha"), hex(hostile));
+        assert_eq!(sent(site, "/filled/"), [expected]);
+        for path in ["/submitted", "/submit-event", "/clicked"] {
+            assert!(site.find(path).is_empty(), "{path}");
+        }
+        println!("ok: the sign-in fields are filled and nothing is submitted");
+
+        for away in [
+            "https://web.roblox.com/login",
+            "https://roblox.com/login",
+            "https://www.roblox.com/other",
+        ] {
+            *site.away.lock().unwrap() = Some(away);
+            filled_sign_in(host, helper, site, &password, async {
+                site.wait_for("/loaded").await;
+                sleep(Duration::from_secs(3)).await;
+            })
+            .await;
+            assert!(sent(site, "/filled/").is_empty(), "filled on {away}");
+        }
+        *site.away.lock().unwrap() = None;
+        println!("ok: nothing is filled on another host or path");
+
+        *site.form.lock().unwrap() = None;
+        *site.login.lock().unwrap() = ("", false);
+        let missed = filled_sign_in(host, helper, site, &password, async {
+            sleep(Duration::from_secs(25)).await;
+        })
+        .await;
+        assert_eq!(missed, 1);
+        println!("ok: missing fields are reported");
     }
 
     async fn tests() {
@@ -408,6 +529,8 @@ mod imp {
         assert!(!profiles.join(a.to_string()).exists());
         assert!(profiles.join(b.to_string()).exists());
         println!("ok: a closed profile is deleted");
+
+        fills(&site, &host, &helper).await;
 
         let none = copy_helper(dir.path(), &format!("{port}-noruntime"));
         let result = BrowserHost::new(&profiles, Some(none)).sign_in().await;

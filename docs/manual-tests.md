@@ -355,6 +355,29 @@ sign-in.
 3. With a cap set, launch, change nothing and close the client. Pass: within a
    scan `FramerateCap` in `GlobalBasicSettings_13.xml` is your old value.
 
+### 38. Server regions
+
+1. In Settings, General, turn on **Show where servers are** and enter an `https`
+   lookup address with `<ip>` that you trust.
+2. On Games, open a game's servers and press **Show regions**. Pass: rows fill
+   in with places that fit the servers' ping. Note which reply fields the service
+   uses, and fix the region format if a row shows `?`.
+3. Note whether Roblox limits the probes, and after how many. Pass: the page says
+   it stopped.
+4. Join one of the servers. Pass: the probe did not get in the way.
+
+### 39. Username and password lines
+
+1. Use only your own test accounts. Paste two `username:password` lines into
+   Add account, Paste cookies, and press **Sign in**. Pass: the list says how each
+   line was read, shows no password and opens nothing.
+2. Press **Start**. Pass: one window opens with both fields filled, and nothing is
+   sent until you press Log in. The field names (`login-username`,
+   `login-password`) are unverified: if the fields stay empty, the dialog says to
+   type them.
+3. Pass: Roblox accepts the filled form as if you had typed it.
+4. Close the second window. Pass: the list stops and waits for you.
+
 ## Not ready to run
 
 ### 17. Updates

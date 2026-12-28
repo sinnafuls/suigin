@@ -31,6 +31,8 @@ struct Window {
 pub(crate) struct Access {
     pub pictures: Pictures,
     pub browsers: Browsers,
+    #[cfg(test)]
+    pub windows: Option<crate::signin_list::FakeWindows>,
     /// A secret we put on the clipboard.
     pub held: Option<Held>,
     /// Put the keyboard in the launch bar's first text field.

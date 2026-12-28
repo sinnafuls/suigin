@@ -1214,6 +1214,7 @@ impl App {
         self.commit_settings();
         self.commit_session();
         self.page = page;
+        self.games.regions.leave();
         self.row_menu = false;
         self.tools = None;
         self.theme_draft = None;
@@ -1568,6 +1569,10 @@ fn set_risky(settings: &mut Settings, risk: Risk, on: bool) {
             settings.general.auto_refresh_risk_accepted |= on;
         }
         Risk::LocalApi => settings.api.enabled = on,
+        Risk::Regions => {
+            settings.regions.enabled = on;
+            settings.regions.notice_accepted |= on;
+        }
         Risk::ReadCookies => {
             settings.api.scopes.retain(|s| *s != ApiScope::ReadCookies);
             if on {
@@ -1578,16 +1583,18 @@ fn set_risky(settings: &mut Settings, risk: Risk, on: bool) {
 }
 
 /// Imported settings never turn on what needs a notice first.
-fn leave_risky_off(settings: &mut Settings) {
+pub(crate) fn leave_risky_off(settings: &mut Settings) {
     for risk in [
         Risk::MultiInstance,
         Risk::CookieFile,
         Risk::LocalApi,
         Risk::ReadCookies,
         Risk::AutoRefresh,
+        Risk::Regions,
     ] {
         set_risky(settings, risk, false);
     }
+    settings.regions.notice_accepted = false;
     settings.launch.multi_instance_risk_accepted = false;
     settings.general.auto_refresh_risk_accepted = false;
 }

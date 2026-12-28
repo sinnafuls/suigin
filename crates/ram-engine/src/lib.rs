@@ -466,6 +466,22 @@ impl Engine {
         self.save_login(login, password).await
     }
 
+    /// Who a cookie belongs to, without saving anything.
+    pub async fn identify(&self, cookie: SecretString) -> Result<NewLogin, EngineError> {
+        let _signing = self.signing.lock().await;
+        Ok(self.api.validate(&cookie).await?)
+    }
+
+    /// [`Self::add_pasted`] for a sign-in that [`Self::identify`] answered for.
+    pub async fn add_identified(
+        &self,
+        login: NewLogin,
+        password: Option<SecretString>,
+    ) -> Result<AccountId, EngineError> {
+        let _signing = self.signing.lock().await;
+        self.save_login(login, password).await
+    }
+
     /// Renews the cookie of one account. Refuses a different user's cookie.
     pub async fn sign_in_again(
         &self,

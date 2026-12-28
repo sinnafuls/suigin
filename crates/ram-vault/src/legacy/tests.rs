@@ -312,6 +312,39 @@ fn files_beside_the_accounts_are_mapped_with_risky_features_off() {
 }
 
 #[test]
+fn region_text_is_imported_and_the_feature_stays_off() {
+    // (the address in the file, the one taken, whether it is reported)
+    for (address, taken, reported) in [
+        (
+            "https://lookup.example/<ip>",
+            "https://lookup.example/<ip>",
+            false,
+        ),
+        // The original's default, which is plain http.
+        ("http://ip-api.com/json/<ip>", "", false),
+        ("http://lookup.example/<ip>", "", true),
+        ("https://lookup.example/", "", true),
+    ] {
+        let ini = format!("[General]\r\nIPApiLink={address}\r\nServerRegionFormat=<country>\r\n");
+        let (_dir, path) = folder(&[
+            ("AccountData.json", PLAIN),
+            ("RAMSettings.ini", ini.as_bytes()),
+        ]);
+        let found = LegacyFiles::new().preview(&path, None).unwrap();
+        let regions = &found.data.settings.regions;
+        assert_eq!(regions.lookup_address, taken, "{address}");
+        assert_eq!(regions.format, "<country>");
+        assert!(!regions.enabled && !regions.notice_accepted);
+        let problems = format!("{:?}", found.problems);
+        assert_eq!(
+            problems.contains("IP lookup address"),
+            reported,
+            "{problems}"
+        );
+    }
+}
+
+#[test]
 fn source_files_are_only_read() {
     let (dir, path) = full_folder();
     let snapshot = || {

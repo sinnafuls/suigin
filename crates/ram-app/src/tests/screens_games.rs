@@ -11,6 +11,7 @@ use ram_engine::ClientParts;
 use super::*;
 use crate::view::{GameTab, Page};
 
+mod regions;
 mod retry_after;
 
 fn server(n: u32, playing: u32) -> GameServer {

@@ -5,6 +5,7 @@
 //! was asked.
 
 use std::collections::{HashMap, VecDeque};
+use std::net::IpAddr;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
@@ -51,6 +52,10 @@ pub struct MockApi {
     pub calls: Mutex<Vec<&'static str>>,
     /// The `validate` calls in flight, and the most there have been at once.
     pub validating: Mutex<(usize, usize)>,
+    /// The address `probe_server` answers with, per server.
+    pub addresses: Mutex<HashMap<JobId, IpAddr>>,
+    /// The `probe_server` calls in flight, and the most there have been at once.
+    pub probing: Mutex<(usize, usize)>,
 }
 
 impl MockApi {
@@ -298,10 +303,20 @@ impl GamesApi for MockApi {
         _place: PlaceId,
         job: JobId,
     ) -> ApiResult<JoinProbe> {
+        {
+            let mut busy = lock(&self.probing);
+            busy.0 += 1;
+            busy.1 = busy.1.max(busy.0);
+        }
+        for _ in 0..8 {
+            yield_once().await;
+        }
+        lock(&self.probing).0 -= 1;
         self.call_as("probe_server", &who.cookie)?;
         let known = lock(&self.servers).iter().any(|server| server.job == job);
         Ok(if known {
-            JoinProbe::Reachable { address: None }
+            let address = lock(&self.addresses).get(&job).copied();
+            JoinProbe::Reachable { address }
         } else {
             JoinProbe::Gone
         })

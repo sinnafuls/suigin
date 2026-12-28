@@ -46,11 +46,12 @@ helps you fix what broke. It is a Rust rebuild of
 | **Schedules** | Work through a list of places, and hand over from one account of a group to the next after some hours. Off by default. |
 | **Windows** | A grid with a fixed size or gaps, usernames in window titles, global hotkeys, and per-account CPU limits and mute. Off by default. |
 | **Games** | Search games, browse servers, find a player and keep favourites. |
+| **Server regions** | Name where each listed server is, with an IP lookup service you choose. Off by default. |
+| **Adding accounts** | Sign in on Roblox's page, use Quick Log In, or paste cookies or `username:password` lines. You press Log in. |
 | **Local API** | Control the app from other programs on your PC, or with the `suigin` command. Off by default. |
 | **Import** | Brings over accounts from Roblox Account Manager and never changes the original file. |
 
-**Not here yet**, compared with the original: server regions, browser proxies and
-adding accounts from `user:password` lists.
+**Not here yet**, compared with the original: browser proxies.
 
 ## Your accounts
 

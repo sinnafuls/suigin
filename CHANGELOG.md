@@ -9,6 +9,10 @@ Nothing has been released, and nothing has been tried against live Roblox.
 
 ### Added
 
+- **Show regions** on the server list: where each server is, named by an IP lookup service you enter. Off by
+  default, only on a press, with a region order and a format you can change. There is no default service.
+- Pasting up to 20 `username:password` lines. Each opens Roblox's sign-in page with the two typed in, one window
+  at a time. You press Log in and complete any check. Not yet tried on live Roblox.
 - A Schedules page: place lists for an account or a group, and a timed switch per group that closes the running
   client and starts the next account. The switch is off by default and stops, without starting another account,
   after a ban, a restriction, a security check or a failed launch.

@@ -24,7 +24,7 @@ pub(crate) struct Completion {
 
 /// Whether an address is on the internet, so neither loopback, private,
 /// link-local nor otherwise special.
-fn public(address: IpAddr) -> bool {
+pub(crate) fn public(address: IpAddr) -> bool {
     match address {
         IpAddr::V4(v4) => public_v4(v4),
         IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
