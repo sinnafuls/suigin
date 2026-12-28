@@ -31,8 +31,8 @@ helps you fix what broke. It is a Rust rebuild of
 [Roblox Account Manager](https://github.com/ic3w0lf22/Roblox-Account-Manager) by ic3w0lf22, which is now archived.
 
 > [!NOTE]
-> There is no release yet. Everything is tested against a mock server, not against live Roblox, and some features of
-> the original are still missing.
+> There is no release yet. Everything is tested against a mock server, not against live Roblox. The
+> [manual tests](docs/manual-tests.md) list what still needs checking there.
 
 ## At a glance
 
@@ -79,7 +79,8 @@ You need Windows 10 or 11 (x64), [Rust](https://rustup.rs) 1.95 or later, and th
 ```powershell
 git clone https://github.com/sinnafuls/suigin.git
 cd suigin
-cargo run --release -p ram-app
+cargo build --release --workspace
+.\target\release\suigin-app.exe
 ```
 
 To look around without real accounts, run the demo on fake data:
@@ -92,6 +93,9 @@ cargo run --release -p ram-app --example demo
 
 | Page | What is in it |
 |---|---|
+| [Command line](docs/cli.md) | The `suigin` command |
+| [Local API](docs/local-api.md) | Endpoints, permissions and the token |
+| [Manual tests](docs/manual-tests.md) | What still needs checking against live Roblox |
 | [Architecture](docs/architecture.md) | The crates, and the rules between them |
 | [Roblox API](docs/roblox-api.md) | Every endpoint used, marked confirmed, assumed or dead |
 | [Platform notes](docs/platform.md) | Launch protocol, client logs and multi-instance |
