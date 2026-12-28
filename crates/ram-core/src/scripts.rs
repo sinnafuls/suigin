@@ -70,6 +70,9 @@ impl RemoteLoader {
 #[serde(default)]
 pub struct ScriptSettings {
     pub hosts: Vec<ScriptHost>,
+    /// Hosts whose approval is gone and whose folders may still hold Suigin's
+    /// scripts. Kept until those are removed; nothing is written to them.
+    pub retired: Vec<ScriptHost>,
     pub heartbeat: bool,
     pub stats: bool,
     pub tracker: RemoteLoader,
@@ -79,9 +82,33 @@ pub struct ScriptSettings {
 }
 
 impl ScriptSettings {
+    /// Notes hosts to clear of Suigin's scripts.
+    pub fn retire(&mut self, hosts: impl IntoIterator<Item = ScriptHost>) {
+        for host in hosts {
+            if !self.retired.contains(&host) {
+                self.retired.push(host);
+            }
+        }
+    }
+
+    /// Takes back the approval of the host at `root`.
+    pub fn withdraw(&mut self, root: &Path) {
+        let (gone, kept): (Vec<_>, _) = std::mem::take(&mut self.hosts)
+            .into_iter()
+            .partition(|h| h.root == root);
+        self.hosts = kept;
+        self.retire(gone);
+    }
+
+    /// Every host whose folders may hold Suigin's scripts.
+    pub fn written_to(&self) -> Vec<ScriptHost> {
+        self.hosts.iter().chain(&self.retired).cloned().collect()
+    }
+
     /// For settings that come from elsewhere: nothing runs until approved here.
     pub fn leave_off(&mut self) {
-        self.hosts.clear();
+        let hosts = std::mem::take(&mut self.hosts);
+        self.retire(hosts);
         self.heartbeat = false;
         self.stats = false;
         self.tracker.accepted_url = None;

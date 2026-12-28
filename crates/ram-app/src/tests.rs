@@ -28,6 +28,7 @@ use crate::theme;
 mod access;
 mod browser_links;
 mod chaos;
+mod finished;
 mod safety;
 mod screens_games;
 mod signin_list;
@@ -39,6 +40,8 @@ struct FlakyVault {
     broken: AtomicBool,
     damaged: AtomicBool,
     saves: AtomicUsize,
+    /// Refuses every save once a backup was read back.
+    breaks_after_backup: AtomicBool,
 }
 
 impl Vault for FlakyVault {
@@ -65,7 +68,11 @@ impl Vault for FlakyVault {
         self.inner.backups()
     }
     fn open_backup(&self, name: &str, key: &VaultKey) -> Result<VaultData, VaultError> {
-        self.inner.open_backup(name, key)
+        let read = self.inner.open_backup(name, key);
+        if self.breaks_after_backup.load(Ordering::SeqCst) {
+            self.broken.store(true, Ordering::SeqCst);
+        }
+        read
     }
 }
 

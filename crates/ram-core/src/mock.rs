@@ -593,6 +593,8 @@ pub struct MockProcesses {
     pub minimised: Mutex<Vec<ProcessKey>>,
     /// Every `suspend` (true) and `resume` (false), in order.
     pub frozen: Mutex<Vec<(ProcessKey, bool)>>,
+    /// Makes `resume` fail, as Windows can.
+    pub resume_fails: Mutex<bool>,
     /// Programs that `runs` finds.
     pub programs: Mutex<Vec<std::path::PathBuf>>,
     pub memory_load: Mutex<u8>,
@@ -625,6 +627,9 @@ impl ProcessControl for MockProcesses {
     }
     fn resume(&self, process: ProcessKey) -> Result<(), WatchError> {
         self.require(process)?;
+        if *lock(&self.resume_fails) {
+            return Err(WatchError::AccessDenied);
+        }
         lock(&self.frozen).push((process, false));
         Ok(())
     }

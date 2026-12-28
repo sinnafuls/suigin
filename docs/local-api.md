@@ -49,7 +49,7 @@ need, and make a token. The port is 7963 unless you change it.
 | `GET /v1/accounts` | `read_accounts` | | `{"accounts": [Account]}` |
 | `GET /v1/accounts/{id}` | `read_accounts` | | `Account` |
 | `PATCH /v1/accounts/{id}` | `edit_accounts` | `{"alias"?, "description"?, "group"?, "fields"?: {name: text or null}}` | `{}` |
-| `POST /v1/accounts/{id}/done` | `edit_accounts` | `{"done": true \| false}` | `{}` |
+| `POST /v1/accounts/{id}/done` | `edit_accounts`, sometimes also `launch` | `{"done": true \| false}` | `{}` |
 | `POST /v1/launch` | `launch` | `{"account", "place", "job"?, "private_server"?}` | `{"queued": 1}` |
 | `POST /v1/follow` | `launch` | `{"account", "user_id"}` or `{"account", "username"}` | `{"queued", "user_id"}` |
 | `POST /v1/queue` | `launch` | `{"action": "pause" \| "resume" \| "cancel_all" \| "retry_failed"}` or `{"action": "cancel", "account"}` | `{}`, `{"cancelled"}` or `{"queued"}` |
@@ -66,7 +66,14 @@ need, and make a token. The port is 7963 unless you change it.
 | `GET /v1/events` | `read_accounts` | | server-sent events |
 
 `done` marks an account as finished, for a program that knows its goal is
-reached. A signed-out or restricted account keeps the state that says why.
+reached. An account that is signed out, restricted, asked for a security check or
+failed to launch keeps the state that says why; taking the mark off such an
+account succeeds and changes nothing.
+
+A mark can make Suigin close a client, start the next account or remove the
+account. So `done` also needs `launch` while the timed switch of the account's
+group is on, or removing finished accounts by itself is on. Without it the answer
+is 403 `missing_scope` and nothing changes, for `"done": false` too.
 
 An account known to be signed out or restricted is not launched: alone it gets
 409 `session_expired` or `moderated`, and among several (a saved session) only it

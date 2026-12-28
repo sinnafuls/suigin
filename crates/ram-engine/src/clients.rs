@@ -874,6 +874,15 @@ impl Engine {
         let want_load = rules.enabled && rules.close_above_memory_load.is_some();
         let (mut samples, logs, memory_load) =
             blocking(move || look(&*processes, &logs, &asked, want_load)).await??;
+        if clients.retry_thaw() {
+            self.emit(Event::Notice {
+                severity: Severity::Warning,
+                message: "A suspended client could not be resumed.".to_owned(),
+                next_step: Some(
+                    "Suigin tries again at each check. If it stays frozen, close it.".to_owned(),
+                ),
+            });
+        }
         clients.excuse_frozen(&mut samples);
         // Before anything judges a title.
         let titles = system::own_titles(&mut samples);

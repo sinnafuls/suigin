@@ -207,6 +207,27 @@ async fn nobody_to_switch_to_is_said_once_and_the_client_stays() {
 }
 
 #[tokio::test]
+async fn a_done_account_that_still_runs_hands_its_turn_on_at_once() {
+    // Marked while it runs, and found running after a restart.
+    for restarted in [false, true] {
+        let mut turns = Turns::new().await;
+        if restarted {
+            // What was seen of the turn is gone, as in a new process.
+            for on in [false, true] {
+                let engine = &turns.rig.engine;
+                engine.set_group_switch("Default", on, 1).await.unwrap();
+            }
+        }
+        let first = turns.rig.first;
+        turns.rig.engine.set_done(&[first], true).await.unwrap();
+        turns.scan(1).await;
+        turns.rig.outcome(turns.rig.second).await;
+        assert_eq!(turns.closed(), 1, "{restarted}");
+        assert_eq!(turns.launched(), [first, turns.rig.second], "{restarted}");
+    }
+}
+
+#[tokio::test]
 async fn enforcement_stops_the_schedule_and_never_switches() {
     for state in [
         StateKind::Expired,

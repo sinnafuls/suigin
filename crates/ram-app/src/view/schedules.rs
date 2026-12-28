@@ -238,10 +238,11 @@ impl App {
         let engine = Arc::clone(&self.engine);
         self.background.write(async move {
             let removed = engine.remove_finished(&ids).await;
+            // Not from the result: a failed save has still removed them.
+            let gone = engine.gone(&ids);
             update(move |app| {
-                if let Some(removed) = app.saved(removed) {
-                    app.discard_browsers(&removed);
-                }
+                app.discard_browsers(&gone);
+                app.saved(removed);
                 app.refetch();
             })
         });
@@ -667,7 +668,8 @@ pub(super) fn dialog(app: &App, ui: &mut Ui, dialog: &mut ScheduleDialog) -> Opt
                     "Their sign-ins and browser profiles are removed. A backup is made \
                          first; if it fails, nothing is removed."
                         .to_owned(),
-                    "Backups still contain these accounts until they rotate out.".to_owned(),
+                    "The backup made first stays until 50 newer removals have each made one."
+                        .to_owned(),
                 ],
                 "Remove",
                 Box::new(move |app: &mut App| {

@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ram_core::roblox::NewLogin;
+use ram_core::schedule::stops_schedule;
 use ram_core::{
     AccountId, AccountState, ApiError, Credential, Event, Explain, Proof, SecretString,
     SessionCheck, SessionHealth, Severity, StateKind,
@@ -110,12 +111,23 @@ impl Engine {
         }
     }
 
-    /// Marks accounts as finished, or takes the mark away. An account that
-    /// cannot be launched keeps the state that says why.
+    /// Marks accounts as finished, or takes the mark away. An account that is
+    /// signed out, restricted, asked for a security check or failed to launch
+    /// keeps the state that says why.
     pub async fn set_done(
         self: &Arc<Self>,
         ids: &[AccountId],
         done: bool,
+    ) -> Result<(), EngineError> {
+        self.mark_done(ids, done, "marked_done").await
+    }
+
+    /// [`Self::set_done`], with the reason the completion webhook is told.
+    pub(crate) async fn mark_done(
+        self: &Arc<Self>,
+        ids: &[AccountId],
+        done: bool,
+        reason: &'static str,
     ) -> Result<(), EngineError> {
         let now = self.clock.wall().to_offset(UtcOffset::UTC);
         let changed = self
@@ -127,7 +139,7 @@ impl Engine {
                     };
                     let state = &record.account.state;
                     let is_done = state.kind == StateKind::Done;
-                    if done == is_done || done && state.blocks_launch() {
+                    if done == is_done || done && stops_schedule(state.kind).is_some() {
                         continue;
                     }
                     record.account.state = if done {
@@ -146,7 +158,7 @@ impl Engine {
             .await?;
         for (account, state) in changed {
             if state.kind == StateKind::Done {
-                self.report("account_done", account, "marked_done");
+                self.report("account_done", account, reason);
             }
             self.emit(Event::AccountState { account, state });
         }

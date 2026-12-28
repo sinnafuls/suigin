@@ -9,12 +9,12 @@ use std::time::{Duration, SystemTime};
 
 use ram_core::goals::{Goal as ScriptGoal, GoalProfile, Stats};
 use ram_core::instance::ProcessKey;
-use ram_core::schedule::{ListOwner, may_switch_to};
+use ram_core::schedule::ListOwner;
 use ram_core::scripts::{
     AccountScripts, Heartbeat, HostControl, HostKind, STALE_AFTER, ScriptHost, ScriptSettings,
     ScriptStatus, StatsRead,
 };
-use ram_core::{AccountId, ApiError, Event, SecretString, Severity, UserId, WatchError};
+use ram_core::{AccountId, ApiError, Event, SecretString, Severity, StateKind, UserId, WatchError};
 use ram_watch::workspace;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -126,6 +126,8 @@ struct Inner {
     /// are no longer approved.
     folders: HashSet<(PathBuf, PathBuf)>,
     asked: HashMap<AccountId, Duration>,
+    /// Whether it was said that a folder could not be cleared.
+    said_left: bool,
 }
 
 #[derive(Default)]
@@ -151,6 +153,12 @@ struct Subject {
     user: UserId,
     eligible: bool,
     goal: Option<GoalProfile>,
+}
+
+/// The script folders of a host, each with the root it must stay in.
+fn folders_of(host: &ScriptHost) -> impl Iterator<Item = (PathBuf, PathBuf)> + '_ {
+    let folders = host.autoexec.iter();
+    folders.map(|folder| (host.root.clone(), folder.clone()))
 }
 
 /// What the workspaces hold for one account.
@@ -250,9 +258,10 @@ impl Engine {
             return Err(refused("The folders changed. Look at them again."));
         }
         self.change(|data| {
-            let hosts = &mut data.settings.scripts.hosts;
-            hosts.retain(|h| h.root != shown.root);
-            hosts.push(shown);
+            let scripts = &mut data.settings.scripts;
+            // A folder the new approval leaves out must still be cleared.
+            scripts.withdraw(&shown.root);
+            scripts.hosts.push(shown);
         })
         .await?;
         self.sync_scripts().await
@@ -260,34 +269,43 @@ impl Engine {
 
     /// Takes the approval back and removes Suigin's scripts from the folders.
     pub async fn remove_host(&self, root: &Path) -> Result<(), EngineError> {
-        // Noted first, in case nothing was synced since the start.
-        let hosts = self.settings()?.scripts.hosts;
-        let folders = hosts.iter().filter(|h| h.root == root);
-        let folders = folders.flat_map(|h| h.autoexec.iter().map(|f| (h.root.clone(), f.clone())));
-        lock(&self.scripted.inner).folders.extend(folders);
-        self.change(|data| data.settings.scripts.hosts.retain(|h| h.root != root))
+        self.change(|data| data.settings.scripts.withdraw(root))
             .await?;
         self.sync_scripts().await
     }
 
-    /// Brings every approved folder in line with the settings, now.
+    /// Brings every approved folder in line with the settings, now, and clears
+    /// the folders whose approval is gone.
     pub async fn sync_scripts(&self) -> Result<(), EngineError> {
         let _one = self.scripted.syncing.lock().await;
+        // Nothing is deleted for a change that is not on disk.
+        let saved = self.store.save().await;
         let settings = self.settings()?.scripts;
         let awake = self.clients.as_ref().map(|c| lock(&c.watch).awake());
         let mut folders = lock(&self.scripted.inner).folders.clone();
-        let approved: HashSet<(PathBuf, PathBuf)> = settings
-            .hosts
-            .iter()
-            .flat_map(|h| h.autoexec.iter().map(|f| (h.root.clone(), f.clone())))
-            .collect();
+        let approved: HashSet<(PathBuf, PathBuf)> =
+            settings.hosts.iter().flat_map(folders_of).collect();
         folders.extend(approved.iter().cloned());
+        folders.extend(settings.retired.iter().flat_map(folders_of));
         let for_disk = settings.clone();
         let keep = approved.clone();
+        let clear = saved.is_ok();
         let (files, left) = blocking(move || {
             let (mut files, mut left) = (Vec::new(), HashSet::new());
             for pair in folders {
                 let wanted = keep.contains(&pair).then_some(&for_disk);
+                if wanted.is_none() {
+                    if !clear {
+                        left.insert(pair);
+                        continue;
+                    }
+                    // A deleted folder holds nothing of ours. With nothing
+                    // above the root, its disk may only be unplugged.
+                    let parent = pair.0.parent().is_some_and(Path::is_dir);
+                    if parent && matches!(pair.1.try_exists(), Ok(false)) {
+                        continue;
+                    }
+                }
                 let synced = workspace::sync(&pair.0, &pair.1, wanted);
                 // A script that could not be removed is tried again.
                 if wanted.is_none() && !synced.is_empty() {
@@ -299,17 +317,48 @@ impl Engine {
             (files, left)
         })
         .await?;
-        let changed = {
+        let cleared: Vec<ScriptHost> = settings
+            .retired
+            .iter()
+            .filter(|h| !folders_of(h).any(|pair| left.contains(&pair)))
+            .cloned()
+            .collect();
+        let (changed, say) = {
             let mut inner = lock(&self.scripted.inner);
+            let stuck = clear && !left.is_empty();
+            let say = stuck && !inner.said_left;
+            inner.said_left = stuck;
             inner.folders = approved;
             inner.folders.extend(left);
             inner.synced = Some((settings, awake.unwrap_or_default()));
             let changed = inner.status.files != files;
             inner.status.files = files;
-            changed
+            (changed, say)
         };
         if changed {
             self.emit(Event::ScriptsChanged);
+        }
+        if say {
+            self.emit(Event::Notice {
+                severity: Severity::Warning,
+                message: "Suigin's scripts could not be removed from a folder that is no \
+                          longer approved."
+                    .to_owned(),
+                next_step: Some(
+                    "Delete the suigin-*.lua files there, or leave it: Suigin tries again."
+                        .to_owned(),
+                ),
+            });
+        }
+        saved?;
+        if !cleared.is_empty() {
+            // Not worth a backup: it would push an older one out.
+            self.store.stage_progress(|data| {
+                let retired = &mut data.settings.scripts.retired;
+                retired.retain(|h| !cleared.contains(h));
+                true
+            });
+            self.store.save().await?;
         }
         Ok(())
     }
@@ -429,7 +478,7 @@ impl Engine {
                         process,
                         username: account.username.clone(),
                         user: account.user_id,
-                        eligible: may_switch_to(account.state.kind),
+                        eligible: account.state.kind == StateKind::Ok,
                         goal: goal.map(|g| g.profile.clone()),
                     })
                 })
@@ -451,7 +500,7 @@ impl Engine {
             let inner = lock(&self.scripted.inner);
             match &inner.synced {
                 Some((last, at)) => *last != settings || awake.saturating_sub(*at) >= SYNC_EVERY,
-                None => !settings.hosts.is_empty(),
+                None => !settings.hosts.is_empty() || !settings.retired.is_empty(),
             }
         };
         if due && let Err(error) = self.sync_scripts().await {
@@ -463,7 +512,7 @@ impl Engine {
         // Forgotten with its client, or once the mark is taken away.
         if let Ok(done) = self.store.read(|data| {
             let accounts = data.accounts.iter().map(|r| &r.account);
-            let done = accounts.filter(|a| a.state.kind == ram_core::StateKind::Done);
+            let done = accounts.filter(|a| a.state.kind == StateKind::Done);
             done.map(|a| a.id).collect::<HashSet<_>>()
         }) {
             lock(&self.scripted.met).retain(|id, process| {
@@ -588,7 +637,7 @@ impl Engine {
         // Judged again: it may have been kicked, or the goal switched off.
         let still = self.store.read(|data| {
             store::find(data, account).is_some_and(|r| {
-                may_switch_to(r.account.state.kind)
+                r.account.state.kind == StateKind::Ok
                     && data.schedules.goal_for(account, &r.account.group).is_some()
             })
         });
@@ -600,7 +649,7 @@ impl Engine {
         if !matches!(still, Ok(true)) || kicked {
             return;
         }
-        if let Err(error) = self.set_done(&[account], true).await {
+        if let Err(error) = self.mark_done(&[account], true, "goal_met").await {
             self.warn(Severity::Warning, &error);
             return;
         }

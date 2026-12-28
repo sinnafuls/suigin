@@ -130,13 +130,19 @@ Constructors the engine and front ends rely on. Errors are the `ram-core` types.
 - The completion webhook takes any `https` address, so `ram-app` resolves the name
   itself, refuses it unless every address is public, connects only to those, and
   uses no proxy and no redirect.
-- Removing finished accounts saves the vault first and reads that backup back, so
-  the newest backup holds them, and removes nothing when that fails.
+- Removing finished accounts saves the vault first, reads that backup back and
+  pins it (`Vault::pin_backup`), and removes nothing when that fails. A pinned
+  backup is named `removed-<time>.ram`, is not counted among the ten ordinary
+  ones, and the newest 50 are kept. A save that fails after the removal leaves the
+  accounts removed in memory, so `Engine::gone`, not the result, says what went.
 - Automatic removal (off by default) runs after the switches of a scan, only in
   the process that switches by itself: the turn passes on, the clients are
   closed, nothing is left in the queue, then the backup. A failure keeps the
   account until the option is turned off and on again. The window deletes the
-  browser profiles (`Engine::take_removed_finished`).
+  browser profiles (`Engine::take_removed_finished`). An account whose client
+  shows a kick or ban, or whose group has a stopped switch, is left until the
+  client is closed or the switch is turned on again.
+- A running account that is marked done ends its turn at the next scan.
 - A place list is looked for under the account, then its group, then
   `ListOwner::Global`. A list file (`ram_core::place_file`) only ever adds to a
   list and never holds private server codes.
@@ -145,8 +151,10 @@ Constructors the engine and front ends rely on. Errors are the `ram-core` types.
 
 - Suspend after launch (off by default, 30 s at most) suspends once and resumes
   when the steady time is over, before a close, and when the runtime stops. A
-  suspended client is not sampled as not responding. If Suigin itself is killed
-  in that window, the client stays suspended and has to be closed by hand.
+  suspended client is not sampled as not responding. One that Windows will not
+  resume stays listed, is tried again at every scan and when the app closes, and is said once. If Suigin
+  itself is killed in that window, the client stays suspended and has to be closed
+  by hand.
 - The multi-instance helper is another program the user names. It is found by
   its full path, started only on a press and never closed.
 - The experience ban check (beta, off by default) asks at most once per account
@@ -165,14 +173,17 @@ Constructors the engine and front ends rely on. Errors are the `ram-core` types.
   when unchanged.
 - A host is added and removed by `approve_host` and `remove_host` only; `set_settings` keeps the list, so that a settings
   draft cannot bring one back. Restore and import approve nothing (`Settings::leave_risky_off`).
+- A host whose approval goes, by removal, restore, recovery or an import with settings, moves to
+  `ScriptSettings::retired`. Its `suigin-*.lua` files are removed once that is saved, and it stays listed until they are,
+  so a later start tries again. Recovery knows only the hosts that are in the backup.
 - A remote loader runs for the address its notice showed (`accepted_url`); a changed address turns it off. It is
   unpinned: nothing is downloaded or cached by Suigin.
 - A host process is matched by full path (`HostControl`). It is ended only by "Restart".
 - **Stale** means no progress for 120 s of awake time (`STALE_AFTER`). A heartbeat is fresh when the server time it names
   moves on between scans; a stats file when its write time or contents do. The PC's clock is not compared with either.
 - A stale heartbeat is only shown. It closes nothing, and is not an input to any close rule.
-- A goal needs every check to pass on fresh stats; a missing field fails. Then `Engine::set_done` marks the account
-  (which sends the completion webhook) and the timed switch, if on, treats the turn as over: it closes the client only
+- A goal needs every check to pass on fresh stats; a missing field fails. Then the account is marked done
+  (the completion webhook says `goal_met`) and the timed switch, if on, treats the turn as over: it closes the client only
   when the next account can start. An account with an enforcement state or kick code is not marked.
 - The condition endpoint is sent `{"user_id": n}` under the completion webhook's rules, at most once a minute for an
   account, and must answer `{"met": true}`.

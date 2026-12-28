@@ -20,7 +20,7 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_REPLY: usize = 16 * 1024 * 1024;
 
 const HOW_TO: &str = "Either close Suigin, or in Suigin open Settings, Local API: turn on the \
-    local API, allow \"List accounts\" (and \"Start games\" to launch, \"Change account details\" to mark as done), make a token, and set it \
+    local API, allow \"List accounts\" (and \"Start games\" to launch, \"Change account details\" to mark as done, with \"Start games\" too while a timed switch or automatic removal is on), make a token, and set it \
     in the SUIGIN_API_TOKEN environment variable. Set SUIGIN_API_PORT if the port is not 7963.";
 
 pub(crate) struct Api {

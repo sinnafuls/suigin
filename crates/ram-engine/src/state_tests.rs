@@ -351,6 +351,29 @@ async fn the_done_mark_is_only_the_users() {
 }
 
 #[tokio::test]
+async fn done_never_hides_a_state_that_needs_attention() {
+    // The state before, and whether the mark is taken.
+    let cases = [
+        (StateKind::Ok, true),
+        (StateKind::Done, true),
+        (StateKind::Expired, false),
+        (StateKind::Moderated, false),
+        (StateKind::NeedsSecurityCheck, false),
+        (StateKind::LaunchFailed, false),
+    ];
+    let rig = Rig::new(1).await;
+    for (before, marked) in cases {
+        rig.set_state(0, before).await;
+        rig.engine.set_done(&rig.ids, true).await.unwrap();
+        let expected = if marked { StateKind::Done } else { before };
+        assert_eq!(rig.state(0), expected, "{before:?} done");
+        rig.engine.set_done(&rig.ids, false).await.unwrap();
+        let expected = if marked { StateKind::Ok } else { before };
+        assert_eq!(rig.state(0), expected, "{before:?} undone");
+    }
+}
+
+#[tokio::test]
 async fn a_pasted_password_is_kept_only_when_passwords_are_saved() {
     let rig = Rig::new(1).await;
     let password = || Some(SecretString::from("FAKE:PASS"));
