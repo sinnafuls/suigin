@@ -192,3 +192,22 @@ fn an_interrupted_reseal_can_be_run_again() {
     assert_eq!(username(&vault.open_backup(&name, &new).unwrap()), "0");
     assert!(!left.exists());
 }
+
+#[test]
+fn recovering_sets_aside_a_live_file_that_cannot_be_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = vault(dir.path());
+    let key = VaultKey::WindowsUser;
+    vault.save(&sample("one"), &key).unwrap();
+    vault.save(&sample("two"), &key).unwrap();
+    let before = backup_files(&vault);
+    // Windows refuses to open a folder as a file.
+    fs::remove_file(dir.path().join(LIVE)).unwrap();
+    fs::create_dir(dir.path().join(LIVE)).unwrap();
+    assert!(matches!(vault.open(&key), Err(VaultError::Io(_))));
+
+    vault.recover(&before[0].0, &key).unwrap();
+    assert_eq!(username(&vault.open(&key).unwrap()), "one");
+    assert!(found(dir.path(), SET_ASIDE_PREFIX).is_dir());
+    assert_eq!(backup_files(&vault), before);
+}

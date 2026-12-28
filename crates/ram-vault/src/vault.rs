@@ -260,8 +260,9 @@ impl Vault for FileVault {
         disk::decode(&format::open(&file, key)?)?;
         let live_path = self.dir.join(LIVE);
         let live_there = live_path.try_exists()?;
-        if live_there {
-            format::check_not_newer(&read_bounded(&live_path)?)?;
+        // One that cannot be read at all is set aside like a damaged one.
+        if live_there && let Ok(live) = read_bounded(&live_path) {
+            format::check_not_newer(&live)?;
         }
         let temp = self.unique(TEMP_PREFIX)?;
         let result = (|| {

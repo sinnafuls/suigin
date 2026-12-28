@@ -92,6 +92,13 @@ impl Watch {
         self.clients.keys().copied().collect()
     }
 
+    /// Whether a client that is not this account's is open. Roblox waiting in
+    /// the tray is nobody's game.
+    pub fn others_run(&self, account: AccountId) -> bool {
+        let mut clients = self.clients.values();
+        clients.any(|c| !c.tray && c.account != Some(account))
+    }
+
     pub fn snapshots(&self) -> Vec<InstanceSnapshot> {
         let mut all: Vec<_> = self
             .clients

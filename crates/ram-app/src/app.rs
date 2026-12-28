@@ -89,7 +89,11 @@ impl Platform {
 
 pub(crate) enum Phase {
     Checking,
-    CheckFailed(Explanation),
+    CheckFailed {
+        why: Explanation,
+        /// The file cannot be read, so a saved copy may be the way out.
+        unreadable: bool,
+    },
     Create(Gate),
     Unlock(Gate),
     /// The account file cannot be read.
@@ -102,6 +106,8 @@ pub(crate) struct Damaged {
     pub why: Explanation,
     /// Opened from Unlock by choice: the file may be fine.
     pub asked: bool,
+    /// Why the saved copies could not be listed. There may be some.
+    pub unlisted: Option<Explanation>,
     /// For a backup that has one.
     pub password: SecretInput,
     pub busy: bool,
@@ -563,7 +569,12 @@ impl App {
                 Err(error @ EngineError::Vault(VaultError::Corrupt(_))) => {
                     app.damaged(error.explain());
                 }
-                Err(error) => app.phase = Phase::CheckFailed(error.explain()),
+                Err(error) => {
+                    app.phase = Phase::CheckFailed {
+                        why: error.explain(),
+                        unreadable: matches!(error, EngineError::Vault(VaultError::Io(_))),
+                    };
+                }
             })
         });
     }
@@ -610,6 +621,7 @@ impl App {
         self.phase = Phase::Damaged(Damaged {
             why,
             asked: false,
+            unlisted: None,
             password: SecretInput::default(),
             busy: false,
             error: None,
@@ -724,7 +736,12 @@ impl App {
                 Ok(backups) => app.backups = Some(backups),
                 Err(error) => {
                     app.backups = Some(Vec::new());
-                    app.report(&error);
+                    // Notices are not drawn on that screen.
+                    if let Phase::Damaged(screen) = &mut app.phase {
+                        screen.unlisted = Some(error.explain());
+                    } else {
+                        app.report(&error);
+                    }
                 }
             })
         });

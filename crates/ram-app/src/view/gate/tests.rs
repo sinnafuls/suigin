@@ -187,3 +187,30 @@ fn a_failed_unlock_offers_the_saved_copies() {
     rig.wait(on_the_damaged_screen);
     rig.harness.get_by_label("Go back to a saved copy");
 }
+
+#[test]
+fn a_file_that_cannot_be_read_can_be_replaced_by_a_saved_copy() {
+    let (folder, vault) = lost();
+    // Windows refuses to open a folder as a file.
+    std::fs::create_dir(folder.path().join("vault.ram")).unwrap();
+    let mut rig = Rig::open(vault);
+    rig.wait(|app| matches!(app.phase, Phase::CheckFailed { .. }));
+    rig.click("Use a saved copy");
+    rig.wait(on_the_damaged_screen);
+    rig.enter_on("Restore the copy from");
+    rig.wait(|app| matches!(app.phase, Phase::Open) && !app.accounts.is_empty());
+}
+
+#[test]
+fn copies_that_cannot_be_listed_are_not_called_missing() {
+    let (folder, vault) = lost();
+    std::fs::write(folder.path().join("vault.ram"), b"FAKE damage").unwrap();
+    let backups = folder.path().join("backups");
+    std::fs::rename(&backups, folder.path().join("elsewhere")).unwrap();
+    std::fs::write(&backups, b"not a folder").unwrap();
+    let mut rig = Rig::open(vault);
+    rig.wait(on_the_damaged_screen);
+    let shows = |rig: &Rig, words| rig.harness.query_all_by_label_contains(words).count() > 0;
+    assert!(shows(&rig, "could not be listed"));
+    assert!(!shows(&rig, "There is no saved copy"));
+}

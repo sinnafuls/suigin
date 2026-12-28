@@ -178,3 +178,39 @@ async fn a_queued_relaunch_gives_way_once_multi_instance_is_off() {
     assert_eq!(rig.outcome(rig.first).await, refused);
     assert_eq!(rig.launches(), 2);
 }
+
+#[tokio::test]
+async fn choosing_another_account_before_the_first_has_started_switches_to_it() {
+    let mut rig = Rig::new(false).await;
+    rig.engine.set_queue_paused(true).unwrap();
+    rig.engine.launch(vec![(rig.first, place(1))]).unwrap();
+    rig.engine.launch(vec![(rig.second, place(2))]).unwrap();
+    rig.engine.set_queue_paused(false).unwrap();
+    let last = rig.outcome(rig.second).await;
+    assert!(matches!(last, LaunchStage::Started { .. }), "{last:?}");
+    assert_eq!(rig.launches(), 2);
+}
+
+#[tokio::test]
+async fn roblox_in_the_tray_does_not_stop_a_relaunch() {
+    let mut rig = Rig::new(false).await;
+    rig.relaunch_policy(rig.first, 3).await;
+    let process = rig.launch(rig.first).await;
+    rig.processes.running.lock().unwrap().push(ProcessSample {
+        key: ProcessKey {
+            pid: 900,
+            started: 900,
+        },
+        memory_bytes: 1 << 20,
+        cpu_percent: 0.0,
+        window_title: None,
+        is_tray: true,
+    });
+    rig.scan(NOW).await;
+    rig.kill(process);
+    rig.scan(NOW).await;
+    rig.scan(minutes(5)).await;
+    let last = rig.outcome(rig.first).await;
+    assert!(matches!(last, LaunchStage::Started { .. }), "{last:?}");
+    assert_eq!(rig.launches(), 2);
+}

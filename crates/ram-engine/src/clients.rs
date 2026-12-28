@@ -148,6 +148,15 @@ impl Clients {
     }
 }
 
+/// How a launch came to be queued.
+#[derive(Clone, Copy)]
+struct Start {
+    /// A relaunch, not asked for by the user just now.
+    automatic: bool,
+    /// Multi-instance was on.
+    as_one_of_several: bool,
+}
+
 impl Engine {
     fn clients(&self) -> Result<&Clients, EngineError> {
         self.clients
@@ -189,11 +198,16 @@ impl Engine {
         automatic: bool,
     ) -> bool {
         let engine = Arc::downgrade(self);
+        let start = Start {
+            automatic,
+            // Unknown while locked, and then nothing starts.
+            as_one_of_several: self.settings().is_ok_and(|s| multi_instance(&s.launch)),
+        };
         clients.queue.enqueue(account, move |progress| {
             let (engine, goal) = (Weak::clone(&engine), goal.clone());
             async move {
                 let engine = engine.upgrade().ok_or(LaunchError::Cancelled)?;
-                engine.start_client(goal, automatic, progress).await
+                engine.start_client(goal, start, progress).await
             }
         })
     }
@@ -201,13 +215,13 @@ impl Engine {
     async fn start_client(
         self: &Arc<Self>,
         goal: Goal,
-        automatic: bool,
+        start: Start,
         progress: Progress,
     ) -> Result<Option<ProcessKey>, LaunchError> {
         let account = progress.account();
         let clients = self.clients.as_ref().ok_or(LaunchError::Cancelled)?;
         let result = self
-            .try_start(clients, goal, automatic, &progress)
+            .try_start(clients, goal, start, &progress)
             .await
             .map_err(|error| match error {
                 EngineError::Api(error) => error.into(),
@@ -216,7 +230,7 @@ impl Engine {
                 _ => LaunchError::Cancelled,
             });
         if let Err(error) = &result {
-            if automatic && !matches!(error, LaunchError::Cancelled) {
+            if start.automatic && !matches!(error, LaunchError::Cancelled) {
                 lock(&clients.watch).relaunch_failed(account, now_local());
             }
             if matches!(error, LaunchError::Api(ApiError::SessionExpired)) {
@@ -233,7 +247,7 @@ impl Engine {
         self: &Arc<Self>,
         clients: &Clients,
         goal: Goal,
-        automatic: bool,
+        start: Start,
         progress: &Progress,
     ) -> Result<Option<ProcessKey>, EngineError> {
         let id = progress.account();
@@ -242,15 +256,13 @@ impl Engine {
         if multi {
             clients.hold(&settings)?;
         } else {
-            // Without multi-instance a new client closes the one running, and
-            // the setting may have changed since the job was queued. A relaunch
-            // also leaves the clients of other accounts alone.
-            let others_run = || {
-                let watch = lock(&clients.watch);
-                let known = watch.known();
-                known.iter().any(|key| watch.account_of(*key) != Some(id))
-            };
-            if progress.launched_since_queued() || automatic && others_run() {
+            // Without multi-instance a new client closes the one running. That
+            // is how a user switches accounts, but not what a relaunch may do,
+            // nor a job queued to run beside others before the setting changed.
+            let beside = start.automatic || start.as_one_of_several;
+            if beside && progress.launched_since_queued()
+                || start.automatic && lock(&clients.watch).others_run(id)
+            {
                 return Err(LaunchError::NeedsMultiInstance.into());
             }
         }
@@ -261,7 +273,7 @@ impl Engine {
             }
             _ => self.api.resolve_target(&who, goal.target.clone()).await?,
         };
-        if automatic || settings.close_previous_instance {
+        if start.automatic || settings.close_previous_instance {
             let old = lock(&clients.watch).replaceable(id);
             for process in old {
                 if let Err(error) = clients.close(process).await {

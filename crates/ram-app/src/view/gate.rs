@@ -118,7 +118,14 @@ fn damaged(ui: &mut Ui, screen: &mut Damaged, backups: Option<&[Backup]>) -> Opt
         return None;
     };
     let mut ask = None;
-    if backups.is_empty() {
+    if screen.unlisted.is_some() {
+        widgets::text(
+            ui,
+            "The saved copies could not be listed, but there may be some. Check again before \
+             you start a new file.",
+        );
+        error(ui, &screen.unlisted);
+    } else if backups.is_empty() {
         widgets::hint(ui, "There is no saved copy.");
     } else {
         password(ui, "Password, if the copy has one", &mut screen.password.0);
@@ -223,10 +230,14 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
                             Phase::Checking => {
                                 widgets::working(ui, "Looking for your account file\u{2026}");
                             }
-                            Phase::CheckFailed(why) => {
+                            Phase::CheckFailed { why, unreadable } => {
                                 title(ui, "The account file could not be checked");
                                 error(ui, &Some(why.clone()));
                                 retry = ui.add(Button::new("Try again").primary()).clicked();
+                                if *unreadable && ui.add(Button::new("Use a saved copy")).clicked()
+                                {
+                                    use_copy = Some(why.clone());
+                                }
                             }
                             Phase::Create(gate) => {
                                 title(ui, "Choose how to protect your accounts");
