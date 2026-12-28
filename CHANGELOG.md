@@ -9,6 +9,13 @@ Nothing has been released, and nothing has been tried against live Roblox.
 
 ### Added
 
+- A Schedules page: place lists for an account or a group, and a timed switch per group that closes the running
+  client and starts the next account. The switch is off by default and stops, without starting another account,
+  after a ban, a restriction, a security check or a failed launch.
+- A completion webhook, told when an account is switched or marked as done, and test messages for saved webhooks.
+- A new join code for a private server you own.
+- **Remove finished accounts**, which makes a backup first.
+- A least time between two launches of the same account, off by default.
 - Rules that close a client whose window stops responding, one that never joins a game, and the biggest one when
   the PC's memory is nearly full. Timed restarts, for all accounts or one, and timed minimising and closing. All
   off by default.

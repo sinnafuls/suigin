@@ -20,6 +20,7 @@ use crate::icons::Icon;
 use crate::launch::game_target;
 use crate::theme::{self, Type};
 use crate::view::PageDef;
+use crate::view::ScheduleDialog;
 use crate::widgets::{self, Button, Item, Tone, Width, checkbox, columns, row_back, table_header};
 
 pub(super) const PAGE: PageDef = PageDef {
@@ -397,6 +398,11 @@ impl App {
                 .private_servers(viewer, place, cursor.as_deref())
                 .await
         });
+    }
+
+    /// Reads the private servers again, after one was changed.
+    pub(crate) fn reload_private_servers(&mut self) {
+        self.games.private = Listing::default();
     }
 
     fn load_places(&mut self, cursor: Option<String>) {
@@ -1293,9 +1299,11 @@ fn private(app: &mut App, ui: &mut Ui, place: PlaceId) {
         ("    Name", Width::Share(1.4), false),
         ("Owner", Width::Share(1.0), false),
         ("Players", Width::Fixed(72.0), false),
-        ("", Width::Fixed(72.0), false),
+        ("", Width::Fixed(184.0), false),
     ];
     let mut join = None;
+    let mut renew = None;
+    let own = app.account(viewer).map(|a| a.user_id);
     let empty = "This account has no private server of this game.";
     let more = table(ui, "private", &header, &list, empty, |ui, parts, server| {
         text_cell(ui, parts[0], 16.0, &server.name);
@@ -1308,6 +1316,15 @@ fn private(app: &mut App, ui: &mut Ui, place: PlaceId) {
             if ui.add(Button::new("Join").name(&name)).clicked() {
                 join = Some(server.access_code.clone());
             }
+            // Only the owner can change a private server.
+            if let Some(id) = server.id
+                && server.owner.as_ref().map(|o| o.id) == own
+            {
+                let name = format!("Renew the join code of {}", server.name);
+                if ui.add(Button::new("New code").name(&name)).clicked() {
+                    renew = Some((id, server.name.clone()));
+                }
+            }
         });
     });
     let next = list.next.clone();
@@ -1318,6 +1335,13 @@ fn private(app: &mut App, ui: &mut Ui, place: PlaceId) {
             link_code: PrivateCode(String::new()),
             access_code: Some(code),
         });
+    }
+    if let Some((server, name)) = renew {
+        app.dialog = Some(Dialog::Schedule(ScheduleDialog::RenewCode {
+            account: viewer,
+            server,
+            name,
+        }));
     }
     if more {
         app.load_private(viewer, next);

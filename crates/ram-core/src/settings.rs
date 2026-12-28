@@ -100,6 +100,8 @@ pub struct LaunchSettings {
     /// Start through the registered `roblox-player` handler, such as a
     /// bootstrapper, instead of the client itself.
     pub use_protocol_handler: bool,
+    /// The least time between two launches of the same account.
+    pub min_launch_gap: Option<Duration>,
 }
 
 impl Default for LaunchSettings {
@@ -118,6 +120,7 @@ impl Default for LaunchSettings {
             shuffle_prefers_smallest: false,
             shuffle_pages: 5,
             use_protocol_handler: false,
+            min_launch_gap: None,
         }
     }
 }
@@ -211,6 +214,7 @@ impl Default for Theme {
 pub struct AppSecrets {
     pub api_token: Option<SecretString>,
     pub discord_webhook: Option<SecretString>,
+    pub completion_webhook: Option<SecretString>,
 }
 
 /// A named set of accounts to start together.

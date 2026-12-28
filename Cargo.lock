@@ -3555,6 +3555,7 @@ dependencies = [
  "ram-core",
  "ram-launch",
  "ram-watch",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.24",
  "time",

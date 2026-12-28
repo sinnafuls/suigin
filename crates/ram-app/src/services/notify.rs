@@ -66,6 +66,12 @@ impl Notifier for Outside {
         self.desktop.notify(title, body);
     }
 
+    async fn completion(&self, url: &SecretString, body: &str) -> bool {
+        super::completion::Completion::default()
+            .send(url, body)
+            .await
+    }
+
     async fn webhook(&self, url: &SecretString, text: &str) -> bool {
         let (Some(http), Some(url)) = (&self.http, self.target(url.expose())) else {
             return false;

@@ -46,7 +46,7 @@ while the app's API is on.
 fail. The lock that lets several clients run belongs to the running program, so
 `session start` with several accounts stays open until those clients have
 closed. Ctrl+C ends it sooner and leaves them running. Your watcher settings
-apply while it is open.
+apply while it is open, but timed switches between accounts run only in the app.
 
 ## Exit codes
 

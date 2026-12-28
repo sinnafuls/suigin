@@ -22,17 +22,19 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use ram_app::{FrameReport, FrameRequest, Probe, Scene};
-use ram_core::account::{JobId, JoinTarget};
+use ram_core::account::{JobId, JoinTarget, PrivateCode};
 use ram_core::instance::{ProcessKey, RelaunchPolicy, WindowRect};
 use ram_core::mock::{MemoryVault, MockApi, MockGuard, MockProcesses};
-use ram_core::roblox::{Game, GameServer, Presence, PresenceKind};
+use ram_core::roblox::{Game, GameServer, Presence, PresenceKind, PrivateServer, User};
+use ram_core::schedule::{ListOwner, PlaceEntry};
 use ram_core::settings::{Colour, FavouriteGame, Session, SessionEntry, Theme};
 use ram_core::traits::{
     Backup, ClientLauncher, ImportPreview, LaunchRequest, LegacyImporter, ProcessSample, Vault,
     VaultData, VaultKey,
 };
 use ram_core::{
-    Account, AccountRecord, LaunchError, PlaceId, SecretString, UniverseId, UserId, VaultError,
+    Account, AccountRecord, LaunchError, PlaceId, SecretString, StateKind, UniverseId, UserId,
+    VaultError,
 };
 use ram_engine::{ClientParts, Engine, Store};
 use time::OffsetDateTime;
@@ -164,11 +166,43 @@ fn fakes(count: usize, light: bool, clients: bool) -> Result<(MemoryVault, MockA
             target: JoinTarget::Place { place: g.place },
         })
         .collect();
+    for record in data.accounts.iter_mut().skip(6).step_by(17) {
+        record.account.state.kind = StateKind::Done;
+    }
+    let switch = data.schedules.switch_mut("1 Main");
+    switch.enabled = true;
+    let switch = data.schedules.switch_mut("2 Trading");
+    switch.stopped = Some("FakeUser005: Roblox restricted it.".to_owned());
+    let list = data
+        .schedules
+        .list_mut(&ListOwner::Group("1 Main".to_owned()));
+    list.places = games
+        .iter()
+        .enumerate()
+        .map(|(at, g)| PlaceEntry {
+            target: JoinTarget::Place { place: g.place },
+            done: at == 0,
+        })
+        .collect();
     let vault = MemoryVault::default();
     // Twice, so that there is a backup to show.
     vault.save(&data, &VaultKey::WindowsUser)?;
     vault.save(&data, &VaultKey::WindowsUser)?;
     let mut api = MockApi::default();
+    if let Ok(mut private) = api.private.lock() {
+        private.push(PrivateServer {
+            id: Some(1),
+            name: "Sample private server".to_owned(),
+            owner: Some(User {
+                id: UserId(9_000_001),
+                name: "FakeUser001".to_owned(),
+                display_name: "Demo Player 001".to_owned(),
+            }),
+            access_code: PrivateCode("FAKE-ACCESS".to_owned()),
+            playing: 2,
+            max_players: 8,
+        });
+    }
     if let Ok(mut games) = api.games.lock() {
         games.push(Game {
             place: PLACE,
@@ -390,7 +424,7 @@ struct Demo {
     zoom: Option<f32>,
 }
 
-const SCENES: [(Scene, &str); 37] = [
+const SCENES: [(Scene, &str); 40] = [
     (Scene::Accounts, "accounts"),
     (Scene::Details, "details"),
     (Scene::Menu, "menu"),
@@ -428,6 +462,9 @@ const SCENES: [(Scene, &str); 37] = [
     (Scene::Palette, "palette"),
     (Scene::Browser, "add-browser"),
     (Scene::CopyCookie, "copy-cookie"),
+    (Scene::Schedules, "schedules"),
+    (Scene::RemoveFinished, "remove-finished"),
+    (Scene::RenewCode, "renew-code"),
 ];
 
 /// Frames measured while scrolling.

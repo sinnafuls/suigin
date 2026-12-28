@@ -3,6 +3,7 @@
 
 use std::io::{self, Write};
 
+use ram_core::schedule::Schedules;
 use ram_core::settings::{AppSecrets, FavouriteGame, RecentGame, Session, Settings};
 use ram_core::traits::VaultData;
 use ram_core::{Account, AccountRecord, SecretString, VaultError};
@@ -18,6 +19,8 @@ struct DataOut<'a> {
     settings: &'a Settings,
     api_token: Option<&'a str>,
     discord_webhook: Option<&'a str>,
+    completion_webhook: Option<&'a str>,
+    schedules: &'a Schedules,
 }
 
 #[derive(Serialize)]
@@ -38,6 +41,11 @@ struct DataIn {
     api_token: Option<SecretString>,
     #[serde(deserialize_with = "secret")]
     discord_webhook: Option<SecretString>,
+    // Not in files written before schedules existed.
+    #[serde(default, deserialize_with = "secret")]
+    completion_webhook: Option<SecretString>,
+    #[serde(default)]
+    schedules: Schedules,
 }
 
 #[derive(Deserialize)]
@@ -86,6 +94,8 @@ pub(crate) fn encode(data: &VaultData) -> Result<Zeroizing<Vec<u8>>, VaultError>
         settings: &data.settings,
         api_token: exposed(&data.secrets.api_token),
         discord_webhook: exposed(&data.secrets.discord_webhook),
+        completion_webhook: exposed(&data.secrets.completion_webhook),
+        schedules: &data.schedules,
     };
     let fail = |_| VaultError::Corrupt("the data could not be serialised");
     // Measured first so the buffer never grows and leaves copies of secrets
@@ -118,6 +128,12 @@ pub(crate) fn decode(plain: &[u8]) -> Result<VaultData, VaultError> {
         secrets: AppSecrets {
             api_token: data.api_token,
             discord_webhook: data.discord_webhook,
+            completion_webhook: data.completion_webhook,
         },
+        schedules: data.schedules,
     })
 }
+
+#[cfg(test)]
+#[path = "disk_tests.rs"]
+mod tests;

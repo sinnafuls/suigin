@@ -108,6 +108,11 @@ pub enum Scene {
     Palette,
     Browser,
     CopyCookie,
+    Schedules,
+    /// The question before finished accounts are removed.
+    RemoveFinished,
+    /// The question before a join code is renewed.
+    RenewCode,
 }
 
 /// Lets a measuring tool watch and drive the window. See `examples/demo.rs`.

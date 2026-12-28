@@ -1,0 +1,695 @@
+//! Place lists, the timed switch, the completion webhook and removing finished
+//! accounts. A child of `clients`, which holds the queue and the watcher.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+use ram_core::instance::{ConnectionState, ProcessKey};
+use ram_core::schedule::{
+    CompletionReport, ListEnd, ListOwner, PlaceEntry, PlaceList, Schedules,
+    disconnect_stops_schedule, may_switch_to, stops_schedule,
+};
+use ram_core::traits::VaultData;
+use ram_core::{
+    AccountId, ApiError, Event, JoinTarget, LaunchError, SecretString, Severity, StateKind,
+};
+use time::UtcOffset;
+
+use super::{Clients, Goal, Start, lock, multi_instance};
+use crate::{Engine, EngineError, Notifier, store};
+
+/// How long to wait before looking again when nothing could be switched to.
+const LOOK_AGAIN: Duration = Duration::from_secs(5 * 60);
+const HOUR: Duration = Duration::from_secs(60 * 60);
+
+/// What one group's timed switch has seen.
+// shortcut: kept in memory, so a turn counts from zero after a restart of the
+// app; upgrade when users close the app during turns of several hours.
+#[derive(Default)]
+struct Run {
+    /// The account whose turn it is.
+    active: Option<AccountId>,
+    /// Switched to and not seen running yet.
+    target: Option<AccountId>,
+    /// How long the turn has lasted, awake.
+    ran: Duration,
+    /// Awake time at the last look.
+    seen: Duration,
+    look_at: Duration,
+    noticed: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct State {
+    runs: Mutex<HashMap<String, Run>>,
+    /// One switch at a time, whether timed or asked for.
+    switching: tokio::sync::Mutex<()>,
+    pub(crate) notifier: OnceLock<Arc<dyn Notifier>>,
+    /// A failed completion webhook is said once until one works again.
+    hook_failed: AtomicBool,
+    /// Set by the window app only: a command that watches clients for a while
+    /// must not switch accounts.
+    timed: AtomicBool,
+}
+
+/// What an account looks like to the switch.
+struct Member {
+    id: AccountId,
+    state: StateKind,
+    signed_in: bool,
+}
+
+/// Why nothing was switched.
+enum Held {
+    /// Passing: look again at the next scan, and say nothing.
+    Wait(&'static str),
+    /// Nobody to switch to.
+    Nobody(&'static str),
+}
+
+impl Held {
+    fn why(&self) -> &'static str {
+        match self {
+            Self::Wait(why) | Self::Nobody(why) => why,
+        }
+    }
+}
+
+const NOTHING_LEFT: &str = "Every place on the list is done. Nothing was started.";
+const END_REACHED: &str =
+    "The end of the list is reached and it does not wrap. Nothing was started.";
+
+fn refused(why: &'static str) -> EngineError {
+    ApiError::InvalidInput(why).into()
+}
+
+fn members(data: &VaultData, group: &str) -> Vec<Member> {
+    let of_group = data.accounts.iter().filter(|r| r.account.group == group);
+    of_group
+        .map(|r| Member {
+            id: r.account.id,
+            state: r.account.state.kind,
+            signed_in: r.cookie.is_some(),
+        })
+        .collect()
+}
+
+/// Where a switch sends the account: its own list, else the group's, else its
+/// saved game, else where the account before it was. `None` when a list that
+/// applies has nothing left, or there is nothing to go by.
+fn target_of(data: &VaultData, id: AccountId, before: Option<&JoinTarget>) -> Option<JoinTarget> {
+    let account = &store::find(data, id)?.account;
+    let owners = [
+        ListOwner::Account(id),
+        ListOwner::Group(account.group.clone()),
+    ];
+    let lists = owners.iter().filter_map(|o| data.schedules.list(o));
+    let mut lists = lists.filter(|l| !l.places.is_empty());
+    if let Some(list) = lists.next() {
+        return list.current().ok().map(|at| list.places[at].target.clone());
+    }
+    account.saved_target.as_ref().or(before).cloned()
+}
+
+impl Engine {
+    pub fn schedules(&self) -> Result<Schedules, EngineError> {
+        self.store.read(|data| data.schedules.clone())
+    }
+
+    async fn edit_list(
+        &self,
+        owner: &ListOwner,
+        edit: impl FnOnce(&mut PlaceList),
+    ) -> Result<(), EngineError> {
+        self.change(|data| edit(data.schedules.list_mut(owner)))
+            .await
+    }
+
+    pub async fn add_places(
+        &self,
+        owner: &ListOwner,
+        targets: Vec<JoinTarget>,
+    ) -> Result<(), EngineError> {
+        let entry = |target| PlaceEntry {
+            target,
+            done: false,
+        };
+        self.edit_list(owner, |list| {
+            list.places.extend(targets.into_iter().map(entry));
+        })
+        .await
+    }
+
+    pub async fn set_place_done(
+        &self,
+        owner: &ListOwner,
+        index: usize,
+        done: bool,
+    ) -> Result<(), EngineError> {
+        self.edit_list(owner, |list| list.set_done(index, done))
+            .await
+    }
+
+    pub async fn remove_place(&self, owner: &ListOwner, index: usize) -> Result<(), EngineError> {
+        self.edit_list(owner, |list| list.remove(index)).await
+    }
+
+    pub async fn skip_place(&self, owner: &ListOwner) -> Result<(), EngineError> {
+        self.edit_list(owner, PlaceList::skip).await
+    }
+
+    pub async fn set_list_wrap(&self, owner: &ListOwner, wrap: bool) -> Result<(), EngineError> {
+        self.edit_list(owner, |list| list.wrap = wrap).await
+    }
+
+    /// The account a start from the list would use: the list's own, or the
+    /// first of the group that is signed in, not finished and not running.
+    pub fn list_account(&self, owner: &ListOwner) -> Result<Option<AccountId>, EngineError> {
+        let group = match owner {
+            ListOwner::Account(id) => return Ok(Some(*id)),
+            ListOwner::Group(group) => group,
+        };
+        let watch = &self.clients()?.watch;
+        let all = self.store.read(|data| members(data, group))?;
+        let watch = lock(watch);
+        let mut free = all.into_iter().filter(|m| !watch.has_client(m.id));
+        Ok(free
+            .find(|m| m.signed_in && may_switch_to(m.state))
+            .map(|m| m.id))
+    }
+
+    /// Launches the current unfinished place of the list, and says as whom.
+    pub fn start_list(self: &Arc<Self>, owner: &ListOwner) -> Result<AccountId, EngineError> {
+        let current = self.store.read(|data| {
+            let list = data.schedules.list(owner).ok_or(ListEnd::AllDone)?;
+            list.current().map(|at| list.places[at].target.clone())
+        })?;
+        let target = current.map_err(|end| match end {
+            ListEnd::AllDone => refused(NOTHING_LEFT),
+            ListEnd::Reached => refused(END_REACHED),
+        })?;
+        let account = self
+            .list_account(owner)?
+            .ok_or_else(|| refused("No account of this group is free to start."))?;
+        self.launch(vec![(account, target)])?;
+        Ok(account)
+    }
+
+    pub async fn set_group_switch(
+        &self,
+        group: &str,
+        enabled: bool,
+        hours: u32,
+    ) -> Result<(), EngineError> {
+        // Turning it on or off starts the count again.
+        let before = self.schedules()?.switch(group).map(|s| s.enabled);
+        if before != Some(enabled) {
+            lock(&self.scheduled.runs).remove(group);
+        }
+        self.change(|data| {
+            let switch = data.schedules.switch_mut(group);
+            switch.enabled = enabled;
+            switch.hours = hours.max(1);
+            if enabled {
+                switch.stopped = None;
+            }
+        })
+        .await
+    }
+
+    /// Ends the group's schedule after a sign of Roblox's enforcement, or a
+    /// failed launch, and says so. Another account is never started instead.
+    async fn stop_schedule(&self, group: &str, account: AccountId, why: &str) {
+        let on = self.schedules().is_ok_and(|s| {
+            let switch = s.switch(group);
+            switch.is_some_and(|s| s.enabled)
+        });
+        if !on {
+            return;
+        }
+        lock(&self.scheduled.runs).remove(group);
+        let name = self.public_name(account);
+        let reason = format!("{name}: {why}.");
+        let saved = self
+            .change(|data| {
+                let switch = data.schedules.switch_mut(group);
+                switch.enabled = false;
+                switch.stopped = Some(reason.clone());
+            })
+            .await;
+        if let Err(error) = saved {
+            self.warn(Severity::Error, &error);
+        }
+        self.emit(Event::Notice {
+            severity: Severity::Warning,
+            message: format!(
+                "The timed switch of {} stopped. {reason}",
+                group_name(group)
+            ),
+            next_step: Some(
+                "No other account was started. Check the account before you turn it on again."
+                    .to_owned(),
+            ),
+        });
+    }
+
+    fn group_of(&self, account: AccountId) -> Option<String> {
+        let group = |data: &VaultData| Some(store::find(data, account)?.account.group.clone());
+        self.store.read(group).ok().flatten()
+    }
+
+    /// Kicks and bans seen in the client logs.
+    pub(super) async fn schedule_disconnects(&self, events: &[Event]) {
+        for event in events {
+            let Event::Instance { instance } = event else {
+                continue;
+            };
+            let ConnectionState::Disconnected {
+                code: Some(code), ..
+            } = &instance.connection
+            else {
+                continue;
+            };
+            if let Some(why) = disconnect_stops_schedule(*code)
+                && let Some(account) = instance.account
+                && let Some(group) = self.group_of(account)
+            {
+                self.stop_schedule(&group, account, why).await;
+            }
+        }
+    }
+
+    /// Lets the enabled timed switches run in this process.
+    pub fn run_timed_switches(&self) {
+        self.scheduled.timed.store(true, Ordering::SeqCst);
+    }
+
+    /// Looks at every enabled timed switch. `awake` is the watcher's count,
+    /// which clock changes do not move and sleep does not add to.
+    pub(super) async fn run_schedules(self: &Arc<Self>, clients: &Clients, awake: Duration) {
+        if !self.scheduled.timed.load(Ordering::SeqCst) {
+            return;
+        }
+        let _one = self.scheduled.switching.lock().await;
+        let Ok(schedules) = self.schedules() else {
+            return;
+        };
+        let enabled: Vec<_> = schedules
+            .switches
+            .into_iter()
+            .filter(|s| s.enabled)
+            .collect();
+        lock(&self.scheduled.runs).retain(|group, _| enabled.iter().any(|s| s.group == *group));
+        for switch in enabled {
+            let group = switch.group.as_str();
+            let Ok(all) = self.store.read(|data| members(data, group)) else {
+                return;
+            };
+            let mut run = {
+                let mut runs = lock(&self.scheduled.runs);
+                runs.remove(group).unwrap_or_else(|| Run {
+                    seen: awake,
+                    ..Run::default()
+                })
+            };
+            let running: HashMap<AccountId, u64> = {
+                let watch = lock(&clients.watch);
+                let newest = |m: &Member| {
+                    let keys = watch.replaceable(m.id);
+                    Some((m.id, keys.iter().map(|k| k.started).max()?))
+                };
+                all.iter().filter_map(newest).collect()
+            };
+            // A failed launch is heard where it happens: the state can be an
+            // old one that the launch under way is about to clear.
+            let kicked = kicked(clients);
+            let stop = all.iter().find_map(|m| {
+                if let Some((_, why)) = kicked.iter().find(|(id, _)| *id == m.id) {
+                    return Some((m.id, *why));
+                }
+                let in_play = running.contains_key(&m.id)
+                    || run.active == Some(m.id)
+                    || run.target == Some(m.id);
+                let counts = in_play && m.state != StateKind::LaunchFailed;
+                Some((m.id, stops_schedule(m.state).filter(|_| counts)?))
+            });
+            if let Some((account, why)) = stop {
+                self.stop_schedule(group, account, why).await;
+                continue;
+            }
+            if run.target.is_some_and(|id| running.contains_key(&id)) {
+                run.target = None;
+            }
+            let stages = clients.queue.stages();
+            let queued = |id| stages.get(&id).is_some_and(|s| !s.is_final());
+            let gone = run
+                .active
+                .is_none_or(|id| !running.contains_key(&id) && !queued(id));
+            if gone && let Some((&id, _)) = running.iter().max_by_key(|(_, started)| **started) {
+                if run.active != Some(id) {
+                    run.ran = Duration::ZERO;
+                    run.noticed = false;
+                }
+                run.active = Some(id);
+                run.target = None;
+            }
+            let passed = awake.saturating_sub(run.seen);
+            run.seen = awake;
+            let playing = run.active.filter(|id| running.contains_key(id));
+            if playing.is_some() {
+                run.ran += passed;
+            }
+            if let Some(from) = playing
+                && run.ran >= HOUR * switch.hours.max(1)
+                && awake >= run.look_at
+            {
+                match self.switch(clients, group, from, "timer", true).await {
+                    Ok(next) => {
+                        run = Run {
+                            active: Some(next),
+                            target: Some(next),
+                            seen: awake,
+                            ..Run::default()
+                        };
+                    }
+                    Err(Held::Wait(_)) => {}
+                    Err(Held::Nobody(why)) => {
+                        run.look_at = awake + LOOK_AGAIN;
+                        if !std::mem::replace(&mut run.noticed, true) {
+                            self.emit(Event::Notice {
+                                severity: Severity::Info,
+                                message: format!("{} was not switched. {why}", group_name(group)),
+                                next_step: Some(
+                                    "The running client stays open. Suigin looks again later."
+                                        .to_owned(),
+                                ),
+                            });
+                        }
+                    }
+                }
+            }
+            // Stopped or switched off meanwhile: forget it.
+            let on = self
+                .schedules()
+                .is_ok_and(|s| s.switch(group).is_some_and(|s| s.enabled));
+            if on {
+                lock(&self.scheduled.runs).insert(switch.group.clone(), run);
+            }
+        }
+    }
+
+    /// Closes `from`'s client and queues the next account, but only when that
+    /// account can start right away.
+    async fn switch(
+        self: &Arc<Self>,
+        clients: &Clients,
+        group: &str,
+        from: AccountId,
+        reason: &'static str,
+        timed: bool,
+    ) -> Result<AccountId, Held> {
+        let settings = self
+            .settings()
+            .map_err(|_| Held::Wait("Suigin is locked."))?;
+        if clients.queue.is_paused() {
+            return Err(Held::Wait("The launch queue is paused."));
+        }
+        let before = lock(&clients.watch).goal_of(from).map(|goal| goal.target);
+        let stages = clients.queue.stages();
+        let now = self.clock.wall().time();
+        let candidates = self.store.read(|data| {
+            let all = members(data, group);
+            let at = all.iter().position(|m| m.id == from).map_or(0, |at| at + 1);
+            let order = all.iter().cycle().skip(at).take(all.len());
+            let open = order.filter(|m| m.id != from && m.signed_in && may_switch_to(m.state));
+            open.filter_map(|m| Some((m.id, target_of(data, m.id, before.as_ref())?)))
+                .collect::<Vec<_>>()
+        });
+        let quiet = |id: AccountId| {
+            let hours = self
+                .store
+                .read(|data| store::find(data, id)?.account.relaunch.quiet_hours);
+            hours.ok().flatten().is_some_and(|q| q.contains(now))
+        };
+        let candidates: Vec<_> = {
+            let watch = lock(&clients.watch);
+            let all = candidates.map_err(|_| Held::Wait("Suigin is locked."))?;
+            let idle = |id: &AccountId| {
+                !watch.has_client(*id) && stages.get(id).is_none_or(|s| s.is_final())
+            };
+            all.into_iter().filter(|(id, _)| idle(id)).collect()
+        };
+        if candidates.is_empty() {
+            return Err(Held::Nobody(
+                "No other account of the group can be started now.",
+            ));
+        }
+        if timed && quiet(from) {
+            return Err(Held::Wait("It is quiet hours."));
+        }
+        let next = candidates
+            .into_iter()
+            .find(|(id, _)| clients.queue.starts_at_once(*id) && !(timed && quiet(*id)));
+        let Some((next, target)) = next else {
+            return Err(Held::Wait("The next account cannot start right away."));
+        };
+        if multi_instance(&settings.launch) {
+            if clients.hold(&settings.launch).is_err() {
+                return Err(Held::Wait("Multi-instance is not available."));
+            }
+        } else if lock(&clients.watch).others_run(from) {
+            return Err(Held::Wait("Another account's client is open."));
+        }
+        let processes: Vec<ProcessKey> = lock(&clients.watch).replaceable(from);
+        for process in processes {
+            // The user's own close: no relaunch follows it.
+            if let Err(error) = self.close_client(process).await {
+                self.warn(Severity::Warning, &error);
+                return Err(Held::Wait("The running client could not be closed."));
+            }
+        }
+        let goal = Goal {
+            target,
+            window: None,
+        };
+        let start = Start {
+            automatic: false,
+            restart: false,
+            as_one_of_several: multi_instance(&settings.launch),
+            switched: true,
+        };
+        self.queue_start(clients, next, goal, start);
+        self.report("account_switched", next, reason);
+        Ok(next)
+    }
+
+    /// The user's "Switch now". Quiet hours do not stop what the user asks for.
+    pub async fn switch_now(self: &Arc<Self>, group: &str) -> Result<AccountId, EngineError> {
+        let clients = self.clients()?;
+        let _one = self.scheduled.switching.lock().await;
+        let all = self.store.read(|data| members(data, group))?;
+        let active = lock(&self.scheduled.runs)
+            .get(group)
+            .and_then(|run| run.active);
+        let from = {
+            let watch = lock(&clients.watch);
+            let running = |id: &AccountId| !watch.replaceable(*id).is_empty();
+            let newest = |id: &AccountId| watch.replaceable(*id).iter().map(|k| k.started).max();
+            active.filter(running).or_else(|| {
+                let ids = all.iter().map(|m| m.id).filter(running);
+                ids.max_by_key(newest)
+            })
+        };
+        let from = from.ok_or_else(|| refused("No account of this group is running."))?;
+        let kicked = kicked(clients).iter().any(|(id, _)| *id == from);
+        let flagged = all.iter().any(|m| {
+            m.id == from && m.state != StateKind::Done && stops_schedule(m.state).is_some()
+        });
+        if kicked || flagged {
+            return Err(refused(
+                "Roblox stopped this account, so Suigin does not switch away from it.",
+            ));
+        }
+        let next = self
+            .switch(clients, group, from, "switch_now", false)
+            .await
+            .map_err(|held| refused(held.why()))?;
+        let awake = lock(&clients.watch).awake();
+        if let Some(run) = lock(&self.scheduled.runs).get_mut(group) {
+            *run = Run {
+                active: Some(next),
+                target: Some(next),
+                seen: awake,
+                ..Run::default()
+            };
+        }
+        Ok(next)
+    }
+
+    /// Removes finished accounts after making a backup. Those no longer marked
+    /// as done are left. Nothing is removed when the backup fails.
+    /// Returns the accounts it removed.
+    pub async fn remove_finished(&self, ids: &[AccountId]) -> Result<Vec<AccountId>, EngineError> {
+        let done: HashSet<AccountId> = self.store.read(|data| {
+            let done = data.accounts.iter().map(|r| &r.account);
+            let done = done.filter(|a| a.state.kind == StateKind::Done);
+            done.map(|a| a.id).filter(|id| ids.contains(id)).collect()
+        })?;
+        if done.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.store.back_up().await?;
+        let done: Vec<_> = done.into_iter().collect();
+        self.remove_accounts(&done).await?;
+        Ok(done)
+    }
+
+    // ------------------------------------------------------------- webhooks
+
+    pub fn has_completion_webhook(&self) -> Result<bool, EngineError> {
+        self.store
+            .read(|data| data.secrets.completion_webhook.is_some())
+    }
+
+    pub async fn set_completion_webhook(
+        &self,
+        url: Option<SecretString>,
+    ) -> Result<(), EngineError> {
+        if url
+            .as_ref()
+            .is_some_and(|u| !u.expose().starts_with("https://"))
+        {
+            return Err(refused("The address must start with https://."));
+        }
+        self.scheduled.hook_failed.store(false, Ordering::SeqCst);
+        self.change(|data| data.secrets.completion_webhook = url)
+            .await
+    }
+
+    /// Tells the completion webhook, if one is saved. Returns at once.
+    pub(crate) fn report(
+        self: &Arc<Self>,
+        event: &'static str,
+        account: AccountId,
+        reason: &'static str,
+    ) {
+        let Some(notifier) = self.scheduled.notifier.get().cloned() else {
+            return;
+        };
+        let timestamp = self.clock.wall().to_offset(UtcOffset::UTC);
+        let wanted = self.store.read(|data| {
+            let url = data.secrets.completion_webhook.clone()?;
+            let account = &store::find(data, account)?.account;
+            let hidden = data.settings.general.hide_usernames;
+            let report = CompletionReport {
+                event,
+                account_id: account.id,
+                user_id: account.user_id,
+                username: (!hidden).then(|| account.username.clone()),
+                reason,
+                timestamp,
+            };
+            Some((url, serde_json::to_string(&report).ok()?))
+        });
+        let Ok(Some((url, body))) = wanted else {
+            return;
+        };
+        let engine = Arc::downgrade(self);
+        tokio::spawn(async move {
+            let sent = notifier.completion(&url, &body).await;
+            let Some(engine) = engine.upgrade() else {
+                return;
+            };
+            if !engine.scheduled.hook_failed.swap(!sent, Ordering::SeqCst) && !sent {
+                engine.emit(Event::Notice {
+                    severity: Severity::Warning,
+                    message: "The completion webhook could not be reached.".to_owned(),
+                    next_step: Some("Check the address in the notification settings.".to_owned()),
+                });
+            }
+        });
+    }
+
+    /// Sends a test message to the saved Discord webhook, which stays in here.
+    /// `false` when it could not be sent.
+    pub async fn test_discord_webhook(&self) -> Result<bool, EngineError> {
+        let url = self
+            .store
+            .read(|data| data.secrets.discord_webhook.clone())?;
+        let (Some(url), Some(notifier)) = (url, self.scheduled.notifier.get()) else {
+            return Ok(false);
+        };
+        Ok(notifier.webhook(&url, "This is a test notification.").await)
+    }
+
+    pub async fn test_completion_webhook(&self) -> Result<bool, EngineError> {
+        let url = self
+            .store
+            .read(|data| data.secrets.completion_webhook.clone())?;
+        let (Some(url), Some(notifier)) = (url, self.scheduled.notifier.get()) else {
+            return Ok(false);
+        };
+        let now = self.clock.wall().to_offset(UtcOffset::UTC);
+        let format = time::format_description::well_known::Rfc3339;
+        let at = now.format(&format).unwrap_or_default();
+        let body = format!("{{\"event\":\"test\",\"timestamp\":\"{at}\"}}");
+        Ok(notifier.completion(&url, &body).await)
+    }
+
+    /// Says so when an account must wait out the least time between launches.
+    pub(super) fn say_if_held(&self, clients: &Clients, account: AccountId) {
+        let Some(wait) = clients.queue.held_for(account) else {
+            return;
+        };
+        let minutes = wait.as_secs().div_ceil(60);
+        let unit = if minutes == 1 { "minute" } else { "minutes" };
+        self.emit(Event::Notice {
+            severity: Severity::Info,
+            message: format!(
+                "{} was launched a short while ago. It starts again in about {minutes} {unit}.",
+                self.public_name(account)
+            ),
+            next_step: Some(
+                "The least time between two launches is in the launching settings.".to_owned(),
+            ),
+        });
+    }
+
+    pub(super) async fn schedule_launch_failed(&self, account: AccountId, error: &LaunchError) {
+        // These were refused before anything was tried.
+        let tried = !matches!(
+            error,
+            LaunchError::Cancelled
+                | LaunchError::NeedsMultiInstance
+                | LaunchError::AccountExpired
+                | LaunchError::AccountModerated
+        );
+        if tried && let Some(group) = self.group_of(account) {
+            self.stop_schedule(&group, account, "it could not be launched")
+                .await;
+        }
+    }
+}
+
+/// Accounts whose open client says Roblox put it out of the game.
+fn kicked(clients: &Clients) -> Vec<(AccountId, &'static str)> {
+    let snapshots = lock(&clients.watch).snapshots().into_iter();
+    snapshots
+        .filter_map(|s| match s.connection {
+            ConnectionState::Disconnected {
+                code: Some(code), ..
+            } => Some((s.account?, disconnect_stops_schedule(code)?)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn group_name(group: &str) -> String {
+    if group.is_empty() {
+        "the accounts without a group".to_owned()
+    } else {
+        format!("group {group}")
+    }
+}

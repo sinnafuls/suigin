@@ -76,12 +76,26 @@ struct State {
     /// The delay in use, stretched by rate limits.
     current: Duration,
     ready_at: Instant,
+    /// The least time between two launches of one account.
+    gap: Option<Duration>,
+    /// When each account was last launched.
+    // shortcut: kept in memory, so a restart of the app forgets it; upgrade when
+    // users restart within the gap and expect it to hold.
+    last: HashMap<AccountId, Instant>,
+    /// Jobs announced as held back, with the time told.
+    held: HashMap<AccountId, Instant>,
 }
 
 impl State {
     fn knows(&self, account: AccountId) -> bool {
         self.running.as_ref().is_some_and(|(id, _)| *id == account)
             || self.pending.iter().any(|job| job.account == account)
+    }
+
+    /// Until when the account may not be launched again.
+    fn held_until(&self, account: AccountId, now: Instant) -> Option<Instant> {
+        let until = self.last.get(&account)?.checked_add(self.gap?)?;
+        (until > now).then_some(until)
     }
 
     /// Sets when the next launch may start.
@@ -150,6 +164,9 @@ impl LaunchQueue {
                 max_delay,
                 current: delay,
                 ready_at: Instant::now(),
+                gap: None,
+                last: HashMap::new(),
+                held: HashMap::new(),
             }),
             changed: Notify::new(),
             events,
@@ -177,6 +194,31 @@ impl LaunchQueue {
         } else {
             delay
         };
+    }
+
+    /// The least time between two launches of the same account. A job that
+    /// is too early waits; others pass it.
+    pub fn set_gap(&self, gap: Option<Duration>) {
+        self.shared.state().gap = gap;
+        self.shared.changed.notify_one();
+    }
+
+    /// For how long the account may not be launched again.
+    pub fn held_for(&self, account: AccountId) -> Option<Duration> {
+        let now = Instant::now();
+        let until = self.shared.state().held_until(account, now)?;
+        Some(until - now)
+    }
+
+    /// Whether a launch of this account would start at once.
+    pub fn starts_at_once(&self, account: AccountId) -> bool {
+        let state = self.shared.state();
+        let now = Instant::now();
+        !state.paused
+            && state.running.is_none()
+            && state.pending.is_empty()
+            && state.ready_at <= now
+            && state.held_until(account, now).is_none()
     }
 
     /// `false` when the account is already waiting or being launched.
@@ -250,6 +292,7 @@ impl LaunchQueue {
             return false;
         };
         state.pending.remove(at);
+        state.held.remove(&account);
         emit(&self.shared.events, account, LaunchStage::Cancelled);
         self.shared.changed.notify_one();
         true
@@ -260,6 +303,7 @@ impl LaunchQueue {
         if let Some((_, task)) = &state.running {
             task.abort();
         }
+        state.held.clear();
         for job in state.pending.drain(..) {
             emit(&self.shared.events, job.account, LaunchStage::Cancelled);
         }
@@ -303,9 +347,28 @@ fn next(shared: &Shared, announced: &mut Option<(AccountId, Instant)>) -> Next {
         *announced = None;
         return Next::Sleep;
     }
-    let Some(head) = state.pending.front().map(|job| job.account) else {
-        return Next::Sleep;
+    let now = Instant::now();
+    let mut free = None;
+    let mut soonest: Option<Instant> = None;
+    for at in 0..state.pending.len() {
+        let account = state.pending[at].account;
+        let Some(until) = state.held_until(account, now) else {
+            free = Some(at);
+            break;
+        };
+        soonest = Some(soonest.map_or(until, |soonest| soonest.min(until)));
+        if state.held.insert(account, until) != Some(until) {
+            let stage = LaunchStage::Waiting {
+                until: OffsetDateTime::now_utc() + (until - now),
+                rate_limited: false,
+            };
+            emit(&shared.events, account, stage);
+        }
+    }
+    let Some(at) = free else {
+        return soonest.map_or(Next::Sleep, Next::Wait);
     };
+    let head = state.pending[at].account;
     let ready_at = state.ready_at;
     let remaining = ready_at.saturating_duration_since(Instant::now());
     if !remaining.is_zero() {
@@ -319,7 +382,7 @@ fn next(shared: &Shared, announced: &mut Option<(AccountId, Instant)>) -> Next {
         }
         return Next::Wait(ready_at);
     }
-    let Some(job) = state.pending.pop_front() else {
+    let Some(job) = state.pending.remove(at) else {
         return Next::Sleep;
     };
     emit(&shared.events, job.account, LaunchStage::Authenticating);
@@ -345,6 +408,7 @@ fn finish(shared: &Shared, job: Job, result: Result<Outcome, JoinError>) {
             match outcome {
                 Ok(process) => {
                     state.launched += 1;
+                    state.last.insert(account, Instant::now());
                     LaunchStage::Started { process }
                 }
                 Err(LaunchError::Cancelled) => LaunchStage::Cancelled,
@@ -388,6 +452,10 @@ async fn work(shared: Arc<Shared>) {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "gap_tests.rs"]
+mod gap_tests;
 
 #[cfg(test)]
 mod tests {

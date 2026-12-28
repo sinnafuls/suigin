@@ -32,7 +32,7 @@ use crate::draft::Draft;
 use crate::launch::{LaunchForm, Mode, fields_of, game_target, user_target};
 use crate::services::Services;
 pub(crate) use crate::view::Page;
-use crate::view::{GameTab, Games, Running, Sessions, Tools};
+use crate::view::{GameTab, Games, Running, ScheduleDialog, SchedulePage, Sessions, Tools};
 use crate::widgets::Face;
 use crate::{FrameReport, Probe, Scene, theme, win};
 use ram_browser::BrowserHost;
@@ -250,6 +250,7 @@ pub(crate) struct App {
     pub row_focused: bool,
 
     pub games: Games,
+    pub schedule: SchedulePage,
     /// The account tools, while that subpage is open.
     pub tools: Option<Tools>,
 
@@ -320,6 +321,7 @@ impl App {
             stages: HashMap::new(),
             instances: HashMap::new(),
             games: Games::default(),
+            schedule: SchedulePage::default(),
             tools: None,
             favourites: Vec::new(),
             recent: Vec::new(),
@@ -532,6 +534,7 @@ impl App {
         }
         self.load_running();
         self.load_sessions();
+        self.load_schedules();
         self.time_presence();
         self.sync_services();
     }
@@ -1487,6 +1490,27 @@ impl App {
             Scene::Notifications => self.open_settings(Tab::Notifications),
             Scene::About => self.open_settings(Tab::About),
             Scene::Palette => self.open_palette(),
+            Scene::Schedules => self.open_page(Page::Schedules),
+            Scene::RemoveFinished => {
+                self.open_page(Page::Schedules);
+                self.ask_remove_finished();
+            }
+            Scene::RenewCode => {
+                self.open_page(Page::Games);
+                if let Some(id) = first {
+                    self.selection.set(id);
+                    if let Some(JoinTarget::Place { place }) =
+                        self.favourites.first().map(|f| f.target.clone())
+                    {
+                        self.show_game(place, GameTab::Private);
+                        self.dialog = Some(Dialog::Schedule(ScheduleDialog::RenewCode {
+                            account: id,
+                            server: 1,
+                            name: "Sample private server".to_owned(),
+                        }));
+                    }
+                }
+            }
             Scene::Browser => self.open_browser_sign_in(None),
             Scene::CopyCookie => {
                 if let Some(id) = first {

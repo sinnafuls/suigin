@@ -71,6 +71,18 @@ impl Engine {
             .await
     }
 
+    /// A new join code for one of the account's private servers, so old links
+    /// stop working. The new link or code, when Roblox sends one, is a secret.
+    pub async fn renew_join_code(
+        &self,
+        id: AccountId,
+        server: u64,
+    ) -> Answer<Option<SecretString>> {
+        let who = self.store.credential(id)?;
+        self.seen(&who, self.api.renew_join_code(&who, server).await)
+            .await
+    }
+
     pub async fn probe_server(
         &self,
         id: AccountId,

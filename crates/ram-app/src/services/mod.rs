@@ -5,6 +5,7 @@
 
 mod api;
 mod autostart;
+mod completion;
 mod hotkeys;
 pub(crate) mod instance;
 mod notify;
@@ -157,6 +158,7 @@ impl App {
             let notifier = Arc::new(notify::Outside::new(Arc::clone(desktop)));
             let _inside = self.background.runtime.enter();
             self.engine.notify_with(notifier.clone());
+            self.engine.run_timed_switches();
             self.services.notifier = Some(notifier);
         }
         self.services.desktop = desktop;
@@ -482,6 +484,9 @@ impl App {
         self.services.page.token = None;
         self.services.page.webhook.clear();
         self.services.page.webhook_error = None;
+        self.schedule.webhook.clear();
+        self.schedule.webhook_error = None;
+        self.schedule.skipped = None;
         self.services.page.cookie_reads = None;
         if self.settings_tab == Tab::LocalApi {
             self.load_cookie_reads();

@@ -158,6 +158,8 @@ routes! {
     PUBLIC_SERVERS = GET Games "/v1/games/{placeId}/servers/Public";
     /// assumed
     PRIVATE_SERVERS = GET Games "/v1/games/{placeId}/servers/VIP";
+    /// assumed
+    PRIVATE_SERVER_UPDATE = PATCH Games "/v1/vip-servers/{vipId}";
     /// confirmed
     JOIN_GAME_INSTANCE = POST GameJoin "/v1/join-game-instance";
     /// assumed to still carry the access code

@@ -69,6 +69,8 @@ pub struct GameServer {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PrivateServer {
+    /// What changes are addressed to. Not every reply carries it.
+    pub id: Option<u64>,
     pub name: String,
     pub owner: Option<User>,
     pub access_code: PrivateCode,

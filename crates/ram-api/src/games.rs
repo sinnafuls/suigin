@@ -3,6 +3,7 @@
 use std::net::IpAddr;
 
 use async_trait::async_trait;
+use ram_core::SecretString;
 use ram_core::account::{Credential, JobId, JoinTarget, PlaceId, PrivateCode, UniverseId, UserId};
 use ram_core::error::ApiError;
 use ram_core::roblox::{Game, GameServer, JoinProbe, Page, PrivateServer, ServerOrder, User};
@@ -74,6 +75,7 @@ impl From<WireServer> for GameServer {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct WirePrivateServer {
+    vip_server_id: Option<u64>,
     name: Option<String>,
     access_code: Option<String>,
     owner: Option<WireUser>,
@@ -81,6 +83,14 @@ struct WirePrivateServer {
     playing: u32,
     #[serde(default)]
     max_players: u32,
+}
+
+/// Assumed shape.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NewJoinCode {
+    join_code: Option<String>,
+    link: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -411,6 +421,7 @@ impl GamesApi for RobloxClient {
         // A server without an access code cannot be joined, so it is left out.
         Ok(found.page(|s| {
             Some(PrivateServer {
+                id: s.vip_server_id,
                 access_code: PrivateCode(s.access_code?),
                 name: s.name.unwrap_or_default(),
                 owner: s.owner.map(User::from),
@@ -418,6 +429,21 @@ impl GamesApi for RobloxClient {
                 max_players: s.max_players,
             })
         }))
+    }
+
+    async fn renew_join_code(
+        &self,
+        who: &Credential,
+        server: u64,
+    ) -> Result<Option<SecretString>, ApiError> {
+        let call = Call::new(at::PRIVATE_SERVER_UPDATE)
+            .id("{vipId}", server)
+            .json(json!({ "newJoinCode": true }));
+        let new: NewJoinCode = self
+            .fetch(&mut Actor::of(who), call, "private server")
+            .await?;
+        let fresh = new.link.or(new.join_code).filter(|s| !s.is_empty());
+        Ok(fresh.map(SecretString::from))
     }
 
     async fn probe_server(
