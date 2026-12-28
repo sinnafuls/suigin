@@ -986,6 +986,7 @@ fn tab_goes_through_the_title_bar_from_left_to_right() {
         "Running",
         "Sessions",
         "Games",
+        "Schedules",
         "Settings",
         "Filter accounts",
         "Sort",

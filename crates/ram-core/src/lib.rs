@@ -11,6 +11,7 @@ pub mod instance;
 pub mod mock;
 pub mod quick_login;
 pub mod roblox;
+pub mod schedule;
 pub mod secret;
 pub mod settings;
 pub mod state;

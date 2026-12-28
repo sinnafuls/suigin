@@ -39,6 +39,7 @@ pub struct MockApi {
     /// Users by cookie. A cookie that is not here counts as expired.
     pub users: Mutex<HashMap<String, User>>,
     pub games: Mutex<Vec<Game>>,
+    pub private: Mutex<Vec<PrivateServer>>,
     pub servers: Mutex<Vec<GameServer>>,
     pub presences: Mutex<Vec<Presence>>,
     /// The bytes of every picture.
@@ -279,9 +280,17 @@ impl GamesApi for MockApi {
     ) -> ApiResult<Page<PrivateServer>> {
         self.call_as("private_servers", &who.cookie)?;
         Ok(Page {
-            items: Vec::new(),
+            items: lock(&self.private).clone(),
             next: None,
         })
+    }
+    async fn renew_join_code(
+        &self,
+        who: &Credential,
+        _server: u64,
+    ) -> ApiResult<Option<SecretString>> {
+        self.call_as("renew_join_code", &who.cookie)?;
+        Ok(Some("FAKE-NEW-LINK".into()))
     }
     async fn probe_server(
         &self,

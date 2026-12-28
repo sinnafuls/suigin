@@ -193,6 +193,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) -> Option<Rect> {
             act = super::games::dialog(ui, d).map(|run| Act::Run(Box::new(run)));
         }
         Dialog::Tool(d) => act = super::tools::dialog(app, ui, d).map(Act::Run),
+        Dialog::Schedule(d) => act = super::schedules::dialog(app, ui, d).map(Act::Run),
         Dialog::Browser(d) => match d.account.map(|id| app.name_of(id)) {
             Some(name) => {
                 widgets::dialog_title(ui, &format!("Sign in to {name} again"));

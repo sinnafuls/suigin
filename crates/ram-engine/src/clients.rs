@@ -24,6 +24,8 @@ use time::OffsetDateTime;
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
+pub(crate) mod schedules;
+
 use crate::health::Verdict;
 use crate::watch::{Goal, Scan, Watch, Watched};
 use crate::{Engine, EngineError, store};
@@ -131,6 +133,7 @@ impl Clients {
         *applied = Some(settings.clone());
         self.launcher.configure(settings);
         self.queue.set_delays(settings.delay, settings.max_delay);
+        self.queue.set_gap(settings.min_launch_gap);
         if !multi_instance(settings) {
             self.guard.release();
             return Ok(());
@@ -171,6 +174,8 @@ struct Start {
     restart: bool,
     /// Multi-instance was on.
     as_one_of_several: bool,
+    /// Started by the timed switch: the account's state can still forbid it.
+    switched: bool,
 }
 
 impl Engine {
@@ -241,13 +246,25 @@ impl Engine {
         automatic: bool,
         restart: bool,
     ) -> bool {
-        let engine = Arc::downgrade(self);
         let start = Start {
             automatic,
             restart,
             // Unknown while locked, and then nothing starts.
             as_one_of_several: self.settings().is_ok_and(|s| multi_instance(&s.launch)),
+            switched: false,
         };
+        self.queue_start(clients, account, goal, start)
+    }
+
+    fn queue_start(
+        self: &Arc<Self>,
+        clients: &Clients,
+        account: AccountId,
+        goal: Goal,
+        start: Start,
+    ) -> bool {
+        let engine = Arc::downgrade(self);
+        self.say_if_held(clients, account);
         clients.queue.enqueue(account, move |progress| {
             let (engine, goal) = (Weak::clone(&engine), goal.clone());
             async move {
@@ -276,6 +293,7 @@ impl Engine {
                 _ => LaunchError::Cancelled,
             });
         if let Err(error) = &result {
+            self.schedule_launch_failed(account, error).await;
             if start.automatic && !matches!(error, LaunchError::Cancelled) {
                 lock(&clients.watch).relaunch_failed(account, self.clock.now());
                 if start.restart {
@@ -380,7 +398,8 @@ impl Engine {
         let state = self
             .store
             .read(|data| store::find(data, id).map(|r| r.account.state.clone()))?;
-        if start.automatic && state.is_some_and(|state| state.blocks_relaunch()) {
+        if (start.automatic || start.switched) && state.is_some_and(|state| state.blocks_relaunch())
+        {
             return Err(LaunchError::Cancelled.into());
         }
         // A sign-in that is being renewed is waited for.
@@ -814,7 +833,12 @@ impl Engine {
             });
             (data.settings.clone(), watched.collect::<Vec<_>>())
         })?;
-        let plan = lock(&clients.watch).apply(&scan, &settings, &accounts, now);
+        let (plan, awake) = {
+            let mut watch = lock(&clients.watch);
+            let plan = watch.apply(&scan, &settings, &accounts, now);
+            (plan, watch.awake())
+        };
+        self.schedule_disconnects(&plan.events).await;
         for event in plan.events {
             self.emit(event);
         }
@@ -842,7 +866,9 @@ impl Engine {
         }
         self.place_windows(clients, plan.place).await?;
         self.remember_windows(clients, settings.watch, now.local)
-            .await
+            .await?;
+        self.run_schedules(clients, awake).await;
+        Ok(())
     }
 }
 

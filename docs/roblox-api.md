@@ -105,7 +105,8 @@ Password and email failures can carry challenge headers (MA auth.rs:818-888).
 | `GET develop.roblox.com/v1/universes/{id}/places?limit=100&cursor=` | `data[{id,name}]`, `nextPageCursor` | confirmed (RA) | ServerList.cs:814-830 |
 | `GET games.roblox.com/v1/games/{placeId}/servers/Public` | see below | confirmed (RAF) | ServerList.cs:235, 352 |
 | `GET games.roblox.com/v2/games/{placeId}/servers/Public` | what RA uses now | confirmed (RA, RAF) | replacement |
-| `GET …/v1/games/{placeId}/servers/VIP` (cookie) | `name`, `accessCode` | assumed. RA uses `/v1/games/{id}/private-servers`; unauthenticated gives 401 code 9002 | ServerList.cs:257-275 |
+| `GET …/v1/games/{placeId}/servers/VIP` (cookie) | `name`, `accessCode`, `vipServerId` | assumed. RA uses `/v1/games/{id}/private-servers`; unauthenticated gives 401 code 9002 | ServerList.cs:257-275; Server.cs:15 |
+| `PATCH games.roblox.com/v1/vip-servers/{vipId}` (cookie, CSRF) | `{newJoinCode:true}`; reply `link` or `joinCode`. Old links stop working | assumed (project owner) | none |
 | `POST gamejoin.roblox.com/v1/join-game-instance` | cookie; `{gameId,placeId,isTeleport?}` | confirmed (MA server_regions.rs:7-14) | Account.cs:719-739; ServerList.cs:698-758 |
 | `POST gamejoin.roblox.com/v1/join-game` | cookie; `{placeId}` | confirmed (RA) | ServerList.cs:662 |
 
@@ -122,6 +123,9 @@ Password and email failures can carry challenge headers (MA auth.rs:818-888).
 - Status codes: 6 full, 11 gone, 12 no access (C# ServerList.cs:148-153; MA confirms 12).
 - The rate limit's numbers are unknown. MA spaces calls 1.5 to 2 s and caps a batch at 12.
 - The required User-Agent is unconfirmed.
+
+Creating a private server is not offered. `POST games.roblox.com/v1/games/vip-servers/{universeId}` takes
+`{name, expectedPrice}` (project owner, unconfirmed), but no source gives a way to read the price, and it can cost Robux.
 
 ## 6. Private server and share links
 - **Link to access code** (assumed to still work): `GET www.roblox.com/games/{placeId}?privateServerLinkCode=` with the cookie, then read `Roblox.GameLauncher.joinPrivateGame(…)` (Account.cs:489-503, 549-581). MA also tries `/share-links?code=…&type=Server`, `/share?…` and `accessCode` patterns (private_links.rs:82-151).

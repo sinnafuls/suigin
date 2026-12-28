@@ -14,6 +14,7 @@ mod launch_bar;
 mod list;
 mod palette;
 mod running;
+mod schedules;
 mod sessions;
 mod settings;
 mod tools;
@@ -33,6 +34,7 @@ use crate::widgets::{self, Button};
 use crate::win;
 
 pub(crate) use running::Running;
+pub(crate) use schedules::{ScheduleDialog, SchedulePage};
 pub(crate) use sessions::Sessions;
 #[cfg(test)]
 pub(crate) use sessions::{Layout, hotkey_text, place_words};
@@ -43,6 +45,7 @@ pub(crate) enum Page {
     Running,
     Sessions,
     Games,
+    Schedules,
     Settings,
 }
 
@@ -62,12 +65,13 @@ pub(crate) struct PageDef {
 }
 
 impl Page {
-    /// In sidebar order. Ctrl+1 to Ctrl+4 pick the ones not at the foot.
-    pub const ALL: [Self; 5] = [
+    /// In sidebar order. Ctrl+1 to Ctrl+5 pick the ones not at the foot.
+    pub const ALL: [Self; 6] = [
         Self::Accounts,
         Self::Running,
         Self::Sessions,
         Self::Games,
+        Self::Schedules,
         Self::Settings,
     ];
 
@@ -77,6 +81,7 @@ impl Page {
             Self::Running => &running::PAGE,
             Self::Sessions => &sessions::PAGE,
             Self::Games => &games::PAGE,
+            Self::Schedules => &schedules::PAGE,
             Self::Settings => &settings::PAGE,
         }
     }
@@ -172,7 +177,7 @@ impl App {
         if pressed(Modifiers::CTRL, Key::Comma) {
             self.open_page(Page::Settings);
         }
-        let numbers = [Key::Num1, Key::Num2, Key::Num3, Key::Num4];
+        let numbers = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5];
         let sections = Page::ALL.into_iter().filter(|page| !page.def().foot);
         for (key, page) in numbers.into_iter().zip(sections) {
             if pressed(Modifiers::CTRL, key) {

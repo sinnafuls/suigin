@@ -257,6 +257,49 @@ sign-in.
    counts, and clients and uptime only while it is open.
 3. With the app open, start it again. Pass: the first window comes to the front.
 
+### 26. Place list
+
+1. On Schedules, paste two place IDs, a game link and a nonsense word, and add.
+   Pass: three places are listed and the word is reported.
+2. Press **Start**, then **Done** on that place, then **Start** again. Pass: the
+   first start joins the first place and the second joins the next.
+3. Restart Suigin. Pass: the marks and the next place are as before.
+
+### 27. Timed switch
+
+1. With two spare accounts in one group and a saved game on each, launch one and
+   turn the group's switch on at 1 hour. Pass: after an hour its client closes
+   and the other account joins, once. It is not relaunched.
+2. Press **Switch now**. Pass: the same, at once.
+3. Pause the queue and press it again. Pass: nothing closes.
+4. Kick the running account from a game you own. Pass: the switch turns off,
+   says why, and starts no other account. Reason codes 268, 524 and 600 also
+   do this; they are read from the log and only 267 can be tried safely.
+
+### 28. Completion webhook
+
+1. In Settings, Notifications, save an `https` address that records requests, and
+   press **Send a test**. Pass: one POST arrives.
+2. Turn on **Hide usernames** and mark an account as done. Pass: the POST has
+   `account_done`, the IDs and no username.
+3. Save an address on your own network. Pass: the test fails and nothing arrives.
+4. Save a Discord webhook and press its **Send a test**. Pass: one message.
+
+### 29. Join code
+
+1. In Games, open **Private servers** with an account that owns one, press
+   **New code** and confirm. Pass: the old link no longer works, and the new one
+   is on the clipboard if Roblox sent it. The endpoint and `vipServerId` are
+   assumed; if there is no **New code** button, the ID was not in the reply.
+
+### 30. Finished accounts and launch spacing
+
+1. Mark a spare account as done and choose **Remove finished accounts…**. Pass:
+   it is named, goes after you confirm, and the newest backup still has it.
+2. In Settings, Launching, set the time between launches of one account to 2
+   minutes, launch, close the client and launch again. Pass: it says it waits,
+   and starts after the time.
+
 ## Not ready to run
 
 ### 17. Updates

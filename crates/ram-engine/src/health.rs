@@ -112,7 +112,11 @@ impl Engine {
 
     /// Marks accounts as finished, or takes the mark away. An account that
     /// cannot be launched keeps the state that says why.
-    pub async fn set_done(&self, ids: &[AccountId], done: bool) -> Result<(), EngineError> {
+    pub async fn set_done(
+        self: &Arc<Self>,
+        ids: &[AccountId],
+        done: bool,
+    ) -> Result<(), EngineError> {
         let now = self.clock.wall().to_offset(UtcOffset::UTC);
         let changed = self
             .change(|data| {
@@ -141,6 +145,9 @@ impl Engine {
             })
             .await?;
         for (account, state) in changed {
+            if state.kind == StateKind::Done {
+                self.report("account_done", account, "marked_done");
+            }
             self.emit(Event::AccountState { account, state });
         }
         Ok(())

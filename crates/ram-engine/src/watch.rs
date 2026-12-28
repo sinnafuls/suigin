@@ -136,6 +136,11 @@ impl Watch {
         }
     }
 
+    /// Awake time counted by the scans.
+    pub fn awake(&self) -> Duration {
+        self.ages.now()
+    }
+
     pub fn has_client(&self, account: AccountId) -> bool {
         self.clients.values().any(|c| c.account == Some(account))
     }

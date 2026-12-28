@@ -16,6 +16,7 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
     let saved = app.services.page.has_webhook;
     let mut test = false;
     let mut remove = false;
+    let mut test_saved = false;
     section(ui, "Where", |ui| {
         let title = "Windows notifications";
         setting_row(ui, title, "", |ui, _| {
@@ -31,6 +32,8 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
         };
         setting_row(ui, title, about, |ui, _| {
             if saved {
+                let button = Button::new("Send a test").name("Test the saved webhook");
+                test_saved = ui.add(button).clicked();
                 let button = Button::new("Remove").name("Remove the webhook");
                 remove = ui.add(button).clicked();
             }
@@ -46,6 +49,10 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
             webhook(app, ui, saved);
         });
     });
+    crate::view::schedules::webhook_settings(app, ui);
+    if test_saved {
+        app.test_saved_webhook(false);
+    }
     if test {
         app.test_toast();
     }

@@ -210,6 +210,21 @@ impl Store {
         .await
     }
 
+    /// Saves unsaved changes, then saves once more: every save keeps the
+    /// version before it, so the newest backup holds what is there now.
+    pub(crate) async fn back_up(self: &Arc<Self>) -> Result<(), EngineError> {
+        self.save().await?;
+        self.write(|store| {
+            let (data, key) = {
+                let state = store.state();
+                let open = state.as_ref().ok_or(EngineError::Locked)?;
+                (open.data.clone(), open.key.clone())
+            };
+            Ok(store.vault.save(&data, &key)?)
+        })
+        .await
+    }
+
     /// Re-encrypts the file and its backups under a new key. The old key stays
     /// in use if the file cannot be written. Returns the backups that are still
     /// under their old protection.

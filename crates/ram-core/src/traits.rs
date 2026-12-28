@@ -17,6 +17,7 @@ use crate::roblox::{
     FollowPrivacy, Game, GameServer, JoinProbe, NewLogin, Outfit, Page, Picture, PinState,
     Presence, PrivateServer, ServerOrder, User, WearResult,
 };
+use crate::schedule::Schedules;
 use crate::secret::SecretString;
 use crate::settings::{
     AppSecrets, FavouriteGame, LaunchSettings, RecentGame, Session, Settings, SingletonMode,
@@ -93,6 +94,13 @@ pub trait GamesApi: Send + Sync {
         place: PlaceId,
         cursor: Option<&str>,
     ) -> ApiResult<Page<PrivateServer>>;
+    /// Makes a new join code for a private server of the account, so that old
+    /// links stop working. Returns the new link or code when the reply has one.
+    async fn renew_join_code(
+        &self,
+        who: &Credential,
+        server: u64,
+    ) -> ApiResult<Option<SecretString>>;
     async fn probe_server(
         &self,
         who: &Credential,
@@ -159,6 +167,7 @@ pub struct VaultData {
     pub recent: Vec<RecentGame>,
     pub settings: Settings,
     pub secrets: AppSecrets,
+    pub schedules: Schedules,
 }
 
 #[derive(Clone, Debug)]

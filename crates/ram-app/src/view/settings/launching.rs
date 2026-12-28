@@ -1,5 +1,7 @@
 //! How clients are started.
 
+use std::time::Duration;
+
 use eframe::egui::{self, Ui};
 use ram_core::settings::LaunchSettings;
 
@@ -41,6 +43,13 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
             "",
             &mut launch.close_previous_instance,
         );
+        let mut minutes = launch.min_launch_gap.map(|gap| gap.as_secs() / 60);
+        let words = (
+            "Time between launches of one account",
+            "An earlier launch waits.",
+        );
+        optional(ui, words, &mut minutes, 10, 1..=1440, " minutes");
+        launch.min_launch_gap = minutes.map(|m| Duration::from_secs(m * 60));
     });
     let mut choose = false;
     section(ui, "Client", |ui| {

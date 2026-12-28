@@ -86,6 +86,8 @@ pub struct Engine {
     signing: tokio::sync::Mutex<()>,
     /// Counts the times running session checks were told to stop.
     stop_checks: signal::Sender<u64>,
+    /// The timed switch and the webhooks.
+    scheduled: clients::schedules::State,
     /// The task that renews old sign-ins.
     refresher: OnceLock<AbortHandle>,
 }
@@ -142,6 +144,7 @@ impl Engine {
             clock,
             signing: tokio::sync::Mutex::default(),
             stop_checks: signal::Sender::new(0),
+            scheduled: Default::default(),
             refresher: OnceLock::new(),
         });
         tokio::spawn(save_rotated_cookies(
@@ -281,7 +284,12 @@ impl Engine {
             .store
             .blocking(move |vault| vault.open_backup(&name, &key))
             .await??;
-        self.change(|current| *current = data).await
+        self.change(|current| {
+            *current = data;
+            // A schedule never starts by itself from an older file.
+            current.schedules.switch_off();
+        })
+        .await
     }
 
     /// Gets out of a damaged or missing account file: moves it aside, makes the
@@ -289,6 +297,10 @@ impl Engine {
     pub async fn recover(&self, name: String, key: VaultKey) -> Result<(), EngineError> {
         if !self.store.recover(name.clone(), key.clone()).await? {
             return self.restore_backup(name, key).await;
+        }
+        if self.schedules()?.any_enabled() {
+            // A schedule never starts by itself from an older file.
+            return self.change(|data| data.schedules.switch_off()).await;
         }
         self.apply_settings();
         self.emit(Event::DataChanged);
@@ -348,6 +360,8 @@ impl Engine {
             if with_settings {
                 data.settings = preview.data.settings;
             }
+            // A schedule never starts by itself on accounts that just arrived.
+            data.schedules.switch_off();
             summary
         })
         .await
@@ -399,6 +413,7 @@ impl Engine {
             for session in &mut data.sessions {
                 session.entries.retain(|e| !ids.contains(&e.account));
             }
+            data.schedules.forget(ids);
         })
         .await
     }

@@ -15,6 +15,7 @@ use time::macros::datetime;
 use super::*;
 
 mod chaos;
+mod schedules;
 mod states;
 mod watching;
 

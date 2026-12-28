@@ -20,11 +20,19 @@ pub trait Notifier: Send + Sync {
     /// Posts to a Discord webhook; `false` when that failed. The address is a
     /// secret, and `text` holds names users chose, so mentions must be off.
     async fn webhook(&self, url: &SecretString, text: &str) -> bool;
+    /// Posts the JSON `body` to the completion webhook; `false` when that
+    /// failed. The address is a secret and may be anything the user typed: it
+    /// must be `https` and on the internet, not on this PC or its network.
+    async fn completion(&self, _url: &SecretString, _body: &str) -> bool {
+        false
+    }
 }
 
 impl Engine {
     /// Starts sending notifications, as far as the settings ask for them.
     pub fn notify_with(self: &Arc<Self>, notifier: Arc<dyn Notifier>) {
+        // Set once: the webhooks of the schedules use it too.
+        let _ = self.scheduled.notifier.set(Arc::clone(&notifier));
         tokio::spawn(run(Arc::downgrade(self), self.events(), notifier));
     }
 
