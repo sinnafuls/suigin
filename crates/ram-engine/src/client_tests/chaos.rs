@@ -192,25 +192,22 @@ async fn choosing_another_account_before_the_first_has_started_switches_to_it() 
 }
 
 #[tokio::test]
-async fn roblox_in_the_tray_does_not_stop_a_relaunch() {
+async fn another_accounts_roblox_in_the_tray_does_not_stop_a_relaunch() {
     let mut rig = Rig::new(false).await;
     rig.relaunch_policy(rig.first, 3).await;
+    let tray = rig.launch(rig.second).await;
+    // Its log ties it to the account; without one the watcher skips it.
+    rig.log(&[]);
+    for sample in rig.processes.running.lock().unwrap().iter_mut() {
+        sample.is_tray = sample.key == tray;
+    }
+    rig.scan(NOW).await;
     let process = rig.launch(rig.first).await;
-    rig.processes.running.lock().unwrap().push(ProcessSample {
-        key: ProcessKey {
-            pid: 900,
-            started: 900,
-        },
-        memory_bytes: 1 << 20,
-        cpu_percent: 0.0,
-        window_title: None,
-        is_tray: true,
-    });
     rig.scan(NOW).await;
     rig.kill(process);
     rig.scan(NOW).await;
     rig.scan(minutes(5)).await;
     let last = rig.outcome(rig.first).await;
     assert!(matches!(last, LaunchStage::Started { .. }), "{last:?}");
-    assert_eq!(rig.launches(), 2);
+    assert_eq!(rig.launches(), 3);
 }
