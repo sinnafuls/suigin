@@ -21,6 +21,10 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
   game change loader is a separate opt-in with its own notice.
 - **Goals** on the Schedules page: an account whose stats pass every check is marked as done, and its group's timed
   switch moves on. A goal can also ask your own `https` endpoint.
+- **Captcha** settings, off by default: answer a proof-of-work check met while launching, hand a captcha to a
+  third-party solver you configure (it receives the account cookie; separate notice), and post statuses without
+  cookies to your own `https` address. Anything else still stops and asks you. The challenge, solver and status
+  details are mostly unverified on live Roblox.
 
 ### Changed
 
@@ -30,6 +34,8 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - The timed switch keeps a turn's progress when Suigin is restarted. Time while Suigin is closed is not counted.
 
 ### Fixed
+
+- A security check met by the experience ban check now stops the launch instead of being logged and passed by.
 
 - Restoring or recovering a backup now turns off the settings that need a notice first, as an import does.
 - Restoring, recovering or importing settings also removes Suigin's scripts from the folders that were approved.

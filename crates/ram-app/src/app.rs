@@ -127,6 +127,7 @@ pub(crate) enum Tab {
     Watcher,
     Windows,
     Notifications,
+    Captcha,
     Scripts,
     LocalApi,
     Themes,
@@ -136,13 +137,14 @@ pub(crate) enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [(Self, &'static str); 12] = [
+    pub const ALL: [(Self, &'static str); 13] = [
         (Self::General, "General"),
         (Self::Launching, "Launching"),
         (Self::MultiInstance, "Multi-instance"),
         (Self::Watcher, "Watcher"),
         (Self::Windows, "Windows"),
         (Self::Notifications, "Notifications"),
+        (Self::Captcha, "Captcha"),
         (Self::Scripts, "Scripts"),
         (Self::LocalApi, "Local API"),
         (Self::Themes, "Themes"),
@@ -1505,6 +1507,7 @@ impl App {
             Scene::Launching => self.open_settings(Tab::Launching),
             Scene::Watcher => self.open_settings(Tab::Watcher),
             Scene::Notifications => self.open_settings(Tab::Notifications),
+            Scene::Captcha => self.open_settings(Tab::Captcha),
             Scene::About => self.open_settings(Tab::About),
             Scene::WindowSettings => self.open_settings(Tab::Windows),
             Scene::ErrorReport => {
@@ -1591,6 +1594,14 @@ fn set_risky(settings: &mut Settings, risk: Risk, on: bool) {
             settings.general.auto_refresh_risk_accepted |= on;
         }
         Risk::LocalApi => settings.api.enabled = on,
+        Risk::Captcha => {
+            settings.captcha.enabled = on;
+            settings.captcha.notice_accepted |= on;
+        }
+        Risk::Solver => {
+            settings.captcha.third_party = on;
+            settings.captcha.third_party_notice_accepted |= on;
+        }
         Risk::RemoveFinished => settings.general.remove_finished = on,
         Risk::Regions => {
             settings.regions.enabled = on;

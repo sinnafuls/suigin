@@ -1,6 +1,7 @@
 //! Settings pages. Only settings that do something, or need a risk notice.
 
 mod about;
+pub(crate) mod captcha;
 mod launching;
 mod local_api;
 mod notifications;
@@ -104,6 +105,7 @@ fn show(app: &mut App, ui: &mut Ui) {
                                 Tab::Scripts => scripts::show(app, ui),
                                 Tab::Windows => windows::show(app, ui),
                                 Tab::Notifications => notifications::show(app, ui),
+                                Tab::Captcha => captcha::show(app, ui),
                                 Tab::LocalApi => local_api::show(app, ui),
                                 Tab::Themes => themes(app, ui),
                                 Tab::Backups => backups(app, ui),

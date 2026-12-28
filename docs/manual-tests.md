@@ -448,6 +448,54 @@ sign-in.
 1. Enter the address of a harmless script you host. Pass: the notice shows that address; no file before you accept.
 2. Accept, save and join. Pass: the script ran. Change the address. Pass: the file is removed until you accept again.
 
+### 50. Checks with answering off
+
+1. Leave Settings, Captcha off and launch a test account that Roblox challenges. Pass: the account says
+   **Security check**, its group's schedule stops, one notice offers its browser, and nothing else is sent.
+
+### 51. The browser window for a check
+
+1. From that notice open the browser and see whether Roblox shows the check there. Note the page that does.
+2. Complete it, close the window and launch again. Pass: it joins and the state clears.
+
+### 52. The notices
+
+1. Press **Turn on** for answering and read the notice; keep it off. Pass: nothing changes.
+2. Accept it, then the solver's. Restart. Pass: both stayed on. Restore a backup. Pass: both are off.
+
+### 53. Proof-of-work
+
+1. With answering on, launch a challenged test account. Note the challenge type, `T`, the time taken and whether it
+   joins. Pass: it joins, or stops as in test 50. Never a loop of requests.
+
+### 54. Cancelling a puzzle
+
+1. Cancel the launch while a puzzle is being solved. Pass: the processor is idle again within a second.
+
+### 55. An unanswered captcha
+
+1. With no solver, meet a captcha. Pass: it stops as in test 50.
+
+### 56. Third-party solver
+
+1. With a solver **you run** and a test account only, save its address and turn it on. Pass: it receives the
+   username and cookie once per captcha, and the launch goes on only after a success status.
+2. Answer `limit` and then stop the solver. Pass: a notice says which, and the account stops.
+
+### 57. Refused addresses
+
+1. Save `http://example.com` as the solver address. Pass: Save stays unavailable.
+2. Save `https://127.0.0.1/` and meet a captcha. Pass: nothing arrives there.
+
+### 58. Status report
+
+1. Save a report address of your own with answering on. Pass: `captcha` and `solved` arrive, without a cookie.
+2. Stop the receiver and launch. Pass: the launch is not delayed or failed by it.
+
+### 59. Secrets stay secret
+
+1. After tests 53 to 58, search the logs for your solver address, its token and the start of the cookie. Pass: none.
+
 ## Not ready to run
 
 ### 17. Updates

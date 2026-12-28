@@ -1,3 +1,4 @@
+mod challenge;
 mod chaos;
 mod common;
 mod experience_ban;

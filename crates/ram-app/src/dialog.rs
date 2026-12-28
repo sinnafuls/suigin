@@ -128,6 +128,9 @@ pub(crate) enum Risk {
     RemoveFinished,
     Tracker,
     GameChange,
+    Captcha,
+    /// The third-party captcha solver.
+    Solver,
 }
 
 impl Risk {
@@ -142,6 +145,8 @@ impl Risk {
             Self::RemoveFinished => "Remove finished accounts by itself?",
             Self::Tracker => "Run the tracker's code?",
             Self::GameChange => "Run the game change code?",
+            Self::Captcha => "Answer security checks by itself?",
+            Self::Solver => "Send cookies to your solver?",
         }
     }
 
@@ -187,6 +192,26 @@ impl Risk {
                      signed out on every other device, including your phone and browser.",
                     "It has not yet been confirmed to work on live Roblox. A sign-in could be \
                      lost, so keep a way to sign in again.",
+                ],
+            ),
+            Self::Captcha => (
+                "When Roblox asks for a check while an account is being launched, Suigin tries \
+                 to answer a proof-of-work puzzle itself. Anything it cannot answer still stops \
+                 and asks you.",
+                &[
+                    "Roblox put the check there to stop automated use. Answering it can get \
+                     accounts restricted or banned.",
+                    "It was built from public reverse engineering and has not been confirmed \
+                     to work on live Roblox.",
+                    "A paid solver you configure can spend your credit.",
+                ],
+            ),
+            Self::Solver => (
+                "For a captcha, Suigin sends the account's username and its full cookie to the \
+                 address you save.",
+                &[
+                    "Whoever runs that address can sign in as the account and take it over.",
+                    "A service that charges per solve spends your credit.",
                 ],
             ),
             Self::Regions => (

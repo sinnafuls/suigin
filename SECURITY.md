@@ -48,6 +48,9 @@ Neither choice protects against:
   Changing the vault password changes the backups too, and Suigin names any it could not change. Files set aside
   when recovering from a damaged vault keep their old protection until you delete them.
 
+If you turn on the third-party captcha solver, the account's full cookie is sent to the address you save. Whoever
+runs it can sign in as that account.
+
 A file imported from the original Roblox Account Manager is never changed. It stays on disk with whatever protection
 it had; delete it yourself when you no longer need it.
 

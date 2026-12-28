@@ -63,6 +63,37 @@ Base: `https://apis.roblox.com/auth-token-service/v1/login/`. All calls are POST
 - New parameters: `joinAttemptId`, `joinAttemptOrigin`.
 - Share links send `linkCode` with an empty `accessCode`.
 
+### Launch challenges
+
+Used only when the user turned answering on. **Everything here is unverified live.** It comes from public reverse
+engineering, not from Roblox, read 2026-12-28: [session-parity-kit](https://github.com/Mennogt/session-parity-kit)
+(`docs/POW.en.md`, `probes/pow_full.py`, `flow/http_challenge.py`), with the puzzle routes also seen in other
+community clients. Those observations are of **login**; that the launch ticket is challenged the same way is assumed.
+
+| Step | Request and reply | Status |
+|---|---|---|
+| A challenged request | 403 with `rblx-challenge-id`, `rblx-challenge-type`, `rblx-challenge-metadata` (base64 JSON with `sessionId`, optionally `sharedParameters.genericChallengeId`) | assumed |
+| `GET apis.roblox.com/proof-of-work-service/v1/pow-puzzle?sessionID=` | `{puzzleType: "1", artifacts}`; artifacts is JSON text or an object `{N, A, T}` | assumed |
+| Solution | the decimal text of `A^(2^T) mod N` | assumed |
+| `POST` the same route | `{sessionID, solution}` gives `{answerCorrect, redemptionToken}` | assumed |
+| `POST apis.roblox.com/challenge/v1/continue` | `{challengeId, challengeType: "proofofwork", challengeMetadata}`, the metadata plus `redemptionToken` as JSON text; the reply names the next challenge or an empty type | assumed; the source also shows it base64-encoded elsewhere |
+| Replay | the original request with the three headers, metadata base64-encoded | assumed |
+
+Proof-of-space has no known format and is not attempted. Suigin does not ask `join-game` ahead of a launch whether it
+would be challenged.
+
+**Third-party solver** (Suigin's own contract): `POST <your https address>`, optional `Authorization: Bearer`,
+`{username, cookie, pow_only: false, captcha_only: true}`; the reply is `{status}`. `success`, `ok`, `done`,
+`completed`, `complete` and `nocaptcha` let the launch be tried again; `skip`, `limit`, `limitreached` and anything
+else stop it. A 5xx is tried once more.
+
+**Status report**: `POST <your https address>`, `{username, status: captcha|dead|banned|solved, captcha_type,
+timestamp}`, no cookie, `User-Agent: suigin/<version>`, 10 s, one retry after a 5xx.
+
+**OMOcaptcha** `FuncaptchaImageTask` ([docs](https://docs.omocaptcha.com/en/api/funcaptcha/overview)): the request
+and reply formats are in `ram-captcha/src/omocaptcha.rs` and are not called. YesCaptcha's documentation could not be
+read, so nothing was written for it.
+
 ## 3. Account actions
 All need the cookie and CSRF for writes.
 

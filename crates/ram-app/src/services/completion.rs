@@ -1,4 +1,5 @@
-//! The completion webhook. The user types any `https` address, so it must not
+//! The completion webhook, condition endpoint, captcha solver and status
+//! reports. The user types any `https` address, so it must not
 //! be possible to aim it at this PC or its network: the name is resolved here,
 //! every address is checked, and the connection goes to the checked ones only.
 
@@ -11,6 +12,8 @@ use reqwest::header::CONTENT_TYPE;
 use reqwest::redirect::Policy;
 
 const TIME_LIMIT: Duration = Duration::from_secs(10);
+/// A captcha solver may take this long to answer.
+const SOLVE_LIMIT: Duration = Duration::from_secs(120);
 /// The longest reply of the condition endpoint that is read.
 const MOST_REPLY: usize = 4096;
 
@@ -22,6 +25,9 @@ pub(crate) struct Completion {
     /// Posts go here instead, after every check has passed.
     #[cfg(test)]
     pub test_origin: Option<Url>,
+    /// Replaces the time limit of a request.
+    #[cfg(test)]
+    pub limit: Option<Duration>,
 }
 
 /// Whether an address is on the internet, so neither loopback, private,
@@ -99,7 +105,11 @@ impl Completion {
     }
 
     /// A client that reaches the checked addresses only, and where to post.
-    async fn client(&self, address: &SecretString) -> Option<(reqwest::Client, Url)> {
+    async fn client(
+        &self,
+        address: &SecretString,
+        limit: Duration,
+    ) -> Option<(reqwest::Client, Url)> {
         let (url, host, pinned) = self.checked(address.expose()).await?;
         #[cfg(test)]
         let url = match &self.test_origin {
@@ -109,12 +119,16 @@ impl Completion {
             },
             None => url,
         };
+        #[cfg(test)]
+        let limit = self.limit.unwrap_or(limit);
         // No proxy: it would resolve the name itself, past the check. A
         // redirect could lead anywhere.
         let http = reqwest::Client::builder()
             .no_proxy()
             .redirect(Policy::none())
-            .timeout(TIME_LIMIT)
+            .user_agent(concat!("suigin/", env!("CARGO_PKG_VERSION")))
+            .connect_timeout(TIME_LIMIT)
+            .timeout(limit)
             .resolve_to_addrs(&host, &pinned)
             .build()
             .ok()?;
@@ -124,29 +138,51 @@ impl Completion {
     /// The condition endpoint's `{"met": true}` or `false`. `None` for anything
     /// else, a long reply included.
     pub async fn condition(&self, address: &SecretString, body: &str) -> Option<bool> {
-        let (http, url) = self.client(address).await?;
+        let (http, url) = self.client(address, TIME_LIMIT).await?;
         let request = http
             .post(url)
             .header(CONTENT_TYPE, "application/json")
             .body(body.to_owned());
-        let mut reply = request.send().await.ok()?;
+        let reply = request.send().await.ok()?;
         if !reply.status().is_success() {
             return None;
         }
-        let mut answer = Vec::new();
-        while let Some(part) = reply.chunk().await.ok()? {
-            if answer.len() + part.len() > MOST_REPLY {
-                return None;
-            }
-            answer.extend_from_slice(&part);
-        }
+        let answer = short_body(reply).await?;
         serde_json::from_slice::<serde_json::Value>(&answer).ok()?["met"].as_bool()
+    }
+
+    /// Posts a body holding a cookie to the captcha solver, once more after a
+    /// server error, and returns a short successful reply. Nothing is logged.
+    pub async fn solve(
+        &self,
+        address: &SecretString,
+        token: Option<&SecretString>,
+        body: &SecretString,
+    ) -> Option<String> {
+        let (http, url) = self.client(address, SOLVE_LIMIT).await?;
+        for _ in 0..2 {
+            let mut request = http
+                .post(url.clone())
+                .header(CONTENT_TYPE, "application/json")
+                .body(body.expose().clone());
+            if let Some(token) = token {
+                request = request.bearer_auth(token.expose());
+            }
+            let reply = request.send().await.ok()?;
+            if reply.status().is_success() {
+                return String::from_utf8(short_body(reply).await?).ok();
+            }
+            if !reply.status().is_server_error() {
+                break;
+            }
+        }
+        None
     }
 
     /// Posts `body`, once more after a server error. Nothing is logged: errors
     /// quote the address.
     pub async fn send(&self, address: &SecretString, body: &str) -> bool {
-        let Some((http, url)) = self.client(address).await else {
+        let Some((http, url)) = self.client(address, TIME_LIMIT).await else {
             return false;
         };
         for _ in 0..2 {
@@ -162,6 +198,18 @@ impl Completion {
         }
         false
     }
+}
+
+/// The body, or `None` when it is longer than [`MOST_REPLY`].
+async fn short_body(mut reply: reqwest::Response) -> Option<Vec<u8>> {
+    let mut answer = Vec::new();
+    while let Some(part) = reply.chunk().await.ok()? {
+        if answer.len() + part.len() > MOST_REPLY {
+            return None;
+        }
+        answer.extend_from_slice(&part);
+    }
+    Some(answer)
 }
 
 #[cfg(test)]

@@ -442,10 +442,16 @@ mod tests {
         settings.launch.suspend_after_launch = Some(Duration::from_secs(10));
         settings.launch.check_experience_ban = true;
         settings.launch.multi_instance_helper = Some(PathBuf::from(r"C:\fake\helper.exe"));
+        settings.captcha.enabled = true;
+        settings.captcha.notice_accepted = true;
+        settings.captcha.third_party = true;
+        settings.captcha.third_party_notice_accepted = true;
+        settings.captcha.in_app = true;
         settings.leave_risky_off();
         let once = settings.clone();
         settings.leave_risky_off();
         assert_eq!(settings, once);
+        assert_eq!(settings.captcha, CaptchaSettings::default());
         let mut kept = Settings::default();
         kept.api.scopes = vec![ApiScope::Launch];
         kept.regions.lookup_address = "https://lookup.example/<ip>".to_owned();

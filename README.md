@@ -53,6 +53,7 @@ or 11 (x64). The programs have no code-signing certificate, so Windows may warn 
 | **Games** | Search games, browse servers, create a free private server, find a player and keep favourites. |
 | **Games** | Search games, browse servers, find a player and keep favourites. |
 | **Script hosts** | For a script host you already use: Suigin's heartbeat and stats scripts in folders you approve, and goals that mark an account as finished. Running one is against Roblox's rules. Off by default. |
+| **Security checks** | A check at launch stops and asks you. You can opt in to answering proof-of-work puzzles, or to a solver you run or pay for. Unverified on live Roblox. Off by default. |
 | **Server regions** | Name where each listed server is, with an IP lookup service you choose. Off by default. |
 | **Adding accounts** | Sign in on Roblox's page, use Quick Log In, or paste cookies or `username:password` lines. You press Log in. |
 | **Local API** | Control the app from other programs on your PC, or with the `suigin` command. Off by default. |
@@ -77,8 +78,10 @@ is in [platform notes](docs/platform.md).
 
 ### What it will not do
 
-Solve captchas, create accounts in bulk, inject code, or change the Roblox client. Suigin ships no script host; it
-only keeps files in the folders of one you approve.
+Create accounts in bulk, inject code, or change the Roblox client. Suigin ships no script host; it only keeps files
+in the folders of one you approve. It solves no captcha itself: if you turn that on, it asks a third-party service
+you choose, **which receives the account's full cookie**. Answering Roblox's checks can get accounts restricted, and
+none of it has been confirmed to work on live Roblox.
 
 ## Build
 

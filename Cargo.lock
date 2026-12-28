@@ -3441,6 +3441,7 @@ name = "ram-api"
 version = "1.0.0"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "ram-core",
  "reqwest",
  "serde",
@@ -3510,6 +3511,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ram-captcha"
+version = "1.0.0"
+dependencies = [
+ "base64 0.22.1",
+ "num-bigint",
+ "ram-core",
+ "serde_json",
+]
+
+[[package]]
 name = "ram-cli"
 version = "1.0.0"
 dependencies = [
@@ -3552,6 +3563,7 @@ name = "ram-engine"
 version = "1.0.0"
 dependencies = [
  "async-trait",
+ "ram-captcha",
  "ram-core",
  "ram-launch",
  "ram-watch",

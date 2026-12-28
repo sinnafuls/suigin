@@ -5,6 +5,7 @@
 
 mod actions;
 mod auth;
+mod challenge;
 mod endpoints;
 mod games;
 mod http;

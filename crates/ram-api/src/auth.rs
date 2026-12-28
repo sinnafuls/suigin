@@ -2,6 +2,7 @@
 
 use async_trait::async_trait;
 use ram_core::account::{Credential, UserId};
+use ram_core::challenge::{ChallengePass, TicketReply};
 use ram_core::error::ApiError;
 use ram_core::roblox::{NewLogin, User};
 use ram_core::secret::SecretString;
@@ -10,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::endpoints as at;
-use crate::http::{Actor, Call, RobloxClient};
+use crate::http::{Actor, Call, RobloxClient, challenged};
 
 const TICKET_HEADER: &str = "rbx-authentication-ticket";
 
@@ -47,23 +48,66 @@ impl RobloxClient {
         Ok(reply.json::<WireUser>("signed-in user")?.into())
     }
 
-    /// `None` when Roblox gave none; the ticket is then asked for without it.
-    async fn client_assertion(&self, actor: &mut Actor) -> Result<Option<String>, ApiError> {
-        let call = Call::new(at::CLIENT_ASSERTION);
-        match self.fetch::<Value>(actor, call, "client assertion").await {
-            Ok(body) => Ok(body
-                .get("clientAssertion")
-                .and_then(Value::as_str)
-                .map(str::to_owned)),
-            // Going on would only add requests to a refused account.
-            Err(
-                error @ (ApiError::ChallengeRequired { .. }
-                | ApiError::SessionExpired
-                | ApiError::RateLimited { .. }
-                | ApiError::Moderated),
-            ) => Err(error),
-            Err(_) => Ok(None),
+    /// The launch ticket, or what the challenge met instead said. `pass` sends
+    /// a completed challenge along.
+    pub(crate) async fn ticket(
+        &self,
+        who: &Credential,
+        pass: Option<&ChallengePass>,
+    ) -> Result<TicketReply, ApiError> {
+        let mut actor = Actor::of(who);
+        let call = Call::new(at::CLIENT_ASSERTION).pass(pass);
+        let assertion = match self.send(&mut actor, &call).await {
+            Ok(reply) => {
+                if reply.status.is_success() {
+                    reply
+                        .json::<Value>("client assertion")
+                        .ok()
+                        .and_then(|body| Some(body.get("clientAssertion")?.as_str()?.to_owned()))
+                        .map(SecretString::new)
+                } else if let Some(challenge) = reply.challenge() {
+                    return Ok(TicketReply::Challenge(challenge));
+                } else {
+                    match self.failure(&reply, &actor, &call) {
+                        // Going on would only add requests to a refused account.
+                        error @ (ApiError::SessionExpired
+                        | ApiError::RateLimited { .. }
+                        | ApiError::Moderated) => return Err(error),
+                        _ => None,
+                    }
+                }
+            }
+            // The ticket is then asked for without one.
+            Err(_) => None,
+        };
+        let body = match &assertion {
+            Some(assertion) => json!({ "clientAssertion": assertion.expose() }),
+            None => json!({}),
+        };
+        let mut call = Call::new(at::AUTH_TICKET)
+            .json(body)
+            .referer(at::WEB_REFERER)
+            .origin(at::WEB_ORIGIN)
+            .pass(pass);
+        if let Some(assertion) = &assertion {
+            call = call.secret(assertion.expose());
         }
+        let reply = self.send(&mut actor, &call).await?;
+        if !reply.status.is_success() {
+            if let Some(challenge) = reply.challenge() {
+                return Ok(TicketReply::Challenge(challenge));
+            }
+            return Err(self.failure(&reply, &actor, &call));
+        }
+        reply
+            .headers
+            .get(TICKET_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .filter(|v| !v.is_empty())
+            .map(|v| TicketReply::Ticket(SecretString::from(v)))
+            .ok_or(ApiError::Malformed {
+                what: "launch ticket",
+            })
     }
 }
 
@@ -79,32 +123,10 @@ impl AuthApi for RobloxClient {
     }
 
     async fn auth_ticket(&self, who: &Credential) -> Result<SecretString, ApiError> {
-        let mut actor = Actor::of(who);
-        let assertion = self
-            .client_assertion(&mut actor)
-            .await?
-            .map(SecretString::new);
-        let body = match &assertion {
-            Some(assertion) => json!({ "clientAssertion": assertion.expose() }),
-            None => json!({}),
-        };
-        let mut call = Call::new(at::AUTH_TICKET)
-            .json(body)
-            .referer(at::WEB_REFERER)
-            .origin(at::WEB_ORIGIN);
-        if let Some(assertion) = &assertion {
-            call = call.secret(assertion.expose());
+        match self.ticket(who, None).await? {
+            TicketReply::Ticket(ticket) => Ok(ticket),
+            TicketReply::Challenge(challenge) => Err(challenged(&challenge)),
         }
-        let reply = self.ok(&mut actor, call).await?;
-        reply
-            .headers
-            .get(TICKET_HEADER)
-            .and_then(|v| v.to_str().ok())
-            .filter(|v| !v.is_empty())
-            .map(SecretString::from)
-            .ok_or(ApiError::Malformed {
-                what: "launch ticket",
-            })
     }
 
     async fn sign_out_others(&self, who: &Credential) -> Result<SecretString, ApiError> {

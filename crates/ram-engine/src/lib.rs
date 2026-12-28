@@ -4,6 +4,7 @@
 //! and announce changes as [`Event`]s.
 
 mod actions;
+mod challenges;
 #[cfg(test)]
 mod client_tests;
 mod clients;
@@ -41,6 +42,7 @@ use tokio::sync::{broadcast, watch as signal};
 use tokio::task::AbortHandle;
 use uuid::Uuid;
 
+pub use challenges::CaptchaSecret;
 pub use clients::ClientParts;
 use clients::Clients;
 pub use clients::helper::Helper;
