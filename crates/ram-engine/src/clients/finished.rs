@@ -11,7 +11,7 @@ use ram_core::{AccountId, Event, Explain, Severity, StateKind};
 
 use super::schedules::{Held, kicked};
 use super::{Clients, lock};
-use crate::Engine;
+use crate::{Engine, EngineError};
 
 #[derive(Default)]
 pub(super) struct State {
@@ -151,5 +151,25 @@ impl Engine {
             // Sent again: the accounts are listed as removed only now.
             self.emit(Event::DataChanged);
         }
+    }
+}
+
+impl Engine {
+    /// Removes accounts after a backup that holds them was made and read back.
+    /// Returns how many went.
+    pub async fn remove_after_backup(&self, ids: &[AccountId]) -> Result<usize, EngineError> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        self.store.back_up().await?;
+        let result = self.remove_accounts(ids).await;
+        let gone = self.gone(ids);
+        let count = gone.len();
+        // Whoever keeps browser profiles learns of it as of a finished account.
+        if let Some(clients) = &self.clients {
+            lock(&clients.finished).removed.extend(gone);
+            self.emit(Event::DataChanged);
+        }
+        result.map(|()| count)
     }
 }

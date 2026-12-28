@@ -43,7 +43,7 @@ pub(crate) trait Desktop: Send + Sync {
     fn shutdown(&self) {}
 }
 
-pub(crate) use win::{Windows, show_running};
+pub(crate) use win::{Windows, quit_running, show_running};
 
 mod win {
     #![allow(unsafe_code)]
@@ -82,6 +82,7 @@ mod win {
 
     const CLASS: &str = "SuiginShell";
     const SHOW_MESSAGE: &str = "SuiginShow";
+    const QUIT_MESSAGE: &str = "SuiginQuit";
     /// Commands are waiting.
     const WAKE: u32 = WM_APP;
     /// From one of the icons.
@@ -112,6 +113,7 @@ mod win {
         /// By the number each was registered under.
         hotkeys: Vec<(uuid::Uuid, Hotkey)>,
         show: u32,
+        quit: u32,
         taskbar: u32,
     }
 
@@ -217,13 +219,18 @@ mod win {
 
     /// Asks the copy that is already running to show its window.
     pub(crate) fn show_running() -> bool {
-        std::env::current_exe().is_ok_and(|exe| show_running_as(CLASS, &exe))
+        std::env::current_exe().is_ok_and(|exe| tell_running(CLASS, &exe, SHOW_MESSAGE))
+    }
+
+    /// Asks the copy that is already running to save and close.
+    pub(crate) fn quit_running() -> bool {
+        std::env::current_exe().is_ok_and(|exe| tell_running(CLASS, &exe, QUIT_MESSAGE))
     }
 
     /// Any program can make a window of our class, so only one whose process
     /// runs `ours` is believed, and given the foreground.
-    fn show_running_as(class: &str, ours: &Path) -> bool {
-        let (class, message) = (wide(class), wide(SHOW_MESSAGE));
+    fn tell_running(class: &str, ours: &Path, what: &str) -> bool {
+        let (class, message) = (wide(class), wide(what));
         let mut window = std::ptr::null_mut();
         loop {
             // SAFETY: the class name ends in NUL; no parent and no title.
@@ -289,6 +296,7 @@ mod win {
     fn run(class: &str, commands: Receiver<Command>, ready: &Sender<isize>) {
         let class = wide(class);
         let (show, taskbar) = (wide(SHOW_MESSAGE), wide("TaskbarCreated"));
+        let quit = wide(QUIT_MESSAGE);
         // SAFETY: the strings end in NUL and outlive the calls; `description`
         // is fully set and names a procedure of the right shape. The window is
         // never shown.
@@ -306,6 +314,7 @@ mod win {
                     tray: None,
                     hotkeys: Vec::new(),
                     show: RegisterWindowMessageW(show.as_ptr()),
+                    quit: RegisterWindowMessageW(quit.as_ptr()),
                     taskbar: RegisterWindowMessageW(taskbar.as_ptr()),
                 });
             });
@@ -597,6 +606,9 @@ mod win {
                     if message == state.show {
                         state.tell(DesktopEvent::Show);
                     }
+                    if message == state.quit {
+                        state.tell(DesktopEvent::Exit);
+                    }
                     message == state.taskbar && state.tray.is_some()
                 });
                 // Explorer restarted and forgot every icon.
@@ -621,11 +633,11 @@ mod win {
                 unreachable!("Windows gave no window");
             };
             let ours = std::env::current_exe().unwrap();
-            assert!(show_running_as("SuiginShellOwner", &ours));
+            assert!(tell_running("SuiginShellOwner", &ours, SHOW_MESSAGE));
             // As if another program owned it.
             let other = ours.with_file_name("suigin-app.exe");
-            assert!(!show_running_as("SuiginShellOwner", &other));
-            assert!(!show_running_as("SuiginShellNobody", &ours));
+            assert!(!tell_running("SuiginShellOwner", &other, SHOW_MESSAGE));
+            assert!(!tell_running("SuiginShellNobody", &ours, SHOW_MESSAGE));
             shell.shutdown();
         }
 

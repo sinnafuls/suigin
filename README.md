@@ -56,6 +56,7 @@ or 11 (x64). The programs have no code-signing certificate, so Windows may warn 
 | **Security checks** | A check at launch stops and asks you. You can opt in to answering proof-of-work puzzles, or to a solver you run or pay for. Unverified on live Roblox. Off by default. |
 | **Server regions** | Name where each listed server is, with an IP lookup service you choose. Off by default. |
 | **Adding accounts** | Sign in on Roblox's page, use Quick Log In, paste cookies or `username:password` lines, or read them from a text file. You press Log in. |
+| **Remote** | Optional commands from your own server, and a Windows service that starts and stops the app. A leaked server token can give access to your accounts. Unverified outside tests. Off by default. |
 | **Local API** | Control the app from other programs on your PC, or with the `suigin` command. Off by default. |
 | **Import** | Brings over accounts from Roblox Account Manager and never changes the original file. |
 
@@ -78,7 +79,8 @@ is in [platform notes](docs/platform.md).
 
 ### What it will not do
 
-Create accounts in bulk, inject code, or change the Roblox client. Suigin ships no script host; it only keeps files
+Create accounts in bulk, inject code, or change the Roblox client. It connects to no command server and installs no
+service unless you set that up yourself. Suigin ships no script host; it only keeps files
 in the folders of one you approve. It solves no captcha itself: if you turn that on, it asks a third-party service
 you choose, **which receives the account's full cookie**. Answering Roblox's checks can get accounts restricted, and
 none of it has been confirmed to work on live Roblox.
@@ -106,6 +108,7 @@ cargo run --release -p ram-app --example demo
 |---|---|
 | [Command line](docs/cli.md) | The `suigin` command |
 | [Local API](docs/local-api.md) | Endpoints, permissions and the token |
+| [Remote](docs/remote.md) | The command channel, the Windows service and their risks |
 | [Manual tests](docs/manual-tests.md) | What still needs checking against live Roblox |
 | [Architecture](docs/architecture.md) | The crates, and the rules between them |
 | [Roblox API](docs/roblox-api.md) | Every endpoint used, marked confirmed, assumed or dead |

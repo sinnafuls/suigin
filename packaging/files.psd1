@@ -10,6 +10,8 @@
         @{ Source = '{bin}\suigin-app.exe'; Name = 'suigin-app.exe' }
         @{ Source = '{bin}\suigin.exe'; Name = 'suigin.exe' }
         @{ Source = '{bin}\ram-browser-helper.exe'; Name = 'ram-browser-helper.exe' }
+        # Does nothing until an administrator installs it from the app or a terminal.
+        @{ Source = '{bin}\suigin-service.exe'; Name = 'suigin-service.exe' }
         @{ Source = 'LICENSE'; Name = 'LICENSE.txt' }
         @{ Source = 'packaging\NOTICE.txt'; Name = 'NOTICE.txt' }
         @{ Source = '{assets}\fonts\OFL.txt'; Name = 'licenses\HankenGrotesk-OFL.txt' }

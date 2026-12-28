@@ -14,6 +14,7 @@ mod notify;
 mod place_files;
 mod proxies;
 mod refresh;
+mod remote;
 #[cfg(test)]
 mod state_tests;
 mod status_post;

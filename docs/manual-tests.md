@@ -496,6 +496,50 @@ sign-in.
 
 1. After tests 53 to 58, search the logs for your solver address, its token and the start of the cookie. Pass: none.
 
+### 65. Remote: long-poll
+
+Against a test server of your own, with made-up accounts: save a token, turn the channel on, send `get_status`. The
+server sees a heartbeat every 18 s and gets one result. Send the same id again: `ignored`.
+
+### 66. Remote: WebSocket and Socket.IO
+
+The same over each, over `wss://` with a real certificate. A wrong token shows "Stopped" and is not retried.
+
+### 67. Remote: reconnecting
+
+Stop the server. The page says it is trying again, then stops after ten tries. **Reconnect** works.
+
+### 68. Remote: permissions and logs
+
+With no permission, `get_cookies` and `post_settings` fail. Read both remote logs: no token or cookie.
+
+### 69. Remote: restart and cancel
+
+In a virtual machine. `restart_pc` with Power on shows Windows' warning and the app's notice; **Cancel it** stops it.
+
+### 70. Service: install and uninstall
+
+In a virtual machine. Install from the page as an administrator. A standard user cannot read `token.bin` or open the
+pipe. Restart Windows: the service runs. Uninstall: service, token and settings are gone.
+
+### 71. Service: start and stop the app
+
+`suigin-service start-app` and `stop-app` from an administrator's terminal: the app appears on the signed-in desktop,
+not elevated, and closes cleanly. With another user signed in, starting is refused.
+
+### 72. Service: recovery
+
+End the service process in Task Manager. Windows starts it again after 5 s.
+
+### 73. Service: UAC
+
+In a virtual machine only. `uac-never-notify`, restart, check; `uac-restore` and, separately, `uninstall` put the
+values back.
+
+### 74. Service: after an update
+
+Update Suigin, then uninstall and install the service again. It starts the updated app.
+
 ## Not ready to run
 
 ### 17. Updates

@@ -11,6 +11,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+async-trait.workspace = true
+ram-companion.workspace = true
 ram-core.workspace = true
 ram-engine.workspace = true
 serde.workspace = true

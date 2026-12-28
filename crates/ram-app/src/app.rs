@@ -11,7 +11,7 @@ use ram_core::account::JoinTarget;
 use ram_core::instance::{InstanceSnapshot, WindowRect};
 use ram_core::roblox::Presence;
 use ram_core::scripts::RemoteLoader;
-use ram_core::settings::{ApiScope, FavouriteGame, RecentGame, Settings, Theme};
+use ram_core::settings::{ApiScope, FavouriteGame, RecentGame, RemoteScope, Settings, Theme};
 use ram_core::traits::{Backup, VaultKey};
 use ram_core::{
     Account, AccountId, Event, Explain, Explanation, LaunchError, LaunchStage, PlaceId,
@@ -140,6 +140,7 @@ pub(crate) enum Tab {
     Proxies,
     Scripts,
     LocalApi,
+    Remote,
     Themes,
     Backups,
     Password,
@@ -147,7 +148,7 @@ pub(crate) enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [(Self, &'static str); 14] = [
+    pub const ALL: [(Self, &'static str); 15] = [
         (Self::General, "General"),
         (Self::Launching, "Launching"),
         (Self::MultiInstance, "Multi-instance"),
@@ -158,6 +159,7 @@ impl Tab {
         (Self::Proxies, "Proxies"),
         (Self::Scripts, "Scripts"),
         (Self::LocalApi, "Local API"),
+        (Self::Remote, "Remote"),
         (Self::Themes, "Themes"),
         (Self::Backups, "Backups"),
         (Self::Password, "Password"),
@@ -181,6 +183,8 @@ pub(crate) enum NoticeAction {
     OpenBrowser(AccountId),
     /// Opens About, where an update is offered.
     Update,
+    /// Stops a restart or shutdown a remote command asked for.
+    CancelPower,
 }
 
 pub(crate) struct Notice {
@@ -1520,6 +1524,7 @@ impl App {
             Scene::Notifications => self.open_settings(Tab::Notifications),
             Scene::Captcha => self.open_settings(Tab::Captcha),
             Scene::Proxies => self.open_settings(Tab::Proxies),
+            Scene::Remote => self.open_settings(Tab::Remote),
             Scene::About => self.open_settings(Tab::About),
             Scene::WindowSettings => self.open_settings(Tab::Windows),
             Scene::ErrorReport => {
@@ -1619,6 +1624,30 @@ fn set_risky(settings: &mut Settings, risk: Risk, on: bool) {
             settings.memory.enabled = on;
             settings.memory.notice_accepted |= on;
         }
+        Risk::Remote => {
+            let remote = &mut settings.remote;
+            // What one server was allowed is not handed to another.
+            if on && remote.accepted_endpoint.as_ref() != Some(&remote.endpoint) {
+                remote.leave_off();
+                remote.accepted_endpoint = Some(remote.endpoint.clone());
+            }
+            remote.enabled = on;
+        }
+        Risk::RemoteScripts => {
+            let scopes = &mut settings.remote.scopes;
+            scopes.retain(|s| *s != RemoteScope::Scripts);
+            if on {
+                scopes.push(RemoteScope::Scripts);
+            }
+        }
+        Risk::RemoteCookies => {
+            let scopes = &mut settings.remote.scopes;
+            scopes.retain(|s| *s != RemoteScope::ReadCookies);
+            if on {
+                scopes.push(RemoteScope::ReadCookies);
+            }
+        }
+        Risk::RemotePower => settings.remote.allow_power = on,
         Risk::Proxies => {
             settings.proxies.enabled = on;
             settings.proxies.notice_accepted |= on;

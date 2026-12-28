@@ -228,6 +228,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) -> Option<Rect> {
             let address = match risk {
                 Risk::Tracker => Some(&app.editing.scripts.tracker.url),
                 Risk::GameChange => Some(&app.editing.scripts.game_change.url),
+                Risk::Remote => Some(&app.editing.remote.endpoint),
                 _ => None,
             };
             let what = match address {

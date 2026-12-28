@@ -29,6 +29,7 @@ pub struct Settings {
     pub captcha: CaptchaSettings,
     pub memory: MemoryScanSettings,
     pub proxies: ProxySettings,
+    pub remote: RemoteSettings,
 }
 
 impl Settings {
@@ -60,6 +61,7 @@ impl Settings {
         self.proxies.enabled = false;
         self.proxies.notice_accepted = false;
         self.proxies.allow_direct_fallback = false;
+        self.remote.leave_off();
     }
 }
 
@@ -97,6 +99,63 @@ impl Default for MemoryScanSettings {
 }
 
 /// Which proxy a session check goes through.
+/// How the remote command channel talks to its server. See `docs/remote.md`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RemoteTransport {
+    #[default]
+    LongPoll,
+    WebSocket,
+    SocketIo,
+}
+
+/// What a remote command may do beyond reading names, counts and settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RemoteScope {
+    /// Add, remove and check accounts, switch them, close clients.
+    Manage,
+    /// Change a short list of harmless settings.
+    Settings,
+    /// Write and delete scripts that run in clients.
+    Scripts,
+    /// Read cookies.
+    ReadCookies,
+}
+
+/// The remote command channel. Its token is in [`AppSecrets`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RemoteSettings {
+    pub enabled: bool,
+    pub transport: RemoteTransport,
+    pub endpoint: String,
+    /// The address the user accepted the notice for. No other is used.
+    pub accepted_endpoint: Option<String>,
+    pub scopes: Vec<RemoteScope>,
+    /// A command may restart or shut down the PC.
+    pub allow_power: bool,
+}
+
+impl RemoteSettings {
+    pub fn on(&self) -> bool {
+        self.enabled
+            && !self.endpoint.is_empty()
+            && self.accepted_endpoint.as_deref() == Some(self.endpoint.as_str())
+    }
+
+    pub fn allows(&self, scope: RemoteScope) -> bool {
+        self.on() && self.scopes.contains(&scope)
+    }
+
+    pub fn leave_off(&mut self) {
+        self.enabled = false;
+        self.accepted_endpoint = None;
+        self.scopes.clear();
+        self.allow_power = false;
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProxyMode {
@@ -389,6 +448,8 @@ pub struct AppSecrets {
     pub status_report_url: Option<SecretString>,
     /// One proxy per line, see [`crate::proxy::parse_list`].
     pub proxies: Option<SecretString>,
+    /// Signs this PC in to the remote command server.
+    pub companion_token: Option<SecretString>,
 }
 
 /// Which image-captcha provider, if any, the user configured. Keys live in
@@ -525,6 +586,10 @@ mod tests {
         settings.proxies.enabled = true;
         settings.proxies.notice_accepted = true;
         settings.proxies.allow_direct_fallback = true;
+        settings.remote.enabled = true;
+        settings.remote.accepted_endpoint = Some(String::new());
+        settings.remote.scopes = vec![RemoteScope::ReadCookies, RemoteScope::Manage];
+        settings.remote.allow_power = true;
         settings.leave_risky_off();
         let once = settings.clone();
         settings.leave_risky_off();
@@ -551,6 +616,15 @@ mod tests {
         old.as_object_mut().unwrap().remove("regions");
         let settings: Settings = serde_json::from_value(old).unwrap();
         assert_eq!(settings.regions, RegionSettings::default());
+    }
+
+    #[test]
+    fn settings_from_before_the_remote_channel_still_open_with_it_off() {
+        let mut old = serde_json::to_value(Settings::default()).unwrap();
+        old.as_object_mut().unwrap().remove("remote");
+        let settings: Settings = serde_json::from_value(old).unwrap();
+        assert_eq!(settings.remote, RemoteSettings::default());
+        assert!(!settings.remote.on());
     }
 
     #[test]

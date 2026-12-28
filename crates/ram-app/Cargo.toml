@@ -20,10 +20,12 @@ workspace = true
 [dependencies]
 ram-api.workspace = true
 ram-browser.workspace = true
+ram-companion.workspace = true
 ram-core.workspace = true
 ram-engine.workspace = true
 ram-launch.workspace = true
 ram-server.workspace = true
+ram-service = { path = "../ram-service" }
 ram-update = { path = "../ram-update" }
 ram-vault.workspace = true
 ram-watch.workspace = true

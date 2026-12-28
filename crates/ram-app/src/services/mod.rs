@@ -11,6 +11,7 @@ mod hotkeys;
 pub(crate) mod instance;
 mod notify;
 pub(crate) mod region;
+pub(crate) mod remote;
 pub(crate) mod shell;
 pub(crate) mod system;
 mod update;
@@ -81,6 +82,7 @@ pub(crate) struct PageState {
     pub webhook_error: Option<Explanation>,
     pub captcha: crate::view::settings::captcha::Typed,
     pub proxies: crate::view::settings::proxies::Typed,
+    pub remote: crate::view::settings::remote::State,
     /// `None` while the log is read.
     pub cookie_reads: Option<Vec<CookieRead>>,
     /// `None` until the About page has asked.
@@ -106,6 +108,9 @@ pub(crate) struct Services {
     pub notifier: Option<Arc<dyn Notifier>>,
     pub autostart: Option<(Arc<dyn Autostart>, PathBuf)>,
     pub api: Option<ApiServer>,
+    pub remote: Option<remote::Channel>,
+    /// Where the running program is.
+    pub app_folder: Option<PathBuf>,
     pub updates: Option<Arc<dyn Source>>,
     /// Puts a secret on the clipboard, kept out of its history.
     pub copy: Option<CopySecret>,
@@ -185,6 +190,16 @@ impl App {
                 poster.post(apply(move |app| app.on_api_status(status)));
             },
         ));
+        let poster = self.background.poster.clone();
+        self.services.remote = Some(remote::Channel::new(
+            Arc::clone(&self.engine),
+            &self.background.runtime,
+            host.data_folder.join("logs"),
+            move |report| {
+                poster.post(apply(move |app| app.on_remote(report)));
+            },
+        ));
+        self.services.app_folder = host.exe.parent().map(std::path::Path::to_path_buf);
         self.services.updates =
             update::Signed::new(host.exe.clone()).map(|s| Arc::new(s) as Arc<dyn Source>);
         self.services.autostart = Some((Arc::new(autostart::RunKey::user()), host.exe));
@@ -228,6 +243,42 @@ impl App {
         }));
     }
 
+    pub(crate) fn on_remote(&mut self, report: remote::Report) {
+        match report {
+            remote::Report::State(state) => {
+                self.services.page.remote.status = state.map(remote::words);
+            }
+            remote::Report::Failed(why) => self.services.page.remote.status = Some(why),
+            remote::Report::Power(ram_server::PowerAction::Cancel) => {
+                self.notices
+                    .retain(|n| n.action != Some(NoticeAction::CancelPower));
+            }
+            remote::Report::Power(action) => {
+                let what = match action {
+                    ram_server::PowerAction::Restart => "restart",
+                    _ => "shut down",
+                };
+                let seconds = ram_server::POWER_DELAY_SECONDS;
+                let text = explanation(
+                    &format!("A remote command will {what} this PC in {seconds} seconds."),
+                    "Cancel it here, or run shutdown /a.",
+                );
+                self.services.show_wanted = true;
+                self.act_notice(Severity::Error, text, Some(NoticeAction::CancelPower));
+            }
+        }
+    }
+
+    pub(crate) fn cancel_power(&mut self) {
+        use ram_server::{Power, PowerAction, WindowsPower};
+        if WindowsPower.run(PowerAction::Cancel).is_err() {
+            self.warn(
+                "The restart or shutdown could not be cancelled.".to_owned(),
+                "Run shutdown /a in a terminal now.",
+            );
+        }
+    }
+
     pub(crate) fn tell_log_problem(&mut self, problem: Option<&str>) {
         if let Some(why) = problem {
             self.warn(
@@ -252,6 +303,10 @@ impl App {
         if let Some(api) = &self.services.api {
             let settings = &self.settings.api;
             api.set(settings.enabled.then_some(settings.port));
+        }
+        self.services.page.remote.has_token = matches!(self.engine.remote_token(), Ok(Some(_)));
+        if let Some(remote) = &self.services.remote {
+            remote.set(&self.settings.remote);
         }
         self.sync_autostart();
         self.sync_update_timer();
@@ -529,6 +584,7 @@ impl App {
         self.services.page.webhook.clear();
         self.services.page.webhook_error = None;
         self.services.page.captcha = Default::default();
+        self.services.page.remote.leave();
         self.schedule.webhook.clear();
         self.schedule.webhook_error = None;
         self.schedule.skipped = None;
@@ -539,6 +595,9 @@ impl App {
         }
         if self.settings_tab == Tab::About {
             self.load_pc();
+        }
+        if self.settings_tab == Tab::Remote {
+            self.load_service_state();
         }
     }
 
