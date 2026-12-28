@@ -212,4 +212,11 @@ mod tests {
         let local = expiry(&stated, time::Duration::hours(1));
         assert_eq!(local, time::macros::datetime!(2026-12-27 12:05 UTC));
     }
+
+    #[test]
+    fn the_date_of_an_http_reply_can_be_read() {
+        use time::format_description::well_known::Rfc2822;
+        let read = OffsetDateTime::parse("Sun, 27 Dec 2026 12:00:05 GMT", &Rfc2822);
+        assert_eq!(read, Ok(time::macros::datetime!(2026-12-27 12:00:05 UTC)));
+    }
 }
