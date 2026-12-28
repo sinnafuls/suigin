@@ -46,14 +46,15 @@ or 11 (x64). The programs have no code-signing certificate, so Windows may warn 
 | **Accounts** | Groups, search, drag and drop, notes and custom fields, with session health and presence on every row. |
 | **Quick Log In** | Approve another device, or add an account with a code. You always see the device and location first. |
 | **Launching** | A queue that spaces out launches, backs off when Roblox limits you, and retries only what failed. |
-| **Watching** | Reads process state and Roblox's own logs to tell joining from in game, disconnected or crashed, relaunches within limits you set, and can close or restart clients that hang, never join, fill the PC's memory or run out of time. |
+| **Watching** | Reads process state and Roblox's own logs to tell joining from in game, disconnected or crashed, relaunches within limits you set, and can close or restart clients that hang, never join, fill the PC's memory or run out of time. An account can be left out. |
 | **Sessions** | Start several accounts together, each in its own game, and arrange their windows. |
 | **Schedules** | Work through lists of places, saved as JSON if you like, and hand over from one account of a group to the next after some hours. Off by default. |
-| **Windows** | A grid with a fixed size or gaps, usernames in window titles, global hotkeys, and per-account CPU limits and mute. Off by default. |
+| **Windows** | A grid with a fixed size or gaps, usernames in window titles, no minimise or maximise buttons, global hotkeys, and per-account CPU limits and mute. Off by default. |
 | **Games** | Search games, browse servers, create a free private server, find a player and keep favourites. |
-| **Games** | Search games, browse servers, find a player and keep favourites. |
 | **Script hosts** | For a script host you already use: Suigin's heartbeat and stats scripts in folders you approve, and goals that mark an account as finished. Running one is against Roblox's rules. Off by default. |
 | **Security checks** | A check at launch stops and asks you. You can opt in to answering proof-of-work puzzles, or to a solver you run or pay for. Unverified on live Roblox. Off by default. |
+| **FPS unlocker** | Starts another maker's unlocker you point to while clients run. It may change Roblox's memory. Off by default. |
+| **Error reports** | Copy a report without account data, or have warnings and errors sent to your own `https` address. Sending is off by default. |
 | **Server regions** | Name where each listed server is, with an IP lookup service you choose. Off by default. |
 | **Adding accounts** | Sign in on Roblox's page, use Quick Log In, paste cookies or `username:password` lines, or read them from a text file. You press Log in. |
 | **Remote** | Optional commands from your own server, and a Windows service that starts and stops the app. A leaked server token can give access to your accounts. Unverified outside tests. Off by default. |

@@ -51,6 +51,8 @@ pub(crate) struct Watched {
     /// Of its last launch, so clients are recognised after a restart.
     pub tracker: Option<BrowserTrackerId>,
     pub restart: RestartOverride,
+    /// The rules never close its client.
+    pub exempt: bool,
     /// As notices may show it.
     pub name: String,
 }
@@ -508,8 +510,12 @@ impl Watch {
                     && self.goal_of(id).is_some();
                 start_now.then_some(hours)
             });
+            let exempt = account
+                .and_then(|id| accounts.get(&id))
+                .is_some_and(|known| known.exempt);
             observed.push(Observed {
                 sample,
+                exempt,
                 connection: log.map(|log| &log.state.connection),
                 since: log.and_then(|log| log.since),
                 tracked: account.is_some(),

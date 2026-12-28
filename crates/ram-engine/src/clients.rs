@@ -33,6 +33,7 @@ mod memory;
 pub(crate) mod schedules;
 pub(crate) mod scripts;
 mod suspend;
+pub(crate) mod unlocker;
 
 use crate::health::Verdict;
 use crate::watch::{Goal, Scan, Watch, Watched};
@@ -66,6 +67,7 @@ pub(crate) struct Clients {
     bans: Mutex<ban::State>,
     frozen: suspend::Frozen,
     helper: Mutex<helper::State>,
+    unlocker: Mutex<unlocker::State>,
     memory: memory::State,
     /// Titles, CPU sets and sound. Without it those settings do nothing.
     tuning: OnceLock<Arc<dyn ClientTuning>>,
@@ -142,6 +144,7 @@ impl Clients {
             bans: Mutex::default(),
             frozen: Arc::default(),
             helper: Mutex::default(),
+            unlocker: Mutex::default(),
             memory: Default::default(),
             tuning: OnceLock::new(),
         }
@@ -905,6 +908,7 @@ impl Engine {
                 policy: record.account.relaunch.clone(),
                 tracker: record.account.browser_tracker_id,
                 held: record.account.state.blocks_relaunch(),
+                exempt: record.account.watch.skip_rules,
                 restart: record.account.restart,
                 name: crate::notify::shown_name(data, &record.account),
             });
@@ -948,6 +952,8 @@ impl Engine {
             .await?;
         let launch = self.settings()?.launch;
         self.tend_helper(clients, &launch).await;
+        self.tend_unlocker(clients, settings.unlocker, any_client, now.steady)
+            .await?;
         self.run_scripts(clients, awake).await;
         self.run_schedules(clients, awake).await;
         // After the switches: a finished account's turn passes on first.

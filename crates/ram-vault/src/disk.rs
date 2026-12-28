@@ -26,6 +26,8 @@ struct DataOut<'a> {
     third_party_solver_url: Option<&'a str>,
     third_party_solver_token: Option<&'a str>,
     status_report_url: Option<&'a str>,
+    error_report_url: Option<&'a str>,
+    error_report_token: Option<&'a str>,
     proxies: Option<&'a str>,
     companion_token: Option<&'a str>,
     companion_endpoint: Option<&'a str>,
@@ -65,6 +67,10 @@ struct DataIn {
     third_party_solver_token: Option<SecretString>,
     #[serde(default, deserialize_with = "secret")]
     status_report_url: Option<SecretString>,
+    #[serde(default, deserialize_with = "secret")]
+    error_report_url: Option<SecretString>,
+    #[serde(default, deserialize_with = "secret")]
+    error_report_token: Option<SecretString>,
     #[serde(default, deserialize_with = "secret")]
     proxies: Option<SecretString>,
     #[serde(default, deserialize_with = "secret")]
@@ -128,6 +134,8 @@ pub(crate) fn encode(data: &VaultData) -> Result<Zeroizing<Vec<u8>>, VaultError>
         third_party_solver_url: exposed(&data.secrets.third_party_solver_url),
         third_party_solver_token: exposed(&data.secrets.third_party_solver_token),
         status_report_url: exposed(&data.secrets.status_report_url),
+        error_report_url: exposed(&data.secrets.error_report_url),
+        error_report_token: exposed(&data.secrets.error_report_token),
         proxies: exposed(&data.secrets.proxies),
         companion_token: exposed(&data.secrets.companion_token),
         companion_endpoint: data.secrets.companion_endpoint.as_deref(),
@@ -171,6 +179,8 @@ pub(crate) fn decode(plain: &[u8]) -> Result<VaultData, VaultError> {
             third_party_solver_url: data.third_party_solver_url,
             third_party_solver_token: data.third_party_solver_token,
             status_report_url: data.status_report_url,
+            error_report_url: data.error_report_url,
+            error_report_token: data.error_report_token,
             proxies: data.proxies,
             companion_token: data.companion_token,
             companion_endpoint: data.companion_endpoint,

@@ -1,4 +1,5 @@
-//! The error report the user reads and sends by hand.
+//! The error report the user reads and sends by hand, and the same entries for
+//! the address they may choose to have them sent to.
 //!
 //! It is built from what is known to be safe, not by cleaning up free text: the
 //! version, the Windows build and, for each recent warning or error of Suigin's
@@ -53,6 +54,8 @@ const MESSAGES: [&str; 27] = [
 ];
 
 static RECENT: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+/// Entries not yet taken for sending.
+static UNSENT: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
 
 /// Keeps the warnings and errors of this run. Add it to the log.
 pub struct Recent;
@@ -112,13 +115,36 @@ fn entry(event: &Event<'_>) -> Option<String> {
 impl<S: Subscriber> Layer<S> for Recent {
     fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
         if let Some(line) = entry(event) {
-            let mut recent = RECENT.lock().unwrap_or_else(PoisonError::into_inner);
-            if recent.len() == KEPT {
-                recent.pop_front();
-            }
-            recent.push_back(line);
+            keep(&RECENT, line.clone());
+            keep(&UNSENT, line);
         }
     }
+}
+
+/// Appends, dropping the oldest once [`KEPT`] are held.
+fn keep(queue: &Mutex<VecDeque<String>>, line: String) {
+    let mut queue = queue.lock().unwrap_or_else(PoisonError::into_inner);
+    if queue.len() >= KEPT {
+        queue.pop_front();
+    }
+    queue.push_back(line);
+}
+
+/// The entries since the last call, oldest first. At most [`KEPT`].
+pub(crate) fn take_unsent() -> Vec<String> {
+    let mut unsent = UNSENT.lock().unwrap_or_else(PoisonError::into_inner);
+    unsent.drain(..).collect()
+}
+
+/// The body of one post: the version, the Windows build and the entries.
+pub(crate) fn batch(windows: &str, entries: &[String]) -> String {
+    serde_json::json!({
+        "app": "suigin",
+        "version": env!("CARGO_PKG_VERSION"),
+        "windows": windows,
+        "entries": entries,
+    })
+    .to_string()
 }
 
 fn compose(windows: &str, newest_last: &[String]) -> String {

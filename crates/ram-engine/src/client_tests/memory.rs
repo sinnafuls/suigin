@@ -124,3 +124,20 @@ async fn a_refusal_to_read_is_said_once_and_nothing_is_concluded() {
     assert!(said[0].contains("not checked"), "{said:?}");
     assert!(rig.processes.closed.lock().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn an_account_left_out_is_never_read() {
+    let (rig, scanner, keys) = running(true).await;
+    rig.engine
+        .edit_account(rig.first, |a| a.watch.skip_memory_scan = true)
+        .await
+        .unwrap();
+    scanner
+        .found
+        .lock()
+        .unwrap()
+        .insert(keys[0], Marker::Banned);
+    rig.engine.scan_memory().await.unwrap();
+    assert_eq!(*scanner.scanned.lock().unwrap(), [(keys[1], 0)]);
+    assert!(rig.processes.closed.lock().unwrap().is_empty());
+}

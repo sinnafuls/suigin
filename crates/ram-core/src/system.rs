@@ -42,6 +42,8 @@ pub struct SystemSettings {
     pub mute: bool,
     /// Minutes between status posts to the Discord webhook.
     pub status_every: Option<u32>,
+    /// Takes the minimise and maximise buttons off client windows.
+    pub hide_window_buttons: bool,
 }
 
 impl Default for SystemSettings {
@@ -58,8 +60,20 @@ impl Default for SystemSettings {
             cpu_limit: None,
             mute: false,
             status_every: None,
+            hide_window_buttons: false,
         }
     }
+}
+
+/// What an account is left out of. Nothing here can turn something on that the
+/// settings have off.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WatchOverride {
+    /// The watcher's rules, timed restarts included, never close its client.
+    pub skip_rules: bool,
+    /// Its client's memory is never read.
+    pub skip_memory_scan: bool,
 }
 
 /// An account's own choices. `None` follows the settings.

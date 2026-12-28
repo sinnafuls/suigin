@@ -691,6 +691,25 @@ impl Form<'_> {
             ui,
             "Closes the client on time and joins the same game again, with or without relaunching.",
         );
+        section(ui, "Leave this account out");
+        let watch = &mut self.values.watch;
+        for (name, words, value) in [
+            (
+                "Rules",
+                "Never close it by the watcher's rules",
+                &mut watch.skip_rules,
+            ),
+            (
+                "Memory",
+                "Never read its client's memory",
+                &mut watch.skip_memory_scan,
+            ),
+        ] {
+            form_row(ui, name, LABEL, |ui, _| {
+                widgets::switch(ui, value, words);
+                ui.add(egui::Label::new(words).wrap());
+            });
+        }
     }
 }
 

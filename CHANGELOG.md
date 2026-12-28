@@ -21,6 +21,13 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - Removing finished accounts by itself, after their clients are closed and a backup is made. Off by default.
 - A place list for all accounts, and place lists as JSON files.
 - **Suspend a client after launch**, for up to 30 seconds. Off by default.
+- Starting an FPS unlocker of another maker while clients run: a folder and program name you give, no arguments,
+  never closed. Off by default, behind a notice.
+- Hiding the minimise and maximise buttons of client windows. Off by default.
+- Per account: leave it out of the watcher's closing rules and timed restarts, or never read its client's memory.
+- Sending error reports to your own `https` address, with an optional token: the fields of the report you can copy,
+  at most one batch every 30 seconds and three retries. Off by default, behind a notice.
+- The mainboard and first disk model in **Settings > About**. Read and shown only.
 - A multi-instance helper program of your choice: told when it is not running, started when you press.
 - A beta check for an experience's ban before a launch. Off by default.
 - **Scripts** settings, off by default: approve the folders of a script host (Volt, Seliware, Wave, Potassium or your

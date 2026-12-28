@@ -8,7 +8,7 @@ use ram_core::account::{DEFAULT_GROUP, JoinTarget, MAX_ALIAS_CHARS, MAX_DESCRIPT
 use ram_core::instance::{
     ProcessPriority, QuietHours, RelaunchPolicy, RestartOverride, WindowRect,
 };
-use ram_core::system::ClientOverride;
+use ram_core::system::{ClientOverride, WatchOverride};
 use ram_core::{Account, AccountId};
 use time::Time;
 
@@ -34,6 +34,7 @@ pub(crate) struct Values {
     /// Processors, as typed. Empty to follow the setting, 0 for all.
     pub cpu_limit: String,
     pub mute: Option<bool>,
+    pub watch: WatchOverride,
 }
 
 /// Which kind of [`RestartOverride`] is chosen.
@@ -135,6 +136,7 @@ impl Values {
                 .cpu_limit
                 .map_or_else(String::new, |n| n.to_string()),
             mute: account.client.mute,
+            watch: account.watch,
             alias: account.alias.clone(),
             description: account.description.clone(),
             group: account.group.clone(),
@@ -164,6 +166,7 @@ pub(crate) struct Edit {
     relaunch: Option<RelaunchPolicy>,
     restart: Option<RestartOverride>,
     client: Option<ClientOverride>,
+    watch: Option<WatchOverride>,
 }
 
 impl Edit {
@@ -200,6 +203,9 @@ impl Edit {
         }
         if let Some(client) = self.client {
             account.client = client;
+        }
+        if let Some(watch) = self.watch {
+            account.watch = watch;
         }
     }
 }
@@ -313,6 +319,9 @@ impl Draft {
                 cpu_limit,
                 mute: new.mute,
             });
+        }
+        if new.watch != old.watch {
+            edit.watch = Some(new.watch);
         }
         Ok(edit)
     }

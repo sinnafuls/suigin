@@ -211,6 +211,9 @@ Recommendation: start `RobloxPlayerBeta.exe` directly with the URI. Offer
 - Titles are set with `WM_SETTEXT` through `SendMessageTimeoutW` and
   `SMTO_ABORTIFHUNG`, so a hung window cannot hold up the scan (tested on a stub
   process). unconfirmed: that Roblox keeps a title set from outside.
+- The minimise and maximise buttons are removed by clearing `WS_MINIMIZEBOX` and
+  `WS_MAXIMIZEBOX` on a captioned window that answers. unconfirmed: that Roblox
+  keeps them off, above all through full screen.
 - CPU limits are `SetProcessDefaultCpuSets`, which needs only
   `PROCESS_SET_LIMITED_INFORMATION`: a preference the scheduler follows, not a
   hard cap like affinity. unconfirmed: that a running client accepts it.

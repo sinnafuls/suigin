@@ -30,6 +30,43 @@ pub struct Settings {
     pub memory: MemoryScanSettings,
     pub proxies: ProxySettings,
     pub remote: RemoteSettings,
+    pub unlocker: UnlockerSettings,
+    pub reports: ReportSettings,
+}
+
+/// An FPS unlocker of another maker, started while clients run. Off until the
+/// notice is accepted.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UnlockerSettings {
+    pub enabled: bool,
+    /// Set when the user accepted the notice. Required for the above.
+    pub notice_accepted: bool,
+    pub folder: Option<PathBuf>,
+    /// The file name of the program in `folder`.
+    pub program: String,
+}
+
+impl UnlockerSettings {
+    pub fn on(&self) -> bool {
+        self.enabled && self.notice_accepted
+    }
+}
+
+/// Sending warnings and errors to an address of the user's. Off until the
+/// notice is accepted. The address is a secret and lives in [`AppSecrets`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReportSettings {
+    pub enabled: bool,
+    /// Set when the user accepted the notice. Required for the above.
+    pub notice_accepted: bool,
+}
+
+impl ReportSettings {
+    pub fn on(&self) -> bool {
+        self.enabled && self.notice_accepted
+    }
 }
 
 impl Settings {
@@ -62,6 +99,10 @@ impl Settings {
         self.proxies.notice_accepted = false;
         self.proxies.allow_direct_fallback = false;
         self.remote.leave_off();
+        // Names a program to run, as the helper above does.
+        self.unlocker = UnlockerSettings::default();
+        self.reports = ReportSettings::default();
+        self.system.hide_window_buttons = false;
     }
 }
 
@@ -446,6 +487,9 @@ pub struct AppSecrets {
     pub third_party_solver_url: Option<SecretString>,
     pub third_party_solver_token: Option<SecretString>,
     pub status_report_url: Option<SecretString>,
+    /// Where error reports go, and a bearer token for it, if it wants one.
+    pub error_report_url: Option<SecretString>,
+    pub error_report_token: Option<SecretString>,
     /// One proxy per line, see [`crate::proxy::parse_list`].
     pub proxies: Option<SecretString>,
     /// Signs this PC in to the remote command server.
@@ -565,6 +609,9 @@ mod tests {
         assert!(settings.launch.multi_instance_helper.is_none());
         assert!(!settings.launch.check_experience_ban);
         assert_eq!(settings.regions.lookup_address, "");
+        assert_eq!(settings.unlocker, UnlockerSettings::default());
+        assert!(!settings.reports.on());
+        assert!(!settings.system.hide_window_buttons);
     }
 
     #[test]
@@ -592,6 +639,15 @@ mod tests {
         settings.remote.accepted_endpoint = Some(String::new());
         settings.remote.scopes = vec![RemoteScope::ReadCookies, RemoteScope::Manage];
         settings.remote.allow_power = true;
+        settings.unlocker = UnlockerSettings {
+            enabled: true,
+            notice_accepted: true,
+            folder: Some(PathBuf::from(r"C:\fake")),
+            program: "unlocker.exe".to_owned(),
+        };
+        settings.reports.enabled = true;
+        settings.reports.notice_accepted = true;
+        settings.system.hide_window_buttons = true;
         settings.leave_risky_off();
         let once = settings.clone();
         settings.leave_risky_off();

@@ -1652,6 +1652,14 @@ fn set_risky(settings: &mut Settings, risk: Risk, on: bool) {
             settings.proxies.enabled = on;
             settings.proxies.notice_accepted |= on;
         }
+        Risk::Unlocker => {
+            settings.unlocker.enabled = on;
+            settings.unlocker.notice_accepted |= on;
+        }
+        Risk::Reports => {
+            settings.reports.enabled = on;
+            settings.reports.notice_accepted |= on;
+        }
         Risk::Regions => {
             settings.regions.enabled = on;
             settings.regions.notice_accepted |= on;

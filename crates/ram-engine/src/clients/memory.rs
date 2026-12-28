@@ -90,6 +90,7 @@ impl Engine {
             return Ok(());
         };
         let messages = Arc::new(usable_messages(&how.messages));
+        let left_out = self.memory_left_out()?;
         let mut tracked = lock(&clients.watch).tracked();
         tracked.sort_by_key(|client| (client.process.started, client.process.pid));
         let targets: Vec<(ProcessKey, AccountId)> = {
@@ -102,7 +103,9 @@ impl Engine {
             seen.handled.retain(|key| watch.known().contains(key));
             drop(watch);
             let known = tracked.iter().filter_map(|c| Some((c.process, c.account?)));
-            let mut targets: Vec<_> = known.filter(|t| !seen.handled.contains(&t.0)).collect();
+            let mut targets: Vec<_> = known
+                .filter(|t| !seen.handled.contains(&t.0) && !left_out.contains(&t.1))
+                .collect();
             if targets.len() > MOST_CLIENTS {
                 let start = seen.turn % targets.len();
                 targets.rotate_left(start);
@@ -112,8 +115,9 @@ impl Engine {
             targets
         };
         for (process, account) in targets {
-            // Turned off, or closed, since the pass began.
+            // Turned off, left out, or closed, since the pass began.
             if self.memory_settings()?.is_none()
+                || self.memory_left_out()?.contains(&account)
                 || lock(&clients.watch).account_of(process) != Some(account)
             {
                 continue;
@@ -145,12 +149,22 @@ impl Engine {
             if let Some(marker) = found
                 && wanted.load(Ordering::SeqCst)
                 && self.memory_settings()?.is_some()
+                && !self.memory_left_out()?.contains(&account)
                 && lock(&clients.watch).account_of(process) == Some(account)
             {
                 self.act_on_marker(clients, process, account, marker).await;
             }
         }
         Ok(())
+    }
+
+    /// The accounts whose clients are never read.
+    fn memory_left_out(&self) -> Result<HashSet<AccountId>, EngineError> {
+        self.store.read(|data| {
+            let accounts = data.accounts.iter().map(|record| &record.account);
+            let left_out = accounts.filter(|a| a.watch.skip_memory_scan);
+            left_out.map(|a| a.id).collect()
+        })
     }
 
     fn say_unread(&self, clients: &Clients, error: &WatchError) {

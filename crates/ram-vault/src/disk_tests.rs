@@ -57,3 +57,39 @@ fn a_file_from_before_proxies_opens_with_them_and_the_scan_off() {
     assert!(data.secrets.proxies.is_none());
     assert!(!data.settings.proxies.on() && !data.settings.memory.on());
 }
+
+#[test]
+fn a_file_from_before_the_last_utilities_opens_with_them_off() {
+    let mut data = VaultData::default();
+    data.accounts.push(AccountRecord {
+        account: Account::default(),
+        cookie: None,
+        password: None,
+    });
+    data.secrets.error_report_url = Some("https://reports.example/FAKE".into());
+    data.secrets.error_report_token = Some("FAKE-SERVICE-TOKEN".into());
+    let written = encode(&data).unwrap();
+    let read = decode(&written).unwrap();
+    let token = read.secrets.error_report_token.unwrap();
+    assert_eq!(token.expose(), "FAKE-SERVICE-TOKEN");
+    assert!(read.secrets.error_report_url.is_some());
+
+    let mut old: serde_json::Value = serde_json::from_slice(&written).unwrap();
+    let file = old.as_object_mut().unwrap();
+    assert!(file.remove("error_report_url").is_some());
+    assert!(file.remove("error_report_token").is_some());
+    let settings = old["settings"].as_object_mut().unwrap();
+    assert!(settings.remove("unlocker").is_some());
+    assert!(settings.remove("reports").is_some());
+    let system = settings["system"].as_object_mut().unwrap();
+    assert!(system.remove("hide_window_buttons").is_some());
+    let account = old["accounts"][0]["account"].as_object_mut().unwrap();
+    assert!(account.remove("watch").is_some());
+
+    let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
+    assert!(data.secrets.error_report_url.is_none());
+    assert!(data.secrets.error_report_token.is_none());
+    assert!(!data.settings.unlocker.on() && !data.settings.reports.on());
+    assert!(!data.settings.system.hide_window_buttons);
+    assert_eq!(data.accounts[0].account.watch, Default::default());
+}

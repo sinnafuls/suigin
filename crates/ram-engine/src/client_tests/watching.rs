@@ -415,3 +415,16 @@ async fn a_client_the_user_is_closing_is_no_fault() {
     assert_eq!(rig.launches(), 1);
     assert!(rig.engine.relaunches().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn an_account_left_out_of_the_rules_is_not_restarted() {
+    let mut rig = Rig::new(false).await;
+    rig.launch(rig.first).await;
+    hourly(&rig).await;
+    rig.engine
+        .edit_account(rig.first, |a| a.watch.skip_rules = true)
+        .await
+        .unwrap();
+    rig.watch(0, 7200).await;
+    assert!(rig.closed().is_empty());
+}

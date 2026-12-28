@@ -57,6 +57,8 @@ pub(super) struct State {
     /// Audio sessions already dealt with. Each is changed once per change of
     /// the setting: what the user does in the Windows mixer stands.
     heard: HashMap<ProcessKey, HashMap<String, Dealt>>,
+    /// Windows whose buttons were taken away.
+    unbuttoned: HashSet<ProcessKey>,
     /// Read from disk at first use.
     muted_apps: Option<HashSet<String>>,
     told_cpu: bool,
@@ -193,6 +195,30 @@ impl State {
         }
     }
 
+    // shortcut: buttons taken away before Suigin restarted or was closed stay
+    // away until that client restarts; upgrade when users ask.
+    fn window_buttons(&mut self, job: &Job, tuning: &dyn ClientTuning) {
+        let hide = job.settings.hide_window_buttons;
+        for client in &job.tracked {
+            let process = client.process;
+            if !hide && !self.unbuttoned.contains(&process) {
+                continue;
+            }
+            // Asked every scan while hidden: leaving full screen brings them back.
+            match tuning.window_buttons(process, !hide) {
+                Ok(true) if hide => {
+                    self.unbuttoned.insert(process);
+                }
+                Ok(true) => {
+                    self.unbuttoned.remove(&process);
+                }
+                // In full screen, or so already: put back at a later scan.
+                Ok(false) => {}
+                Err(error) => tracing::debug!(%error, "the window buttons were not changed"),
+            }
+        }
+    }
+
     // shortcut: a limit set before Suigin restarted is not lifted by switching
     // the setting off, only by restarting that client; upgrade when users ask.
     fn limit_cpus(&mut self, job: &Job, tuning: &dyn ClientTuning, events: &mut Vec<Event>) {
@@ -324,9 +350,11 @@ impl State {
         self.sized.retain(|key| job.alive.contains(key));
         self.limited.retain(|key, _| job.alive.contains(key));
         self.heard.retain(|key, _| job.alive.contains(key));
+        self.unbuttoned.retain(|key| job.alive.contains(key));
         let mut events = Vec::new();
         if let Some(tuning) = &job.tuning {
             self.name_windows(job, &**tuning);
+            self.window_buttons(job, &**tuning);
             self.limit_cpus(job, &**tuning, &mut events);
             self.mute(job, &**tuning, &mut events);
         }

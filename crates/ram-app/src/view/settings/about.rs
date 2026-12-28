@@ -16,6 +16,7 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
     widgets::text(ui, &format!("Suigin {}", env!("CARGO_PKG_VERSION")));
     updates(app, ui);
     pc(app, ui);
+    super::reports::show(app, ui);
     let mut open = None;
     section(ui, "Credits", |ui| {
         let mut link = |ui: &mut Ui, title: &str, about: &str, button: &str, address| {

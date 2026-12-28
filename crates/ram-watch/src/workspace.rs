@@ -61,7 +61,7 @@ pub fn program(kind: HostKind, root: &Path) -> Option<PathBuf> {
 }
 
 /// A full path on a disk of this PC: no share, no mapped drive.
-fn is_local(path: &Path) -> bool {
+pub fn is_local(path: &Path) -> bool {
     let mut parts = path.components();
     let Some(Component::Prefix(prefix)) = parts.next() else {
         return false;
