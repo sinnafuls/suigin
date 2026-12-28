@@ -41,14 +41,14 @@ helps you fix what broke. It is a Rust rebuild of
 | **Accounts** | Groups, search, drag and drop, notes and custom fields, with session health and presence on every row. |
 | **Quick Log In** | Approve another device, or add an account with a code. You always see the device and location first. |
 | **Launching** | A queue that spaces out launches, backs off when Roblox limits you, and retries only what failed. |
-| **Watching** | Reads process state and Roblox's own logs to tell joining from in game, disconnected or crashed, and can relaunch within limits you set. |
+| **Watching** | Reads process state and Roblox's own logs to tell joining from in game, disconnected or crashed, relaunches within limits you set, and can close or restart clients that hang, never join, fill the PC's memory or run out of time. |
 | **Sessions** | Start several accounts together, each in its own game, and arrange their windows. |
 | **Games** | Search games, browse servers, find a player and keep favourites. |
 | **Local API** | Control the app from other programs on your PC, or with the `suigin` command. Off by default. |
 | **Import** | Brings over accounts from Roblox Account Manager and never changes the original file. |
 
-**Not here yet**, compared with the original: server regions, browser proxies,
-adding accounts from `user:password` lists, and minimizing or closing clients on a timer.
+**Not here yet**, compared with the original: server regions, browser proxies and
+adding accounts from `user:password` lists.
 
 ## Your accounts
 

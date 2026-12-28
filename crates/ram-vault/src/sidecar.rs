@@ -204,6 +204,24 @@ fn settings(ini: &Ini, folder: &Path, out: &mut Settings, problems: &mut Vec<Imp
         }
     }
 
+    // Seconds to minimise, minutes to close; type 1 closes all together.
+    const C: &str = "AccountControl";
+    if ini.on(C, "AutoMinimizeEnabled") {
+        let seconds = ini
+            .number(C, "AutoMinimizeInterval", 3000)
+            .filter(|n| *n >= 2);
+        watch.minimise_every = Some(Duration::from_secs(seconds.unwrap_or(30)));
+    }
+    let minutes = ini.number(C, "AutoCloseInterval", 6000).filter(|n| *n > 0);
+    set(
+        &mut watch.timed_close_after,
+        minutes.map(|n| Duration::from_secs(n * 60)),
+    );
+    set(
+        &mut watch.timed_close_all,
+        ini.number(C, "AutoCloseType", 1).map(|n| n == 1),
+    );
+
     let port = ini.number("WebServer", "WebServerPort", u64::from(u16::MAX));
     set(
         &mut out.api.port,
@@ -223,6 +241,10 @@ fn settings(ini: &Ini, folder: &Path, out: &mut Settings, problems: &mut Vec<Imp
         ini.on(G, "AutoCookieRefresh"),
         "automatic cookie refresh was on; it is left off until you turn it on and accept that \
          it signs out other devices",
+    );
+    left_off(
+        ini.on(C, "AutoCloseEnabled"),
+        "closing clients on a timer was on; it is left off until you turn it on",
     );
     left_off(
         ini.on("Developer", "EnableWebServer"),

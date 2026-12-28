@@ -1,6 +1,6 @@
 //! Stands in for a Roblox client in the process tests. It opens one small
 //! window, unless `--no-window`, and exits with 0 when asked to close, unless
-//! `--ignore-close`. It gives up after a minute so no test can leave it behind.
+//! `--ignore-close`. With `--hang` it never takes a message. It gives up after a minute so no test can leave it behind.
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -19,7 +19,7 @@ fn main() {
             std::thread::park();
         }
     }
-    win::run(title, has("--ignore-close"));
+    win::run(title, has("--ignore-close"), has("--hang"));
 }
 
 mod win {
@@ -63,7 +63,7 @@ mod win {
         text.encode_utf16().chain([0]).collect()
     }
 
-    pub fn run(title: &str, ignore_close: bool) {
+    pub fn run(title: &str, ignore_close: bool, hang: bool) {
         IGNORE_CLOSE.store(ignore_close, Ordering::Relaxed);
         let class = wide("RamWatchStub");
         let title = wide(title);
@@ -94,6 +94,11 @@ mod win {
                 null(),
             );
             ShowWindow(window, SW_SHOWNOACTIVATE);
+            if hang {
+                loop {
+                    std::thread::park();
+                }
+            }
             let mut message = MSG::default();
             while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
                 DispatchMessageW(&message);

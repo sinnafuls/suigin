@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use eframe::egui::{self, Align2, Pos2, Rect, Sense, Ui, WidgetInfo, accesskit::Role, vec2};
 use ram_core::instance::{ConnectionState, InstanceSnapshot, ProcessKey, RelaunchStatus};
+use ram_core::roblox::PresenceKind;
 use ram_core::{AccountId, Event, JoinTarget, LaunchError, LaunchStage, PlaceId, SessionHealth};
 use ram_engine::{Engine, EngineError, Spread};
 use time::OffsetDateTime;
@@ -526,6 +527,36 @@ pub(super) fn state_of(connection: &ConnectionState) -> Status {
     }
 }
 
+/// What a running client is doing: its window first, then what its log says.
+fn client_state(client: &InstanceSnapshot) -> Status {
+    if client.responding == Some(false) {
+        Status::new(Icon::Warn, "Not responding", Tone::Error)
+    } else if client.logged {
+        state_of(&client.connection)
+    } else {
+        Status::new(Icon::Unknown, "No log yet", Tone::Muted)
+    }
+}
+
+/// The line under the state: what the log says when the state does not, and
+/// what Roblox says of the account. Neither is proof of the other.
+fn second_line(client: Option<&InstanceSnapshot>, presence: Option<PresenceKind>) -> String {
+    let mut parts = Vec::new();
+    if let Some(client) = client.filter(|c| c.logged && c.responding == Some(false)) {
+        parts.push(format!("Log: {}", state_of(&client.connection).words));
+    }
+    if let Some(presence) = presence {
+        let words = match presence {
+            PresenceKind::Offline => "offline",
+            PresenceKind::Online => "online",
+            PresenceKind::InGame => "in a game",
+            PresenceKind::InStudio => "in Studio",
+        };
+        parts.push(format!("Roblox: {words}"));
+    }
+    parts.join(". ")
+}
+
 fn seconds_until(at: OffsetDateTime) -> i64 {
     // Rounded up, so that a countdown never sits at zero while waiting.
     let left = at - OffsetDateTime::now_utc();
@@ -597,12 +628,19 @@ fn client_row(app: &mut App, ui: &mut Ui, rect: Rect, widths: &[Width], line: &L
         None => String::new(),
     };
     let state = match &client {
-        Some(client) if live => state_of(&client.connection),
+        Some(client) if live => client_state(client),
         Some(client) if matches!(client.connection, ConnectionState::Exited { .. }) => {
             state_of(&client.connection)
         }
         _ => Status::new(Icon::Close, "Not running", Tone::Warning),
     };
+    // Empty while presence is off: nothing is asked for then.
+    let presence = account
+        .filter(|_| app.settings.general.show_presence)
+        .and_then(|id| app.account(id))
+        .and_then(|found| app.presence.get(&found.user_id))
+        .map(|presence| presence.kind);
+    let second = second_line(client.as_ref().filter(|_| live), presence);
     let relaunch = account.and_then(|id| app.running.relaunches.get(&id));
     let mut words = note(
         client.as_ref().and_then(|c| c.last_error.as_deref()),
@@ -620,12 +658,21 @@ fn client_row(app: &mut App, ui: &mut Ui, rect: Rect, widths: &[Width], line: &L
     let cpu = shown.map_or_else(String::new, |c| format!("{:.0} %", c.cpu_percent));
 
     let name = account.map_or_else(|| "Unknown account".to_owned(), |id| app.name_of(id));
-    let spoken = [&name, &game, &state.words, &joined, &used, &cpu, &words]
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .join(", ");
+    let spoken = [
+        &name,
+        &game,
+        &state.words,
+        &second,
+        &joined,
+        &used,
+        &cpu,
+        &words,
+    ]
+    .into_iter()
+    .filter(|part| !part.is_empty())
+    .map(String::as_str)
+    .collect::<Vec<_>>()
+    .join(", ");
     let text_area = rect.with_max_x(cells[8].left());
     let id = ui.scope_id().with(("client", &spoken));
     ui.interact(text_area, id, Sense::hover())
@@ -633,8 +680,30 @@ fn client_row(app: &mut App, ui: &mut Ui, rect: Rect, widths: &[Width], line: &L
 
     who(app, ui, cells[1], account);
     cell(ui, cells[2], &game, false, p.text2);
-    if state.paint(ui, cells[3]) {
-        hover_text(ui, cells[3], &state.words);
+    if second.is_empty() {
+        if state.paint(ui, cells[3]) {
+            hover_text(ui, cells[3], &state.words);
+        }
+    } else {
+        let half = rect.height() / 2.0;
+        let top = cells[3].with_max_y(rect.center().y + 1.0);
+        let bottom = Rect::from_min_size(
+            Pos2::new(cells[3].left(), rect.center().y - 1.0),
+            vec2(cells[3].width(), half),
+        );
+        let cut = state.paint(ui, top);
+        let (more, _) = widgets::line(
+            ui.painter(),
+            bottom.left_center(),
+            Align2::LEFT_CENTER,
+            bottom.width() - 8.0,
+            &second,
+            Type::Secondary,
+            p.text3,
+        );
+        if cut || more {
+            hover_text(ui, cells[3], &format!("{}. {second}", state.words));
+        }
     }
     cell(ui, cells[4], &joined, true, p.text2);
     cell(ui, cells[5], &used, true, p.text2);
@@ -902,5 +971,43 @@ pub(super) fn queue_rows(app: &mut App, ui: &mut Ui, accounts: &[AccountId]) {
     if counting {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_secs(1));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_row_keeps_the_window_the_log_and_presence_apart() {
+        let mut client = InstanceSnapshot {
+            process: ProcessKey { pid: 1, started: 1 },
+            account: None,
+            connection: ConnectionState::Starting,
+            place: None,
+            universe: None,
+            job: None,
+            joined_at: None,
+            memory_bytes: 0,
+            cpu_percent: 0.0,
+            last_error: None,
+            responding: Some(true),
+            logged: false,
+        };
+        assert_eq!(client_state(&client).words, "No log yet");
+        // Presence says what Roblox says of the account, never of the process.
+        let in_game = Some(PresenceKind::InGame);
+        assert_eq!(second_line(Some(&client), in_game), "Roblox: in a game");
+        assert_eq!(second_line(None, None), "");
+
+        client.logged = true;
+        client.connection = ConnectionState::InGame;
+        assert_eq!(client_state(&client).words, "In game");
+        client.responding = Some(false);
+        assert_eq!(client_state(&client).words, "Not responding");
+        assert_eq!(
+            second_line(Some(&client), Some(PresenceKind::Offline)),
+            "Log: In game. Roblox: offline"
+        );
     }
 }

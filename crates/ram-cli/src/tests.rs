@@ -403,6 +403,7 @@ async fn a_session_stays_open_until_its_clients_close_or_ctrl_c() {
         cpu_percent: 0.0,
         window_title: None,
         is_tray: false,
+        responding: Some(true),
     };
     let next = u32::try_from(world.launched().len()).unwrap() + 1;
     let both = [running(next), running(next + 1)];
@@ -537,3 +538,17 @@ fn a_session_name_that_fits_two_is_ambiguous() {
 }
 
 mod lag;
+
+#[tokio::test(start_paused = true)]
+async fn the_status_counts_and_names_nobody() {
+    let world = World::new(None).await;
+    let text = world.run(&["status"], With::default()).await;
+    assert_eq!(text.code, 0, "{}", text.err);
+    assert!(text.out.contains("2 accounts, 2 ok"), "{}", text.out);
+    assert!(text.out.contains("app not running"), "{}", text.out);
+    assert!(!text.out.contains("fake_"), "{}", text.out);
+    let json = world.run(&["status", "--json"], With::default()).await;
+    let value: serde_json::Value = serde_json::from_str(&json.out).unwrap();
+    assert_eq!(value["accounts"], 2);
+    assert!(value["clients"].is_null());
+}

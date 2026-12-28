@@ -74,6 +74,7 @@ fn add_process(processes: &MockProcesses, number: u32) -> ProcessKey {
         cpu_percent: 3.0,
         window_title: Some("Roblox".into()),
         is_tray: false,
+        responding: Some(true),
     });
     key
 }

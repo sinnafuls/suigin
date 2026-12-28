@@ -274,6 +274,8 @@ pub struct ProcessSample {
     pub window_title: Option<String>,
     /// `--launch-to-tray` helper. Never close it: that breaks later launches.
     pub is_tray: bool,
+    /// Whether the window answers Windows. `None` when there is no window.
+    pub responding: Option<bool>,
 }
 
 /// OS access to client processes. Uses limited query rights only: it never
@@ -293,6 +295,8 @@ pub trait ProcessControl: Send + Sync {
     fn minimise(&self, process: ProcessKey) -> Result<(), WatchError>;
     /// Work areas of all monitors, primary first.
     fn monitors(&self) -> Result<Vec<WindowRect>, WatchError>;
+    /// Percentage of the PC's physical memory in use.
+    fn memory_load(&self) -> Result<u8, WatchError>;
 }
 
 /// What a client's log says so far.
@@ -304,4 +308,6 @@ pub struct LogState {
     pub universe: Option<UniverseId>,
     pub job: Option<JobId>,
     pub joined_at: Option<OffsetDateTime>,
+    /// A game was joined at some point, even if the client has left it since.
+    pub joined: bool,
 }

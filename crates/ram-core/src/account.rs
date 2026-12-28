@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::instance::{ProcessPriority, RelaunchPolicy, WindowRect};
+use crate::instance::{ProcessPriority, RelaunchPolicy, RestartOverride, WindowRect};
 use crate::secret::SecretString;
 
 macro_rules! number_id {
@@ -135,6 +135,7 @@ pub struct Account {
     pub state: AccountState,
     pub last_check: Option<SessionCheck>,
     pub relaunch: RelaunchPolicy,
+    pub restart: RestartOverride,
     pub fps_cap: Option<u16>,
     pub priority: ProcessPriority,
 }
@@ -163,6 +164,7 @@ impl Default for Account {
             state: AccountState::default(),
             last_check: None,
             relaunch: RelaunchPolicy::default(),
+            restart: RestartOverride::Global,
             fps_cap: None,
             priority: ProcessPriority::Normal,
         }

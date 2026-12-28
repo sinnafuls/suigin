@@ -59,9 +59,86 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
                 1..=100,
                 "",
             );
+            flag(
+                ui,
+                "Its window stops responding",
+                "For 30 seconds.",
+                &mut watch.close_not_responding,
+            );
+            let mut after = watch.close_unjoined_after.map(|d| d.as_secs());
+            optional(
+                ui,
+                (
+                    "It has not joined a game after",
+                    "Only clients started here, once their log is found.",
+                ),
+                &mut after,
+                180,
+                30..=3600,
+                " seconds",
+            );
+            watch.close_unjoined_after = after.map(Duration::from_secs);
+            optional(
+                ui,
+                (
+                    "The PC's memory is this full",
+                    "Closes the client that uses the most.",
+                ),
+                &mut watch.close_above_memory_load,
+                90,
+                50..=99,
+                " %",
+            );
+            setting_row(ui, "Wait between memory closes", "", |ui, label| {
+                ui.add_enabled_ui(watch.close_above_memory_load.is_some(), |ui| {
+                    seconds(ui, label, &mut watch.memory_cooldown, 10..=3600);
+                });
+            });
+        });
+    });
+    section(ui, "On a timer", |ui| {
+        ui.add_enabled_ui(watch.enabled, |ui| {
+            optional(
+                ui,
+                (
+                    "Restart each client every",
+                    "Joins the same game again. Accounts can differ.",
+                ),
+                &mut watch.restart_every_hours,
+                6,
+                1..=168,
+                " hours",
+            );
+            flag(
+                ui,
+                "Close clients after a time",
+                "They are not relaunched.",
+                &mut watch.timed_close,
+            );
+            ui.add_enabled_ui(watch.timed_close, |ui| {
+                setting_row(ui, "Close after", "", |ui, label| {
+                    let mut minutes = watch.timed_close_after.as_secs() / 60;
+                    let field = egui::DragValue::new(&mut minutes)
+                        .range(1..=6000)
+                        .suffix(" minutes");
+                    if ui.add(field).labelled_by(label).changed() {
+                        watch.timed_close_after = Duration::from_secs(minutes * 60);
+                    }
+                });
+                flag(
+                    ui,
+                    "Close all of them together",
+                    "Otherwise each after its own time.",
+                    &mut watch.timed_close_all,
+                );
+            });
         });
     });
     section(ui, "Other", |ui| {
+        let mut every = watch.minimise_every.map(|d| d.as_secs());
+        let title = "Minimise all clients every";
+        optional(ui, (title, ""), &mut every, 30, 2..=3000, " seconds");
+        watch.minimise_every = every.map(Duration::from_secs);
         flag(
             ui,
             "Ignore clients already running at start",

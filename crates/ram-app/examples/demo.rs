@@ -247,6 +247,7 @@ fn fake_process(processes: &MockProcesses, number: u32) -> ProcessKey {
             cpu_percent: (number * 3 % 17) as f32,
             window_title: Some("Roblox".into()),
             is_tray: false,
+            responding: Some(true),
         });
     }
     key

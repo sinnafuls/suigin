@@ -11,7 +11,7 @@ use crate::app::{App, PanelTab, Zone};
 use crate::browser;
 use crate::clipboard::SecretKind;
 use crate::dialog::Dialog;
-use crate::draft::{Draft, Values};
+use crate::draft::{Draft, RestartMode, Values};
 use crate::icons::Icon;
 use crate::theme::{self, Type};
 use crate::view::form_row;
@@ -632,8 +632,40 @@ impl Form<'_> {
             ui,
             "Attempts are forgotten after the reset time connected. No relaunches in the quiet hours.",
         );
+        let restart = &mut self.values.restart;
+        form_row(ui, "Restart", LABEL, |ui, _| {
+            let current = RESTARTS
+                .iter()
+                .find(|r| r.0 == *restart)
+                .map_or("", |r| r.1);
+            let width = Some(ui.available_width());
+            widgets::select(ui, "Timed restart", current, width, |ui| {
+                for (mode, name) in RESTARTS {
+                    if widgets::menu_item(ui, Item::new(name)).clicked() {
+                        *restart = mode;
+                    }
+                }
+            });
+        });
+        if *restart == RestartMode::Hours {
+            let hours = &mut self.values.restart_hours;
+            form_row(ui, "Every (h)", LABEL, |ui, label| {
+                let edit = one_line(hours, ("restart", id), false).hint_text("6");
+                widgets::field(ui, edit).labelled_by(label);
+            });
+        }
+        widgets::hint(
+            ui,
+            "Closes the client on time and joins the same game again, with or without relaunching.",
+        );
     }
 }
+
+const RESTARTS: [(RestartMode, &str); 3] = [
+    (RestartMode::Global, "As in settings"),
+    (RestartMode::Off, "Never"),
+    (RestartMode::Hours, "Every so often"),
+];
 
 const PRIORITIES: [(ProcessPriority, &str); 4] = [
     (ProcessPriority::Low, "Low"),

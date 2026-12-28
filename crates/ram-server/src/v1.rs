@@ -32,6 +32,7 @@ enum Route {
     Launch,
     Follow,
     Queue,
+    Status,
     Clients,
     Close,
     Sessions,
@@ -42,9 +43,12 @@ enum Route {
 impl Route {
     fn scope(&self) -> ApiScope {
         match self {
-            Self::Accounts | Self::Account(_) | Self::Clients | Self::Sessions | Self::Events => {
-                ApiScope::ReadAccounts
-            }
+            Self::Accounts
+            | Self::Account(_)
+            | Self::Status
+            | Self::Clients
+            | Self::Sessions
+            | Self::Events => ApiScope::ReadAccounts,
             Self::Edit(_) => ApiScope::EditAccounts,
             Self::Launch | Self::Follow | Self::Queue | Self::Close | Self::StartSession(_) => {
                 ApiScope::Launch
@@ -77,6 +81,7 @@ impl Route {
             ["v1", "launch"] => (post, Self::Launch),
             ["v1", "follow"] => (post, Self::Follow),
             ["v1", "queue"] => (post, Self::Queue),
+            ["v1", "status"] => (get, Self::Status),
             ["v1", "clients"] => (get, Self::Clients),
             ["v1", "clients", "close"] => (post, Self::Close),
             ["v1", "sessions"] => (get, Self::Sessions),
@@ -320,6 +325,7 @@ pub(crate) async fn run(
                 ok(&json!({ "queued": queued }))
             }
         },
+        Route::Status => Ok(reply::json(StatusCode::OK, &engine.status()?)),
         Route::Clients => ok(&json!({ "clients": engine.instances()? })),
         Route::Close => {
             let body: CloseBody = parse(&body)?;

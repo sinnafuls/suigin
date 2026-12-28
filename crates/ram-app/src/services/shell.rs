@@ -13,6 +13,8 @@ use super::hotkeys::Hotkey;
 pub(crate) struct Tray {
     pub sessions: Vec<(Uuid, String)>,
     pub running: usize,
+    /// Shown when the pointer rests on the icon.
+    pub status: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -308,10 +310,18 @@ mod win {
                 own
             }
         };
-        copy(&mut data.szTip, "Suigin");
+        copy(&mut data.szTip, &tooltip());
         if notify_icon(NIM_ADD, &data) {
             data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
             notify_icon(NIM_SETVERSION, &data);
+        }
+    }
+
+    fn tooltip() -> String {
+        let status = with(|state| state.tray.as_ref().map(|tray| tray.status.clone()));
+        match status.flatten() {
+            Some(status) => format!("Suigin: {status}"),
+            None => "Suigin".to_owned(),
         }
     }
 
@@ -332,6 +342,12 @@ mod win {
                 match (had, wanted) {
                     (Some(false), true) => add_tray_icon(window),
                     (Some(true), false) => remove_icon(window, TRAY),
+                    (Some(true), true) => {
+                        let mut data = icon_data(window, TRAY);
+                        data.uFlags = NIF_TIP | NIF_SHOWTIP;
+                        copy(&mut data.szTip, &tooltip());
+                        notify_icon(NIM_MODIFY, &data);
+                    }
                     _ => {}
                 }
             }

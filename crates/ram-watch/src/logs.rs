@@ -22,7 +22,7 @@ use crate::patterns::{self, Kind};
 const MAX_LINE: usize = 16 * 1024;
 const CHUNK: usize = 64 * 1024;
 /// The code of a disconnect the user asked for.
-pub(crate) const CLIENT_LEFT: u32 = 285;
+pub const CLIENT_LEFT: u32 = 285;
 
 /// A disconnect code in plain English, as RoALT reads them.
 pub fn disconnect_reason(code: u32) -> String {
@@ -77,6 +77,7 @@ impl Default for Parser {
                 universe: None,
                 job: None,
                 joined_at: None,
+                joined: false,
             },
             since: None,
             involuntary: false,
@@ -142,6 +143,7 @@ impl Parser {
             Kind::Joined => {
                 if self.state.connection == ConnectionState::Joining {
                     self.state.joined_at = at;
+                    self.state.joined = true;
                     self.set(ConnectionState::InGame, at);
                 }
             }

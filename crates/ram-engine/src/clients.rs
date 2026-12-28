@@ -76,12 +76,19 @@ async fn blocking<T: Send + 'static>(
         .map_err(|_| EngineError::TaskFailed)
 }
 
+type Seen = (Vec<ProcessSample>, Vec<LogSnapshot>, Option<u8>);
+
 fn look(
     processes: &dyn ProcessControl,
     logs: &Mutex<LogTracker>,
     known: &[ProcessKey],
-) -> Result<(Vec<ProcessSample>, Vec<LogSnapshot>), WatchError> {
+    want_load: bool,
+) -> Result<Seen, WatchError> {
     let samples = processes.list()?;
+    // Unread, no client is closed for it.
+    let load = want_load
+        .then(|| processes.memory_load())
+        .and_then(Result::ok);
     let running = samples.iter().map(|sample| sample.key);
     let oldest = running
         .chain(known.iter().copied())
@@ -91,7 +98,7 @@ fn look(
         Some(oldest) => lock(logs).poll(oldest)?,
         None => Vec::new(),
     };
-    Ok((samples, logs))
+    Ok((samples, logs, load))
 }
 
 impl Clients {
@@ -160,6 +167,8 @@ impl Clients {
 struct Start {
     /// A relaunch, not asked for by the user just now.
     automatic: bool,
+    /// Its client was closed for a timed restart.
+    restart: bool,
     /// Multi-instance was on.
     as_one_of_several: bool,
 }
@@ -207,7 +216,7 @@ impl Engine {
         let mut accepted = 0;
         for (account, goal) in ready {
             lock(&clients.watch).forget_failures(account);
-            accepted += usize::from(self.enqueue(clients, account, goal, false));
+            accepted += usize::from(self.enqueue(clients, account, goal, false, false));
         }
         Ok(accepted)
     }
@@ -230,10 +239,12 @@ impl Engine {
         account: AccountId,
         goal: Goal,
         automatic: bool,
+        restart: bool,
     ) -> bool {
         let engine = Arc::downgrade(self);
         let start = Start {
             automatic,
+            restart,
             // Unknown while locked, and then nothing starts.
             as_one_of_several: self.settings().is_ok_and(|s| multi_instance(&s.launch)),
         };
@@ -267,6 +278,9 @@ impl Engine {
         if let Err(error) = &result {
             if start.automatic && !matches!(error, LaunchError::Cancelled) {
                 lock(&clients.watch).relaunch_failed(account, self.clock.now());
+                if start.restart {
+                    self.restart_failed(account);
+                }
             }
             if matches!(error, LaunchError::Api(ApiError::SessionExpired)) {
                 self.emit(Event::Health {
@@ -277,6 +291,42 @@ impl Engine {
             self.note_launch_error(account, had.as_ref(), error).await;
         }
         result
+    }
+
+    async fn close_by_rule(&self, clients: &Clients, process: ProcessKey, said: String) -> bool {
+        match clients.close(process).await {
+            Ok(()) => {
+                self.emit(Event::Notice {
+                    severity: Severity::Info,
+                    message: said,
+                    next_step: None,
+                });
+                true
+            }
+            Err(error) => {
+                self.warn(Severity::Warning, &error);
+                false
+            }
+        }
+    }
+
+    /// With relaunching on, its limits take over. Without it nothing tries
+    /// again, so the user has to hear that the account is not running.
+    fn restart_failed(&self, account: AccountId) {
+        let retried = self
+            .store
+            .read(|data| store::find(data, account).is_some_and(|r| r.account.relaunch.enabled));
+        if retried.unwrap_or(false) {
+            return;
+        }
+        self.emit(Event::Notice {
+            severity: Severity::Warning,
+            message: format!(
+                "{} was closed for its timed restart and could not be started again.",
+                self.public_name(account)
+            ),
+            next_step: Some("Launch the account by hand.".to_owned()),
+        });
     }
 
     async fn note_launch_error(
@@ -560,6 +610,9 @@ impl Engine {
         let account = {
             let mut watch = lock(&clients.watch);
             let account = watch.account_of(process);
+            // In the same lock: a scan must not find a fault in a client the
+            // user is closing.
+            watch.expect_exit(process);
             if let Some(account) = account {
                 watch.forget_failures(account);
             }
@@ -738,11 +791,17 @@ impl Engine {
         let known = lock(&clients.watch).known();
         let (processes, logs) = (Arc::clone(&clients.processes), Arc::clone(&clients.logs));
         let asked = known.clone();
-        let (samples, logs) = blocking(move || look(&*processes, &logs, &asked)).await??;
+        let rules = self.settings()?.watch;
+        let want_load = rules.enabled && rules.close_above_memory_load.is_some();
+        let (samples, logs, memory_load) =
+            blocking(move || look(&*processes, &logs, &asked, want_load)).await??;
         let scan = Scan {
             known,
             samples,
             logs,
+            memory_load,
+            queue_paused: clients.queue.is_paused(),
+            queue_busy: clients.queue.stages().values().any(|s| !s.is_final()),
         };
         let (settings, accounts) = self.store.read(|data| {
             let watched = data.accounts.iter().map(|record| Watched {
@@ -750,6 +809,8 @@ impl Engine {
                 policy: record.account.relaunch.clone(),
                 tracker: record.account.browser_tracker_id,
                 held: record.account.state.blocks_relaunch(),
+                restart: record.account.restart,
+                name: crate::notify::shown_name(data, &record.account),
             });
             (data.settings.clone(), watched.collect::<Vec<_>>())
         })?;
@@ -757,13 +818,27 @@ impl Engine {
         for event in plan.events {
             self.emit(event);
         }
-        for process in plan.close {
-            if let Err(error) = clients.close(process).await {
-                self.warn(Severity::Warning, &error);
+        for (process, said) in plan.close {
+            self.close_by_rule(clients, process, said).await;
+        }
+        for (process, said, account, goal) in plan.restart {
+            let closed = self.close_by_rule(clients, process, said).await;
+            if lock(&clients.watch).take_restart(account) && closed {
+                self.enqueue(clients, account, goal, true, true);
             }
         }
         for (account, goal) in plan.relaunch {
-            self.enqueue(clients, account, goal, true);
+            self.enqueue(clients, account, goal, true, false);
+        }
+        if !plan.minimise.is_empty() {
+            let processes = Arc::clone(&clients.processes);
+            blocking(move || {
+                for process in plan.minimise {
+                    // One that has no window or has ended needs nothing.
+                    let _ = processes.minimise(process);
+                }
+            })
+            .await?;
         }
         self.place_windows(clients, plan.place).await?;
         self.remember_windows(clients, settings.watch, now.local)

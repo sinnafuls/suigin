@@ -159,6 +159,7 @@ impl ProcessControl for WindowsProcesses {
                 cpu_percent: percent,
                 window_title: window.map(|w| w.title()),
                 is_tray: is_tray(&process, window.is_some()),
+                responding: window.map(|w| !w.is_hung()),
             });
         }
         *previous = current;
@@ -226,6 +227,10 @@ impl ProcessControl for WindowsProcesses {
 
     fn monitors(&self) -> Result<Vec<WindowRect>, WatchError> {
         win::monitors().map_err(watch_error)
+    }
+
+    fn memory_load(&self) -> Result<u8, WatchError> {
+        win::memory_load().map_err(watch_error)
     }
 }
 
@@ -357,6 +362,19 @@ mod tests {
             Ok(()) | Err(WatchError::Os(_))
         ));
         wait_for(|| (stub.control.window_rect(key).unwrap() == target).then_some(()));
+    }
+
+    #[test]
+    fn a_window_that_takes_no_messages_is_not_responding() {
+        let mut stub = Stub::new("hung");
+        let key = stub.start(&["--hang"]);
+        wait_for(|| (stub.sample(key).responding == Some(false)).then_some(()));
+        let healthy = stub.start(&[]);
+        assert_eq!(stub.sample(healthy).responding, Some(true));
+        assert!(stub.control.memory_load().unwrap() <= 100);
+        // Asked in vain, then ended.
+        stub.control.close(key).unwrap();
+        assert!(matches!(stub.control.close(key), Err(WatchError::Gone)));
     }
 
     #[test]

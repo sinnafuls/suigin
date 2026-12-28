@@ -2,17 +2,20 @@
 //! Nothing here does I/O.
 
 use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
 use ram_core::clock::Now;
 use ram_core::instance::{
-    ConnectionState, InstanceSnapshot, ProcessKey, RelaunchPolicy, RelaunchStatus, WindowRect,
+    ConnectionState, InstanceSnapshot, ProcessKey, RelaunchPolicy, RelaunchStatus, RestartOverride,
+    WindowRect,
 };
 use ram_core::settings::Settings;
 use ram_core::traits::ProcessSample;
 use ram_core::{AccountId, BrowserTrackerId, Event, JoinTarget, Severity};
-use ram_watch::logs::{LogSnapshot, exit_state, match_logs};
+use ram_watch::ages::Ages;
+use ram_watch::logs::{CLIENT_LEFT, LogSnapshot, exit_state, match_logs};
 use ram_watch::relaunch::{Decision, RelaunchTracker};
-use ram_watch::rules::{self, Observed, START_GRACE};
+use ram_watch::rules::{self, CloseReason, Observed, Pc, START_GRACE};
 use time::OffsetDateTime;
 
 use crate::clients::multi_instance;
@@ -32,6 +35,11 @@ pub(crate) struct Scan {
     pub known: Vec<ProcessKey>,
     pub samples: Vec<ProcessSample>,
     pub logs: Vec<LogSnapshot>,
+    /// Percentage of the PC's memory in use, when a rule asks for it.
+    pub memory_load: Option<u8>,
+    pub queue_paused: bool,
+    /// A launch is waiting or under way.
+    pub queue_busy: bool,
 }
 
 /// What the vault says about an account.
@@ -42,13 +50,20 @@ pub(crate) struct Watched {
     pub held: bool,
     /// Of its last launch, so clients are recognised after a restart.
     pub tracker: Option<BrowserTrackerId>,
+    pub restart: RestartOverride,
+    /// As notices may show it.
+    pub name: String,
 }
 
 #[derive(Default)]
 pub(crate) struct Plan {
     pub events: Vec<Event>,
-    pub close: Vec<ProcessKey>,
+    /// Each with what to say once it is closed.
+    pub close: Vec<(ProcessKey, String)>,
     pub relaunch: Vec<(AccountId, Goal)>,
+    /// Closed first, and started again only if that worked.
+    pub restart: Vec<(ProcessKey, String, AccountId, Goal)>,
+    pub minimise: Vec<ProcessKey>,
     pub place: Vec<(ProcessKey, WindowRect)>,
 }
 
@@ -74,6 +89,30 @@ pub(crate) struct Watch {
     relaunch: RelaunchTracker,
     /// Accounts with a lost client, as last announced.
     waiting: HashMap<AccountId, RelaunchStatus>,
+    ages: Ages,
+    /// Clients launched by this run of the app.
+    started_here: HashSet<BrowserTrackerId>,
+    /// When all clients were last closed or minimised together, or the timer
+    /// for it was switched on. On the clock of `ages`.
+    closed_all: Option<Duration>,
+    minimised: Option<Duration>,
+    memory_closed: Option<Duration>,
+    /// Timed restarts whose client is being closed.
+    restarting: HashSet<AccountId>,
+}
+
+/// Whether `every` has passed since `last`, which then moves on. Switching the
+/// timer on starts it, and `None` switches it off.
+fn due(last: &mut Option<Duration>, every: Option<Duration>, now: Duration) -> bool {
+    let Some(every) = every else {
+        *last = None;
+        return false;
+    };
+    let due = now - *last.get_or_insert(now) >= every;
+    if due {
+        *last = Some(now);
+    }
+    due
 }
 
 impl Watch {
@@ -88,6 +127,12 @@ impl Watch {
             closing: HashSet::new(),
             relaunch: RelaunchTracker::new(),
             waiting: HashMap::new(),
+            ages: Ages::default(),
+            started_here: HashSet::new(),
+            closed_all: None,
+            minimised: None,
+            memory_closed: None,
+            restarting: HashSet::new(),
         }
     }
 
@@ -131,7 +176,14 @@ impl Watch {
 
     /// The user launched or closed the account by hand: old failures are void.
     pub fn forget_failures(&mut self, account: AccountId) {
+        self.restarting.remove(&account);
         self.relaunch.forget(account);
+    }
+
+    /// Whether the restart is still wanted: the user did not close or launch
+    /// the account while its client was closing.
+    pub fn take_restart(&mut self, account: AccountId) -> bool {
+        self.restarting.remove(&account)
     }
 
     pub fn relaunches(&self) -> &HashMap<AccountId, RelaunchStatus> {
@@ -155,6 +207,7 @@ impl Watch {
         window: Option<WindowRect>,
     ) {
         self.launches.insert(tracker, account);
+        self.started_here.insert(tracker);
         self.goals.insert(account, goal);
         if let Some(window) = window {
             self.placing.insert(tracker, window);
@@ -233,12 +286,13 @@ impl Watch {
         let mut trackers: HashMap<_, _> = scan.samples.iter().map(|s| (s.key, None)).collect();
         trackers.extend(self.clients.iter().map(|(key, c)| (*key, c.tracker)));
         let processes: Vec<_> = trackers.into_iter().collect();
+        self.ages.tick(now.steady, settings.watch.scan_interval);
         let matched = match_logs(&processes, &scan.logs);
         let log_of = |key: ProcessKey| matched.get(&key).map(|&index| &scan.logs[index]);
 
         self.ended(scan, &policies, log_of, now, &mut plan);
         self.running(scan, &policies, log_of, now, &mut plan);
-        self.enforce(scan, settings, &policies, log_of, now, &mut plan);
+        self.enforce(scan, settings, accounts, log_of, now, &mut plan);
         self.decide(settings, accounts, now, &mut plan);
         self.place(scan, now.local, &mut plan);
         plan
@@ -279,6 +333,7 @@ impl Watch {
                 continue;
             };
             self.positions.remove(&key);
+            self.ages.forget(key);
             let expected = self.closing.remove(&key);
             // Roblox can hand a launch to its tray process and end ours.
             let handed_over = client.tracker.is_some()
@@ -340,7 +395,10 @@ impl Watch {
             client.tray = sample.is_tray;
 
             let connection = log.map_or(ConnectionState::Starting, |log| log.connection.clone());
+            let closing = self.closing.contains(&key);
             let last_error = match &connection {
+                // Why it is being closed stays.
+                _ if closing => client.last.as_ref().and_then(|l| l.last_error.clone()),
                 ConnectionState::Disconnected { reason, .. } => Some(reason.clone()),
                 ConnectionState::InGame => None,
                 _ => client.last.as_ref().and_then(|l| l.last_error.clone()),
@@ -356,6 +414,8 @@ impl Watch {
                 memory_bytes: sample.memory_bytes,
                 cpu_percent: sample.cpu_percent,
                 last_error,
+                responding: sample.responding,
+                logged: log.is_some(),
             };
             if let Some(account) = client.account
                 && let Some(policy) = policies.get(&account)
@@ -375,35 +435,124 @@ impl Watch {
         &mut self,
         scan: &'a Scan,
         settings: &Settings,
-        policies: &HashMap<AccountId, &RelaunchPolicy>,
+        accounts: &[Watched],
         log_of: impl Fn(ProcessKey) -> Option<&'a LogSnapshot>,
         now: Now,
         plan: &mut Plan,
     ) {
-        let observed: Vec<_> = scan
-            .samples
-            .iter()
-            .filter(|sample| !self.closing.contains(&sample.key))
-            .map(|sample| Observed {
-                sample,
-                connection: log_of(sample.key).map(|log| &log.state.connection),
-                since: log_of(sample.key).and_then(|log| log.since),
-            })
-            .collect();
-        for close in rules::evaluate(&settings.watch, &observed, self.since, now.local) {
-            let account = self.account_of(close.process);
-            if let Some(account) = account
-                && let Some(policy) = policies.get(&account)
-            {
-                self.relaunch
-                    .closed_by_rule(account, close.process, close.reason, policy, now);
+        let watch = &settings.watch;
+        let accounts: HashMap<_, _> = accounts.iter().map(|a| (a.id, a)).collect();
+        let mut observed = Vec::new();
+        for sample in &scan.samples {
+            let (age, hung) = self.ages.see(sample.key, sample.responding);
+            if self.closing.contains(&sample.key) {
+                continue;
             }
-            plan.events.push(Event::Notice {
-                severity: Severity::Info,
-                message: format!("A client was closed. {}.", close.reason),
-                next_step: None,
+            let log = log_of(sample.key);
+            let client = self.clients.get(&sample.key);
+            let account = client.and_then(|c| c.account);
+            // Only its own log, by tracker ID, can say that it never joined.
+            let unjoined = client
+                .and_then(|c| c.tracker)
+                .filter(|tracker| self.started_here.contains(tracker))
+                .zip(log)
+                .is_some_and(|(tracker, log)| {
+                    let left = matches!(
+                        log.state.connection,
+                        ConnectionState::Exited { .. }
+                            | ConnectionState::Disconnected {
+                                code: Some(CLIENT_LEFT),
+                                ..
+                            }
+                    );
+                    log.state.tracker == Some(tracker) && !log.state.joined && !left
+                });
+            let restart_hours = account.and_then(|id| {
+                let known = accounts.get(&id)?;
+                let hours = known.restart.hours(watch.restart_every_hours)?;
+                let quiet = known.policy.quiet_hours;
+                let start_now = !scan.queue_paused
+                    && !scan.queue_busy
+                    && !known.held
+                    && !quiet.is_some_and(|quiet| quiet.contains(now.local.time()))
+                    && (multi_instance(&settings.launch) || !self.others_run(id))
+                    && self.goal_of(id).is_some();
+                start_now.then_some(hours)
             });
-            plan.close.push(close.process);
+            observed.push(Observed {
+                sample,
+                connection: log.map(|log| &log.state.connection),
+                since: log.and_then(|log| log.since),
+                tracked: account.is_some(),
+                age,
+                hung,
+                unjoined,
+                restart_hours,
+            });
+        }
+
+        let awake = self.ages.now();
+        let together = watch.enabled && watch.timed_close && watch.timed_close_all;
+        let close_all = due(
+            &mut self.closed_all,
+            together.then_some(watch.timed_close_after),
+            awake,
+        );
+        let ready = self
+            .memory_closed
+            .is_none_or(|at| awake - at >= watch.memory_cooldown);
+        let pc = Pc {
+            memory_load: scan.memory_load.filter(|_| ready),
+            close_all,
+        };
+        let closes = rules::evaluate(watch, &observed, self.since, now.local, &pc);
+        if due(&mut self.minimised, watch.minimise_every, awake) {
+            let windows = scan.samples.iter().filter(|s| {
+                !s.is_tray && s.window_title.is_some() && closes.iter().all(|c| c.process != s.key)
+            });
+            plan.minimise = windows.map(|s| s.key).collect();
+        }
+
+        for close in closes {
+            let account = self.account_of(close.process);
+            let known = account.and_then(|id| accounts.get(&id));
+            if let Some(known) = known {
+                self.relaunch.closed_by_rule(
+                    known.id,
+                    close.process,
+                    close.reason,
+                    &known.policy,
+                    now,
+                );
+            }
+            let reason = close.reason.to_string();
+            if let Some(client) = self.clients.get_mut(&close.process)
+                && let Some(last) = &mut client.last
+            {
+                last.last_error = Some(reason.clone());
+                plan.events.push(Event::Instance {
+                    instance: last.clone(),
+                });
+            }
+            let whose = known.map_or_else(
+                || "A client".to_owned(),
+                |known| format!("{}'s client", known.name),
+            );
+            let said = format!("{whose} was closed. {reason}.");
+            if matches!(close.reason, CloseReason::MemoryLoad { .. }) {
+                self.memory_closed = Some(awake);
+            }
+            let restart = matches!(close.reason, CloseReason::TimedRestart { .. });
+            match account
+                .filter(|_| restart)
+                .and_then(|id| Some((id, self.goal_of(id)?)))
+            {
+                Some((id, goal)) => {
+                    self.restarting.insert(id);
+                    plan.restart.push((close.process, said, id, goal));
+                }
+                None => plan.close.push((close.process, said)),
+            }
         }
     }
 

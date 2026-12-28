@@ -4,12 +4,17 @@
 
 ```
 suigin list
+suigin status
 suigin launch <account> --place <id> [--job <server id>]
 suigin launch <account> --place <id> --private-server <link>
 suigin launch <account> --follow <username or user ID>
 suigin session list
 suigin session start <name>
 ```
+
+`status` prints counts and the version, never names: accounts, ok, expired,
+moderated, needing a security check. With Suigin open it adds the clients running
+and the uptime.
 
 `<account>` is an alias, username or user ID, ignoring case. A name that fits two
 accounts is an error that lists them.
@@ -25,7 +30,8 @@ your shell may keep it in its history.
 Only one program can have the account file open. While Suigin has it, `suigin`
 uses the app's [local API](local-api.md):
 
-1. In Suigin, open Settings, Local API. Turn it on, allow "List accounts" (and
+1. In Suigin, open Settings, Local API. Turn it on, allow "List accounts" (which
+   `status` needs too, and
    "Start games" to launch), and make a token.
 2. Set `SUIGIN_API_TOKEN` to the token. Set `SUIGIN_API_PORT` if the port is not
    7963.
@@ -61,6 +67,7 @@ One object on standard output. Fields are only added, never renamed.
 | Command | Output |
 |---|---|
 | `list` | `{"accounts": [Account]}`, as in the local API |
+| `status` | `Status`, as in the local API |
 | `session list` | `{"sessions": [{"id", "name", "entries": [{"account", "target"}]}]}` |
 | `launch` | `{"launches": [{"account", "status", "message"?, "next_step"?}]}` |
 | `session start` | the same, with `"session": <id>` |

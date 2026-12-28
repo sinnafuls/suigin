@@ -14,6 +14,7 @@ pub mod roblox;
 pub mod secret;
 pub mod settings;
 pub mod state;
+pub mod status;
 pub mod traits;
 
 pub use account::{
@@ -26,3 +27,4 @@ pub use error::{
 pub use event::{Event, LaunchStage, SessionHealth, Severity};
 pub use secret::{RedactedBody, Secret, SecretString};
 pub use state::{AccountState, Proof, SessionCheck, StateKind};
+pub use status::StatusCounts;

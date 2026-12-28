@@ -1,5 +1,6 @@
 //! Client discovery, log parsing, windows and relaunch rules.
 
+pub mod ages;
 pub mod layout;
 pub mod logs;
 mod patterns;

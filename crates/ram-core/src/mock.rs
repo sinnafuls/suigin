@@ -523,6 +523,8 @@ pub struct MockProcesses {
     pub running: Mutex<Vec<ProcessSample>>,
     pub windows: Mutex<HashMap<ProcessKey, WindowRect>>,
     pub closed: Mutex<Vec<ProcessKey>>,
+    pub minimised: Mutex<Vec<ProcessKey>>,
+    pub memory_load: Mutex<u8>,
 }
 
 impl MockProcesses {
@@ -564,7 +566,12 @@ impl ProcessControl for MockProcesses {
         self.require(process)
     }
     fn minimise(&self, process: ProcessKey) -> Result<(), WatchError> {
-        self.require(process)
+        self.require(process)?;
+        lock(&self.minimised).push(process);
+        Ok(())
+    }
+    fn memory_load(&self) -> Result<u8, WatchError> {
+        Ok(*lock(&self.memory_load))
     }
     fn monitors(&self) -> Result<Vec<WindowRect>, WatchError> {
         Ok(vec![WindowRect {

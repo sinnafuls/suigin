@@ -256,6 +256,7 @@ fn routes(rig: &Rig) -> Vec<(&'static str, String, String, Option<ApiScope>, u16
         all.push((method, path, body.to_owned(), scope, status));
     };
     add("GET", "/v1/accounts".into(), "", Some(Read), 200);
+    add("GET", "/v1/status".into(), "", Some(Read), 200);
     add("GET", format!("/v1/accounts/{id}"), "", Some(Read), 200);
     let edit = r#"{"alias":"New","fields":{"a":"b","note":null}}"#;
     add("PATCH", format!("/v1/accounts/{id}"), edit, Some(Edit), 200);
