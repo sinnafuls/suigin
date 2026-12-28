@@ -15,6 +15,7 @@ mod launch_link;
 mod paste;
 mod pictures;
 mod quick_login;
+mod report;
 #[cfg(test)]
 mod screen_tests;
 mod services;
@@ -34,6 +35,7 @@ use tokio::runtime::Handle;
 
 use crate::app::{App, Platform};
 
+pub use crate::report::Recent;
 pub use crate::services::Host;
 pub use crate::services::instance::{Instance, claim};
 
@@ -105,6 +107,8 @@ pub enum Scene {
     Watcher,
     Notifications,
     About,
+    WindowSettings,
+    ErrorReport,
     Palette,
     Browser,
     CopyCookie,

@@ -49,10 +49,16 @@ mod win {
     #![allow(unsafe_code)]
 
     use std::cell::RefCell;
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+    use std::path::{Path, PathBuf};
     use std::sync::mpsc::{Receiver, Sender, channel};
 
-    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    };
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey,
     };
@@ -63,7 +69,7 @@ mod win {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AllowSetForegroundWindow, AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
-        DestroyMenu, DispatchMessageW, FindWindowW, GetMessageW, GetWindowThreadProcessId,
+        DestroyMenu, DispatchMessageW, FindWindowExW, GetMessageW, GetWindowThreadProcessId,
         IDI_APPLICATION, KillTimer, LoadIconW, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG,
         PostMessageW, RegisterClassW, RegisterWindowMessageW, SW_SHOWNORMAL, SendMessageW,
         SetForegroundWindow, SetTimer, TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD,
@@ -211,20 +217,73 @@ mod win {
 
     /// Asks the copy that is already running to show its window.
     pub(crate) fn show_running() -> bool {
-        let (class, message) = (wide(CLASS), wide(SHOW_MESSAGE));
-        // SAFETY: the strings end in NUL, the pointer to `process` is a live
-        // local, and the messages carry no pointers.
-        unsafe {
-            let window = FindWindowW(class.as_ptr(), std::ptr::null());
+        std::env::current_exe().is_ok_and(|exe| show_running_as(CLASS, &exe))
+    }
+
+    /// Any program can make a window of our class, so only one whose process
+    /// runs `ours` is believed, and given the foreground.
+    fn show_running_as(class: &str, ours: &Path) -> bool {
+        let (class, message) = (wide(class), wide(SHOW_MESSAGE));
+        let mut window = std::ptr::null_mut();
+        loop {
+            // SAFETY: the class name ends in NUL; no parent and no title.
+            window = unsafe {
+                FindWindowExW(
+                    std::ptr::null_mut(),
+                    window,
+                    class.as_ptr(),
+                    std::ptr::null(),
+                )
+            };
             if window.is_null() {
                 return false;
             }
             let mut process = 0;
-            GetWindowThreadProcessId(window, &mut process);
-            // Without this the other copy may only flash in the taskbar.
-            AllowSetForegroundWindow(process);
-            PostMessageW(window, RegisterWindowMessageW(message.as_ptr()), 0, 0) != 0
+            // SAFETY: the pointer to `process` is a live local.
+            unsafe { GetWindowThreadProcessId(window, &mut process) };
+            if !image(process).is_some_and(|exe| same_program(&exe, ours)) {
+                continue;
+            }
+            // SAFETY: the messages carry no pointers.
+            unsafe {
+                // Without this the other copy may only flash in the taskbar.
+                AllowSetForegroundWindow(process);
+                return PostMessageW(window, RegisterWindowMessageW(message.as_ptr()), 0, 0) != 0;
+            }
         }
+    }
+
+    /// The program a process runs, asked with limited query rights.
+    fn image(process: u32) -> Option<PathBuf> {
+        // SAFETY: a failed open returns null, which is checked.
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process) };
+        if handle.is_null() {
+            return None;
+        }
+        let mut path = vec![0u16; 32_768];
+        let mut length = path.len() as u32;
+        // SAFETY: `length` is the room in `path`; the handle is open, and closed
+        // once, after its last use.
+        let found = unsafe {
+            let found = QueryFullProcessImageNameW(handle, 0, path.as_mut_ptr(), &mut length) != 0;
+            CloseHandle(handle);
+            found
+        };
+        found.then(|| OsString::from_wide(&path[..length as usize]).into())
+    }
+
+    /// The same file. An update renames the running program to `<name>.ram-old`
+    /// and puts the new one in its place, so those two count as one. A copy
+    /// elsewhere does not: it starts, and the account file's lock refuses it
+    /// while the first one holds it.
+    fn same_program(theirs: &Path, ours: &Path) -> bool {
+        let plain = |path: &Path| {
+            let full = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+            let text = full.to_string_lossy().to_lowercase();
+            let text = text.strip_prefix(r"\\?\").unwrap_or(&text);
+            text.strip_suffix(".ram-old").unwrap_or(text).to_owned()
+        };
+        plain(theirs) == plain(ours)
     }
 
     fn run(class: &str, commands: Receiver<Command>, ready: &Sender<isize>) {
@@ -555,6 +614,29 @@ mod win {
         use windows_sys::Win32::UI::WindowsAndMessaging::IsWindow;
 
         use super::*;
+
+        #[test]
+        fn only_a_window_of_this_program_is_believed() {
+            let Some(shell) = Windows::start_as("SuiginShellOwner") else {
+                unreachable!("Windows gave no window");
+            };
+            let ours = std::env::current_exe().unwrap();
+            assert!(show_running_as("SuiginShellOwner", &ours));
+            // As if another program owned it.
+            let other = ours.with_file_name("suigin-app.exe");
+            assert!(!show_running_as("SuiginShellOwner", &other));
+            assert!(!show_running_as("SuiginShellNobody", &ours));
+            shell.shutdown();
+        }
+
+        #[test]
+        fn an_updated_program_is_still_the_same_one() {
+            let at = |path: &str| same_program(Path::new(path), Path::new(r"C:\Fake\Suigin.exe"));
+            assert!(at(r"c:\fake\suigin.exe"));
+            assert!(at(r"C:\Fake\Suigin.exe.ram-old"));
+            assert!(!at(r"C:\Elsewhere\Suigin.exe"));
+            assert!(!at(r"C:\Fake\Suigin2.exe"));
+        }
 
         #[test]
         fn long_text_is_cut_and_ends_in_nul() {

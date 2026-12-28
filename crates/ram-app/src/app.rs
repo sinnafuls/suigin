@@ -123,6 +123,7 @@ pub(crate) enum Tab {
     Launching,
     MultiInstance,
     Watcher,
+    Windows,
     Notifications,
     LocalApi,
     Themes,
@@ -132,11 +133,12 @@ pub(crate) enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [(Self, &'static str); 10] = [
+    pub const ALL: [(Self, &'static str); 11] = [
         (Self::General, "General"),
         (Self::Launching, "Launching"),
         (Self::MultiInstance, "Multi-instance"),
         (Self::Watcher, "Watcher"),
+        (Self::Windows, "Windows"),
         (Self::Notifications, "Notifications"),
         (Self::LocalApi, "Local API"),
         (Self::Themes, "Themes"),
@@ -1489,6 +1491,11 @@ impl App {
             Scene::Watcher => self.open_settings(Tab::Watcher),
             Scene::Notifications => self.open_settings(Tab::Notifications),
             Scene::About => self.open_settings(Tab::About),
+            Scene::WindowSettings => self.open_settings(Tab::Windows),
+            Scene::ErrorReport => {
+                self.open_settings(Tab::About);
+                self.open_error_report();
+            }
             Scene::Palette => self.open_palette(),
             Scene::Schedules => self.open_page(Page::Schedules),
             Scene::RemoveFinished => {

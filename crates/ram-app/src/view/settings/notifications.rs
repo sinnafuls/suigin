@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, Key, Ui};
 
-use super::{error, flag};
+use super::{error, flag, optional};
 use crate::app::App;
 use crate::view::forget;
 use crate::widgets::{self, Button, section, setting_row, switch};
@@ -14,6 +14,7 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
         flag(ui, "A sign-in expires", "", &mut how.on_session_expired);
     });
     let saved = app.services.page.has_webhook;
+    let every = &mut app.editing.system.status_every;
     let mut test = false;
     let mut remove = false;
     let mut test_saved = false;
@@ -44,6 +45,19 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
         ui,
         "Account names are left out while usernames are hidden, unless the account has an alias.",
     );
+    section(ui, "Status post", |ui| {
+        ui.add_enabled_ui(saved, |ui| {
+            let about = "CPU, memory and counts, without names. Only when something changed.";
+            optional(
+                ui,
+                ("Post a status to Discord", about),
+                every,
+                30,
+                1..=1440,
+                " minutes apart",
+            );
+        });
+    });
     section(ui, "Discord webhook", |ui| {
         egui::Frame::new().inner_margin(12).show(ui, |ui| {
             webhook(app, ui, saved);

@@ -13,9 +13,17 @@ workspace = true
 [dependencies]
 ram-core.workspace = true
 regex = "1.11"
+tracing.workspace = true
 time.workspace = true
 uuid.workspace = true
 zeroize.workspace = true
+# The audio mixer is COM; already in the tree through eframe and WebView2.
+windows = { version = "0.62", features = [
+    "Win32_Media_Audio",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+] }
 windows-sys = { version = "0.61", features = [
     "Wdk_System_Threading",
     "Win32_Foundation",

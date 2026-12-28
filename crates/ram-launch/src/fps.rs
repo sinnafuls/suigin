@@ -1,12 +1,13 @@
 //! The frame-rate cap: `FramerateCap` in `GlobalBasicSettings_13.xml`.
 //!
 //! All clients share the file, so the user's value is changed for one launch
-//! and put back. A journal in our own folder records that value until then. It
-//! is held open while the change is live, so a journal nobody holds was left by
-//! a crash.
+//! and put back. Roblox writes the file again when it closes, so a client that
+//! ran with a cap can write it back later. A journal in our own folder records
+//! the user's value and the caps written until no client runs. It is held open
+//! while a launch reads the file.
 
 use std::fs::{File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::ops::Range;
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -17,8 +18,7 @@ use crate::files::write_atomic;
 
 const NAME: &[u8] = b"name=\"FramerateCap\"";
 const LONGEST_VALUE: usize = 64;
-/// `previous=`, a value and the newline.
-const LONGEST_JOURNAL: u64 = LONGEST_VALUE as u64 + 10;
+const LONGEST_JOURNAL: u64 = 4096;
 
 #[derive(Clone)]
 pub(crate) struct Paths {
@@ -83,7 +83,56 @@ fn with_cap(xml: &[u8], value: &str) -> io::Result<(Vec<u8>, Option<String>)> {
     Ok((out, None))
 }
 
-fn put_back(settings: &Path, previous: Option<&str>) -> io::Result<()> {
+/// The user's value and every cap written since it was theirs.
+#[derive(Default)]
+struct Journal {
+    /// `None` when there was no element.
+    previous: Option<String>,
+    /// Empty in a journal of an earlier version, which is restored whatever
+    /// the file says.
+    caps: Vec<u16>,
+}
+
+impl Journal {
+    fn text(&self) -> String {
+        let mut text = match &self.previous {
+            Some(value) => format!("previous={value}\n"),
+            None => "absent\n".to_owned(),
+        };
+        for cap in &self.caps {
+            text.push_str(&format!("cap={cap}\n"));
+        }
+        text
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        // A line without its newline was cut off before the settings were
+        // touched.
+        let mut lines = text.strip_suffix('\n')?.split('\n');
+        let previous = match lines.next()? {
+            "absent" => None,
+            line => Some(line.strip_prefix("previous=").filter(|v| is_number(v))?),
+        };
+        let caps = lines
+            .map(|line| line.strip_prefix("cap=")?.parse().ok())
+            .collect::<Option<_>>()?;
+        Some(Self {
+            previous: previous.map(str::to_owned),
+            caps,
+        })
+    }
+
+    /// Whether `value` is one we wrote rather than the user's.
+    fn wrote(&self, value: &str) -> bool {
+        value
+            .trim()
+            .parse()
+            .is_ok_and(|value: u16| self.caps.contains(&value))
+    }
+}
+
+/// Puts the user's value back, unless the file holds one that is not ours.
+fn put_back(settings: &Path, journal: &Journal) -> io::Result<()> {
     let xml = match std::fs::read(settings) {
         Ok(xml) => xml,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -92,52 +141,117 @@ fn put_back(settings: &Path, previous: Option<&str>) -> io::Result<()> {
     let Some(range) = value_range(&xml) else {
         return Ok(());
     };
+    let current = std::str::from_utf8(&xml[range.clone()]).unwrap_or_default();
+    if !journal.caps.is_empty() && !journal.wrote(current) {
+        return Ok(());
+    }
     let mut out = xml.clone();
-    match previous {
+    match &journal.previous {
         Some(previous) => {
             out.splice(range, previous.bytes());
         }
         None => {
-            let added = element(std::str::from_utf8(&xml[range]).unwrap_or_default());
+            let added = element(current);
             if let Some(at) = find(&xml, added.as_bytes()) {
                 out.drain(at..at + added.len());
             }
         }
     }
+    if out == xml {
+        return Ok(());
+    }
     write_atomic(settings, &out)
 }
 
-/// A live change. Dropping it restores the user's value.
+fn current_value(settings: &Path) -> io::Result<Option<String>> {
+    let xml = match std::fs::read(settings) {
+        Ok(xml) => xml,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    Ok(value_range(&xml)
+        .and_then(|range| std::str::from_utf8(&xml[range]).ok())
+        .filter(|value| is_number(value))
+        .map(str::to_owned))
+}
+
+enum Found {
+    Nothing,
+    /// A launch of ours is reading the file.
+    Live,
+    Left(Journal),
+}
+
+/// Drops a journal that `apply` did not write.
+fn read_journal(paths: &Paths) -> io::Result<Found> {
+    const SHARING_VIOLATION: i32 = 32;
+    let mut file = match OpenOptions::new()
+        .read(true)
+        .write(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(&paths.journal)
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Found::Nothing),
+        Err(error) if error.raw_os_error() == Some(SHARING_VIOLATION) => return Ok(Found::Live),
+        Err(error) => return Err(error),
+    };
+    let mut bytes = Vec::new();
+    Read::by_ref(&mut file)
+        .take(LONGEST_JOURNAL + 1)
+        .read_to_end(&mut bytes)?;
+    drop(file);
+    let text = std::str::from_utf8(&bytes)
+        .ok()
+        .filter(|_| bytes.len() as u64 <= LONGEST_JOURNAL);
+    if let Some(journal) = text.and_then(Journal::parse) {
+        return Ok(Found::Left(journal));
+    }
+    if text.is_none_or(|text| text.ends_with('\n')) {
+        tracing::warn!("an unreadable frame-rate journal was dropped");
+    }
+    std::fs::remove_file(&paths.journal)?;
+    Ok(Found::Nothing)
+}
+
+/// A live change. Dropping it restores the user's value and leaves the journal
+/// for [`finish`].
 pub(crate) struct AppliedCap {
     paths: Paths,
-    previous: Option<String>,
-    journal: Option<File>,
+    journal: Journal,
+    held: Option<File>,
 }
 
 impl AppliedCap {
     pub(crate) fn apply(paths: &Paths, cap: u16) -> io::Result<Self> {
-        recover(paths)?;
+        let pending = match read_journal(paths)? {
+            Found::Nothing => Journal::default(),
+            // Fails while another process of ours has a change live.
+            Found::Live => return Err(io::ErrorKind::ResourceBusy.into()),
+            Found::Left(journal) => {
+                put_back(&paths.settings, &journal)?;
+                journal
+            }
+        };
         let xml = std::fs::read(&paths.settings)?;
         let (changed, previous) = with_cap(&xml, &cap.to_string())?;
+        let mut caps = pending.caps;
+        if !caps.contains(&cap) {
+            caps.push(cap);
+        }
+        let journal = Journal { previous, caps };
         if let Some(folder) = paths.journal.parent() {
             std::fs::create_dir_all(folder)?;
         }
-        // Fails while another process of ours has a change live.
-        let mut journal = OpenOptions::new()
+        write_atomic(&paths.journal, journal.text().as_bytes())?;
+        let held = OpenOptions::new()
             .write(true)
-            .create_new(true)
             .share_mode(FILE_SHARE_READ)
             .open(&paths.journal)?;
-        let line = match &previous {
-            Some(value) => format!("previous={value}\n"),
-            None => "absent\n".to_owned(),
-        };
-        journal.write_all(line.as_bytes())?;
-        journal.sync_all()?;
         let applied = Self {
             paths: paths.clone(),
-            previous,
-            journal: Some(journal),
+            journal,
+            held: Some(held),
         };
         write_atomic(&paths.settings, &changed)?;
         Ok(applied)
@@ -146,53 +260,53 @@ impl AppliedCap {
 
 impl Drop for AppliedCap {
     fn drop(&mut self) {
-        let Some(journal) = self.journal.take() else {
+        let Some(held) = self.held.take() else {
             return;
         };
-        let restored = put_back(&self.paths.settings, self.previous.as_deref());
-        drop(journal);
-        // The journal stays after a failure, for the next launch or start.
-        match restored.and_then(|()| std::fs::remove_file(&self.paths.journal)) {
-            Ok(()) => {}
-            Err(error) => tracing::warn!(%error, "the frame-rate cap was not restored"),
+        // The journal stays, so a failure is tried again.
+        if let Err(error) = put_back(&self.paths.settings, &self.journal) {
+            tracing::warn!(%error, "the frame-rate cap was not restored");
         }
+        drop(held);
     }
 }
 
-/// Undoes a change left by a crash. Does nothing while its owner is alive.
+/// Restores a cap that a crash left, or that a client wrote back. Does nothing
+/// while a launch is reading the file.
 pub(crate) fn recover(paths: &Paths) -> io::Result<()> {
-    const SHARING_VIOLATION: i32 = 32;
-    let mut journal = match OpenOptions::new()
-        .read(true)
-        .write(true)
-        .share_mode(FILE_SHARE_READ)
-        .open(&paths.journal)
-    {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) if error.raw_os_error() == Some(SHARING_VIOLATION) => return Ok(()),
-        Err(error) => return Err(error),
-    };
-    let mut bytes = Vec::new();
-    Read::by_ref(&mut journal)
-        .take(LONGEST_JOURNAL + 1)
-        .read_to_end(&mut bytes)?;
-    let line = std::str::from_utf8(&bytes)
-        .ok()
-        .filter(|_| bytes.len() as u64 <= LONGEST_JOURNAL);
-    // A line without its newline was cut off before the settings were touched.
-    // Anything else that `apply` did not write is dropped the same way.
-    match line.and_then(|line| line.strip_suffix('\n')) {
-        Some("absent") => put_back(&paths.settings, None)?,
-        Some(line) => match line.strip_prefix("previous=") {
-            Some(previous) if is_number(previous) => put_back(&paths.settings, Some(previous))?,
-            _ => tracing::warn!("an unreadable frame-rate journal was dropped"),
-        },
-        None => {}
+    if let Found::Left(mut journal) = read_journal(paths)? {
+        // A value we did not write is the user's choice from now on: a later
+        // write-back of a cap restores this one.
+        if let Some(value) = current_value(&paths.settings)?
+            && !journal.caps.is_empty()
+            && !journal.wrote(&value)
+            && journal.previous.as_deref() != Some(&value)
+        {
+            journal.previous = Some(value);
+            write_atomic(&paths.journal, journal.text().as_bytes())?;
+        }
+        put_back(&paths.settings, &journal)?;
+        // An earlier version's journal names no cap: restored once, as then.
+        if journal.caps.is_empty() {
+            std::fs::remove_file(&paths.journal)?;
+        }
     }
-    drop(journal);
-    std::fs::remove_file(&paths.journal)
+    Ok(())
 }
+
+/// As [`recover`], and then forgets the change. For when no client runs, so
+/// none is left to write the cap back.
+pub(crate) fn finish(paths: &Paths) -> io::Result<()> {
+    if let Found::Left(journal) = read_journal(paths)? {
+        put_back(&paths.settings, &journal)?;
+        std::fs::remove_file(&paths.journal)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "fps_tests.rs"]
+mod final_restore_tests;
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -219,6 +333,7 @@ pub(crate) mod tests {
         assert_eq!(read(&paths), XML.replace(">-1<", ">30<"));
         drop(applied);
         assert_eq!(read(&paths), XML);
+        finish(&paths).unwrap();
         assert!(!paths.journal.exists());
     }
 
@@ -241,11 +356,12 @@ pub(crate) mod tests {
         assert!(AppliedCap::apply(&paths, 60).is_err());
 
         // The process dies: the handle closes and nothing is restored.
-        applied.journal = None;
+        applied.held = None;
         drop(applied);
         assert!(read(&paths).contains(">30<"));
         recover(&paths).unwrap();
         assert_eq!(read(&paths), XML);
+        finish(&paths).unwrap();
         assert!(!paths.journal.exists());
     }
 

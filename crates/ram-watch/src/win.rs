@@ -3,6 +3,8 @@
 //! asks for access to another process's memory.
 #![allow(unsafe_code)]
 
+pub(crate) mod tuning;
+
 use std::io;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::ptr::{null, null_mut};
@@ -24,7 +26,8 @@ use windows_sys::Win32::System::Threading::{
     ABOVE_NORMAL_PRIORITY_CLASS, ALL_PROCESSOR_GROUPS, BELOW_NORMAL_PRIORITY_CLASS,
     GetActiveProcessorCount, GetExitCodeProcess, GetProcessTimes, IDLE_PRIORITY_CLASS,
     NORMAL_PRIORITY_CLASS, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION,
-    PROCESS_TERMINATE, QueryFullProcessImageNameW, SetPriorityClass, TerminateProcess,
+    PROCESS_SET_LIMITED_INFORMATION, PROCESS_TERMINATE, QueryFullProcessImageNameW,
+    SetPriorityClass, TerminateProcess,
 };
 use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
@@ -103,6 +106,8 @@ pub enum Access {
     Query,
     Terminate,
     SetInformation,
+    /// For CPU sets, which need no more than this.
+    SetLimited,
 }
 
 /// An open process handle, closed on drop.
@@ -125,6 +130,7 @@ impl Process {
                 Access::Query => 0,
                 Access::Terminate => PROCESS_TERMINATE,
                 Access::SetInformation => PROCESS_SET_INFORMATION,
+                Access::SetLimited => PROCESS_SET_LIMITED_INFORMATION,
             };
         // SAFETY: no pointers are passed; the result is checked below.
         let raw = unsafe { OpenProcess(rights, 0, pid) };
@@ -135,7 +141,7 @@ impl Process {
         Ok(Self(unsafe { OwnedHandle::from_raw_handle(raw) }))
     }
 
-    fn raw(&self) -> HANDLE {
+    pub(crate) fn raw(&self) -> HANDLE {
         self.0.as_raw_handle()
     }
 
@@ -313,7 +319,7 @@ pub fn windows() -> io::Result<Vec<FoundWindow>> {
 }
 
 impl Window {
-    fn hwnd(self) -> HWND {
+    pub(crate) fn hwnd(self) -> HWND {
         self.0 as HWND
     }
 

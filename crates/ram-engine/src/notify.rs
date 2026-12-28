@@ -33,6 +33,10 @@ impl Engine {
     pub fn notify_with(self: &Arc<Self>, notifier: Arc<dyn Notifier>) {
         // Set once: the webhooks of the schedules use it too.
         let _ = self.scheduled.notifier.set(Arc::clone(&notifier));
+        tokio::spawn(crate::status_post::run(
+            Arc::downgrade(self),
+            Arc::clone(&notifier),
+        ));
         tokio::spawn(run(Arc::downgrade(self), self.events(), notifier));
     }
 

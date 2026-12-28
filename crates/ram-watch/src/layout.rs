@@ -3,6 +3,7 @@
 
 use ram_core::account::AccountId;
 use ram_core::instance::{ProcessKey, WatchRules, WindowRect};
+use ram_core::system::{SystemSettings, WindowSize};
 use time::OffsetDateTime;
 
 use crate::rules::START_GRACE;
@@ -14,18 +15,58 @@ pub enum Spread {
     All,
 }
 
+/// Wider gaps are cut to this.
+const MAX_GAP: u32 = 500;
+
+/// How the grid is laid out, from the settings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Grid {
+    pub per_row: Option<u32>,
+    pub gap: u32,
+    /// Windows keep this size instead of filling their cell.
+    pub size: Option<WindowSize>,
+}
+
+impl From<&SystemSettings> for Grid {
+    fn from(settings: &SystemSettings) -> Self {
+        Self {
+            per_row: settings.per_row,
+            gap: settings.gap,
+            size: settings.window_size,
+        }
+    }
+}
+
 /// `count` tiles that fill `area`, row by row. The last row may be short.
 pub fn grid(area: WindowRect, count: usize) -> Vec<WindowRect> {
+    tile(area, count, Grid::default())
+}
+
+fn tile(area: WindowRect, count: usize, how: Grid) -> Vec<WindowRect> {
     if count == 0 {
         return Vec::new();
     }
-    let mut columns = count.isqrt();
-    if columns * columns < count {
-        columns += 1;
+    let how = Grid {
+        gap: how.gap.min(MAX_GAP),
+        ..how
+    };
+    if let Some(size) = how.size {
+        return fixed(area, count, how, size);
     }
+    let columns = match how.per_row.filter(|&n| n > 0) {
+        Some(n) => (n as usize).min(count),
+        None => {
+            let root = count.isqrt();
+            root + usize::from(root * root < count)
+        }
+    };
     let rows = count.div_ceil(columns);
-    // Edges are computed, not sizes, so rounding leaves no gaps.
-    let edge = |size: u32, index: usize, of: usize| u64::from(size) * index as u64 / of as u64;
+    // Edges are computed, not sizes, so rounding leaves no gaps of its own.
+    // Each cell ends one gap early; the area is widened by one to make up.
+    let edge = |size: u32, index: usize, of: usize| {
+        (u64::from(size) + u64::from(how.gap)) * index as u64 / of as u64
+    };
+    let side = |from: u64, to: u64| (to - from).saturating_sub(how.gap.into()).max(1) as u32;
     (0..count)
         .map(|i| {
             let (column, row) = (i % columns, i / columns);
@@ -34,26 +75,66 @@ pub fn grid(area: WindowRect, count: usize) -> Vec<WindowRect> {
             WindowRect {
                 x: area.x.saturating_add_unsigned(left as u32),
                 y: area.y.saturating_add_unsigned(top as u32),
-                width: (edge(area.width, column + 1, columns) - left) as u32,
-                height: (edge(area.height, row + 1, rows) - top) as u32,
+                width: side(left, edge(area.width, column + 1, columns)),
+                height: side(top, edge(area.height, row + 1, rows)),
             }
+        })
+        .collect()
+}
+
+/// Windows of one size, side by side where they fit and evenly overlapping
+/// where they do not, so that every one stays on the monitor.
+fn fixed(area: WindowRect, count: usize, how: Grid, size: WindowSize) -> Vec<WindowRect> {
+    let width = size.width.clamp(1, area.width.max(1));
+    let height = size.height.clamp(1, area.height.max(1));
+    let fit = (area.width + how.gap) / (width + how.gap);
+    let columns = how.per_row.filter(|&n| n > 0).unwrap_or(fit);
+    let columns = (columns.max(1) as usize).min(count);
+    let rows = count.div_ceil(columns);
+    let step = |room: u32, size: u32, of: usize| match of {
+        0 | 1 => 0,
+        _ => (u64::from(size) + u64::from(how.gap))
+            .min(u64::from(room.saturating_sub(size)) / (of as u64 - 1)),
+    };
+    let right = step(area.width, width, columns);
+    let down = step(area.height, height, rows);
+    (0..count)
+        .map(|i| WindowRect {
+            x: area
+                .x
+                .saturating_add_unsigned((right * (i % columns) as u64) as u32),
+            y: area
+                .y
+                .saturating_add_unsigned((down * (i / columns) as u64) as u32),
+            width,
+            height,
         })
         .collect()
 }
 
 /// One rectangle per window; empty when there is no monitor.
 pub fn arrange(monitors: &[WindowRect], count: usize, spread: Spread) -> Vec<WindowRect> {
+    arrange_as(monitors, count, spread, Grid::default())
+}
+
+/// As [`arrange`], with the grid the settings describe.
+pub fn arrange_as(
+    monitors: &[WindowRect],
+    count: usize,
+    spread: Spread,
+    how: Grid,
+) -> Vec<WindowRect> {
     match spread {
         Spread::Monitor(index) => monitors
             .get(index)
             .or(monitors.first())
-            .map_or_else(Vec::new, |&area| grid(area, count)),
+            .map_or_else(Vec::new, |&area| tile(area, count, how)),
         Spread::All => monitors
             .iter()
             .enumerate()
             .flat_map(|(i, &area)| {
                 let extra = usize::from(i < count % monitors.len());
-                grid(area, count / monitors.len() + extra)
+                tile(area, count / monitors.len() + extra, how)
             })
             .collect(),
     }
@@ -95,6 +176,25 @@ pub fn clamp(saved: WindowRect, monitors: &[WindowRect]) -> Option<WindowRect> {
         width,
         height,
     })
+}
+
+/// Where a window of `current` goes to get `size`: the same corner, kept on its
+/// monitor. `None` when nothing should change: a minimised window sits far off
+/// every monitor.
+pub fn resized(
+    current: WindowRect,
+    size: WindowSize,
+    monitors: &[WindowRect],
+) -> Option<WindowRect> {
+    if !monitors.iter().any(|&m| overlap(current, m) > 0) {
+        return None;
+    }
+    let wanted = WindowRect {
+        width: size.width,
+        height: size.height,
+        ..current
+    };
+    clamp(wanted, monitors).filter(|&found| found != current)
 }
 
 /// A client window that might be worth remembering.
@@ -236,3 +336,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "grid_tests.rs"]
+mod grid_tests;

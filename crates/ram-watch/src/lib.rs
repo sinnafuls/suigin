@@ -7,9 +7,11 @@ mod patterns;
 mod processes;
 pub mod relaunch;
 pub mod rules;
+mod tuning;
 mod win;
 
 pub use processes::WindowsProcesses;
+pub use tuning::WindowsTuning;
 
 use ram_core::instance::ProcessKey;
 use time::OffsetDateTime;

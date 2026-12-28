@@ -11,6 +11,7 @@ use uuid::Uuid;
 use crate::account::{AccountId, JoinTarget, PlaceId};
 use crate::instance::{WatchRules, WindowRect};
 use crate::secret::SecretString;
+use crate::system::SystemSettings;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -21,6 +22,7 @@ pub struct Settings {
     pub api: LocalApiSettings,
     pub notifications: NotificationSettings,
     pub theme: Theme,
+    pub system: SystemSettings,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

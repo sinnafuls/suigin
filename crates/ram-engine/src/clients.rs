@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
 use ram_core::clock::Now;
@@ -12,6 +12,7 @@ use ram_core::settings::{LaunchSettings, RecentGame, Session, SessionEntry};
 use ram_core::traits::{
     ClientLauncher, LaunchRequest, ProcessControl, ProcessSample, SingletonGuard,
 };
+use ram_core::tuning::ClientTuning;
 use ram_core::{
     AccountId, AccountState, ApiError, BrowserTrackerId, Credential, Event, Explain, JoinTarget,
     LaunchError, LaunchStage, PlaceId, Proof, SecretString, SessionHealth, Severity, StateKind,
@@ -29,6 +30,8 @@ pub(crate) mod schedules;
 use crate::health::Verdict;
 use crate::watch::{Goal, Scan, Watch, Watched};
 use crate::{Engine, EngineError, store};
+
+mod system;
 
 const SHORTEST_SCAN: Duration = Duration::from_millis(500);
 
@@ -50,6 +53,9 @@ pub(crate) struct Clients {
     watch: Mutex<Watch>,
     /// The settings last handed to the parts above.
     applied: Mutex<Option<LaunchSettings>>,
+    system: Arc<Mutex<system::State>>,
+    /// Titles, CPU sets and sound. Without it those settings do nothing.
+    tuning: OnceLock<Arc<dyn ClientTuning>>,
 }
 
 /// Both the switch and the accepted risk notice are needed.
@@ -117,6 +123,8 @@ impl Clients {
             queue: LaunchQueue::new(defaults.delay, defaults.max_delay, sink),
             watch: Mutex::new(Watch::new(OffsetDateTime::now_utc())),
             applied: Mutex::new(None),
+            system: Arc::default(),
+            tuning: OnceLock::new(),
         }
     }
 
@@ -707,13 +715,15 @@ impl Engine {
         Ok(blocking(move || processes.monitors()).await??)
     }
 
-    /// Tiles the windows of all running clients, oldest first.
+    /// Tiles the windows of all running clients, in the order and with the gaps
+    /// the settings give.
     pub async fn arrange_windows(&self, spread: Spread) -> Result<(), EngineError> {
-        let running = self.instances()?;
+        let mut running = self.instances()?;
+        let grid = system::grid_of(&mut running, &self.settings()?, &self.accounts()?);
         self.with_window(move |windows| {
             let keys = running.iter().map(|s| s.process);
             let open: Vec<_> = keys.filter(|k| windows.window_rect(*k).is_ok()).collect();
-            let tiles = layout::arrange(&windows.monitors()?, open.len(), spread);
+            let tiles = layout::arrange_as(&windows.monitors()?, open.len(), spread, grid);
             let mut result = Ok(());
             for (process, tile) in open.into_iter().zip(tiles) {
                 // One window that fails does not stop the others.
@@ -812,8 +822,12 @@ impl Engine {
         let asked = known.clone();
         let rules = self.settings()?.watch;
         let want_load = rules.enabled && rules.close_above_memory_load.is_some();
-        let (samples, logs, memory_load) =
+        let (mut samples, logs, memory_load) =
             blocking(move || look(&*processes, &logs, &asked, want_load)).await??;
+        // Before anything judges a title.
+        let titles = system::own_titles(&mut samples);
+        let alive = samples.iter().map(|s| s.key).collect();
+        let any_client = samples.iter().any(|s| !s.is_tray);
         let scan = Scan {
             known,
             samples,
@@ -865,6 +879,8 @@ impl Engine {
             .await?;
         }
         self.place_windows(clients, plan.place).await?;
+        self.tend_clients(clients, titles, alive, any_client)
+            .await?;
         self.remember_windows(clients, settings.watch, now.local)
             .await?;
         self.run_schedules(clients, awake).await;

@@ -204,6 +204,17 @@ Recommendation: start `RobloxPlayerBeta.exe` directly with the URI. Offer
   Use PROCESS_QUERY_LIMITED_INFORMATION; never request VM rights.
 - unconfirmed: window class and title. Pick the visible, unowned, captioned,
   largest top-level window of the PID, as RoALT does. [R process.rs]
+- Titles are set with `WM_SETTEXT` through `SendMessageTimeoutW` and
+  `SMTO_ABORTIFHUNG`, so a hung window cannot hold up the scan (tested on a stub
+  process). unconfirmed: that Roblox keeps a title set from outside.
+- CPU limits are `SetProcessDefaultCpuSets`, which needs only
+  `PROCESS_SET_LIMITED_INFORMATION`: a preference the scheduler follows, not a
+  hard cap like affinity. unconfirmed: that a running client accepts it.
+- Mute is `ISimpleAudioVolume` on the sessions of the client's PID, on every
+  active playback device, never the endpoint volume. Windows remembers it per
+  program, so Suigin notes what it muted (`muted-apps` in its data folder) and
+  unmutes a later client once mute is off. unconfirmed: that the session
+  belongs to the client's own PID on live Roblox.
 
 ## 4. Logs
 
@@ -276,8 +287,10 @@ FPS cap:
   client reads the file once at start and writes all settings back at close.
   [R client_settings.rs]
 - Result: the file is shared; different caps need serialised launches.
-- Procedure: lock launches; save the user's value; write atomically; launch;
-  wait until read; restore; unlock.
+- Procedure: lock launches; save the user's value and the cap in a journal;
+  write atomically; launch; wait until read; restore; unlock. When no client
+  runs any more, restore again if the file holds a cap of ours, and delete the
+  journal.
 - confirmed: RoALT uses these as signs that the file was read (measured on
   0.745): `SceneManager: resizing main targets` or `Replicator created`.
 - unconfirmed: the maximum. RoALT accepts 5-360, but a DevForum thread is titled
