@@ -86,7 +86,7 @@ Password and email failures can carry challenge headers (MA auth.rs:818-888).
 
 | Endpoint | Details | Status | C# |
 |---|---|---|---|
-| `POST presence.roblox.com/v1/presence/users` `{userIds}` | No auth: 200 with `userPresences[{userPresenceType,lastLocation,placeId,rootPlaceId,gameId,universeId,userId}]`. 51 ids: 400 code 3, so batch at most 50. No `lastOnline` in the response, although the C# declares it. Extra detail with a cookie is unproven | confirmed (RAF `acctinfo-presence-*`) | Classes/Presence.cs:23-75 |
+| `POST presence.roblox.com/v1/presence/users` `{userIds}` | Needs a cookie: without one, 401 code 9002 "Authentication token is missing" (seen live 2026-12-28; older captures got 200). 200 with `userPresences[{userPresenceType,lastLocation,placeId,rootPlaceId,gameId,universeId,userId}]`. 51 ids: 400 code 3, so batch at most 50. No `lastOnline` in the response, although the C# declares it. The signed-in reply is not yet confirmed live | shape confirmed (RAF `acctinfo-presence-*`) | Classes/Presence.cs:23-75 |
 | `POST users.roblox.com/v1/usernames/users` | username to id | confirmed (RA endpoints.rs:34) | `GetUserID`, used at Account.cs:399, 743 |
 | `POST users.roblox.com/v1/users` `{userIds}` | names, MA batches 100 | confirmed (MA users.rs:273-289) | none |
 | `GET users.roblox.com/v1/users/{id}` | profile | confirmed (RA) | Account.cs:248-258 |

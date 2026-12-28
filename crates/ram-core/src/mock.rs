@@ -11,6 +11,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use async_trait::async_trait;
 use time::OffsetDateTime;
 
+use crate::RedactedBody;
 use crate::account::{
     AccountId, Credential, JobId, JoinTarget, PlaceId, PrivateCode, UniverseId, UserId,
 };
@@ -203,10 +204,19 @@ impl UsersApi for MockApi {
     }
     async fn presence(
         &self,
-        _who: Option<&Credential>,
+        who: Option<&Credential>,
         users: &[UserId],
     ) -> ApiResult<Vec<Presence>> {
-        self.call("presence")?;
+        match who {
+            Some(who) => drop(self.call_as("presence", &who.cookie)?),
+            None => {
+                self.call("presence")?;
+                return Err(ApiError::Unexpected {
+                    status: 401,
+                    body: RedactedBody::new("", &[]),
+                });
+            }
+        }
         Ok(lock(&self.presences)
             .iter()
             .filter(|presence| users.contains(&presence.user))

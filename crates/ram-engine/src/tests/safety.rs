@@ -198,3 +198,40 @@ async fn a_new_key_reaches_the_backups_and_names_those_it_could_not() {
     };
     assert!(message.contains("old protection"), "{message}");
 }
+
+#[tokio::test]
+async fn presence_is_asked_as_an_account_that_works() {
+    let rig = Rig::new().await;
+    let first = rig
+        .engine
+        .add_by_cookie("FAKE-COOKIE-1".into())
+        .await
+        .unwrap();
+    rig.engine
+        .add_by_cookie("FAKE-COOKIE-2".into())
+        .await
+        .unwrap();
+    let asked = || {
+        let calls = rig.api.calls();
+        calls.iter().filter(|call| **call == "presence").count()
+    };
+    let mut events = rig.engine.events();
+    rig.engine.refresh_presence().await.unwrap();
+    assert_eq!(asked(), 1);
+    assert!(matches!(events.try_recv(), Ok(Event::Presence { .. })));
+
+    // The first is refused: the second asks, and nothing is held against it.
+    rig.api.users.lock().unwrap().remove("FAKE-COOKIE-1");
+    rig.engine.refresh_presence().await.unwrap();
+    assert_eq!(asked(), 3);
+    let accounts = rig.engine.accounts().unwrap();
+    let account = accounts.iter().find(|a| a.id == first).unwrap();
+    assert!(!account.state.blocks_launch());
+
+    // Nobody is accepted: an error, but not that an account is signed out.
+    rig.api.users.lock().unwrap().clear();
+    assert!(matches!(
+        rig.engine.refresh_presence().await,
+        Err(EngineError::Api(ApiError::Unexpected { status: 401, .. }))
+    ));
+}

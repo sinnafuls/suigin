@@ -31,8 +31,8 @@ helps you fix what broke. It is a Rust rebuild of
 [Roblox Account Manager](https://github.com/ic3w0lf22/Roblox-Account-Manager) by ic3w0lf22, which is now archived.
 
 > [!NOTE]
-> There is no release yet. Everything is tested against a mock server, not against live Roblox. The
-> [manual tests](docs/manual-tests.md) list what still needs checking there.
+> There is no release yet. Tests run against a mock server, and only the basics have been tried on live
+> Roblox. The [manual tests](docs/manual-tests.md) list what still needs checking there.
 
 ## At a glance
 

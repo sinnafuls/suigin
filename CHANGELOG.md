@@ -5,7 +5,15 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 
 ## [Unreleased]
 
-Nothing has been released, and nothing has been tried against live Roblox.
+Nothing has been released. A first try on live Roblox worked for launching and browsing games; most features have
+not been tried there.
+
+### Fixed
+
+- Presence is asked for as a signed-in account, because Roblox now refuses it otherwise. The refusal was shown as
+  "This account is signed out" although the account was fine.
+- "Remove" is in line with "Launch", the lines above them meet, and a long sign-in state no longer pushes the side
+  panel out of place.
 
 ### Added
 

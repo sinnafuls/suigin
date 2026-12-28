@@ -30,8 +30,8 @@ use ram_core::roblox::{NewLogin, User};
 use ram_core::settings::{FavouriteGame, RecentGame, Session, Settings};
 use ram_core::traits::{Backup, ImportPreview, LegacyImporter, RobloxApi, VaultData, VaultKey};
 use ram_core::{
-    Account, AccountId, AccountRecord, AccountState, ApiError, Event, Explain, Proof, SecretString,
-    SessionHealth, Severity, StatusCounts, UserId,
+    Account, AccountId, AccountRecord, AccountState, ApiError, Event, Explain, Proof, RedactedBody,
+    SecretString, SessionHealth, Severity, StateKind, StatusCounts, UserId,
 };
 use time::{Duration, OffsetDateTime, UtcOffset};
 use tokio::sync::{broadcast, watch as signal};
@@ -579,16 +579,47 @@ impl Engine {
         Ok(())
     }
 
+    /// Asks what every account is doing. Roblox answers only a signed-in
+    /// account, so the first that works asks for all of them.
     pub async fn refresh_presence(&self) -> Result<(), EngineError> {
-        let users: Vec<UserId> = self.store.read(|data| {
+        /// Accounts tried in one round, so many dead ones cause no burst.
+        const TRIES: usize = 3;
+        let (users, askers) = self.store.read(|data| {
             let ids = data.accounts.iter().map(|r| r.account.user_id);
-            ids.filter(|id| id.0 != 0).collect()
+            let users: Vec<UserId> = ids.filter(|id| id.0 != 0).collect();
+            let able = data.accounts.iter().filter(|r| {
+                let state = &r.account.state;
+                r.cookie.is_some()
+                    && !state.blocks_launch()
+                    && state.kind != StateKind::NeedsSecurityCheck
+            });
+            let askers: Vec<AccountId> = able.map(|r| r.account.id).take(TRIES).collect();
+            (users, askers)
         })?;
         if users.is_empty() {
             return Ok(());
         }
-        let presences = self.api.presence(None, &users).await?;
-        self.emit(Event::Presence { presences });
+        let mut refused = false;
+        for id in askers {
+            let who = self.store.credential(id)?;
+            match self.api.presence(Some(&who), &users).await {
+                Ok(presences) => {
+                    self.emit(Event::Presence { presences });
+                    return Ok(());
+                }
+                // Not proof that the account is signed out: the session check
+                // decides that.
+                Err(ApiError::SessionExpired) => refused = true,
+                Err(error) => return Err(error.into()),
+            }
+        }
+        if refused {
+            return Err(ApiError::Unexpected {
+                status: 401,
+                body: RedactedBody::new("", &[]),
+            }
+            .into());
+        }
         Ok(())
     }
 

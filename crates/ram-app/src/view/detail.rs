@@ -246,8 +246,11 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
         widgets::rule(ui);
 
         let changed = app.draft.as_ref().is_some_and(Draft::is_changed);
-        let foot = if changed { 84.0 } else { 45.0 };
-        let height = (ui.available_height() - foot).max(40.0);
+        // As high as the launch bar beside it, so their lines and buttons meet.
+        let foot = area.with_min_y(area.bottom() - theme::LAUNCH_BAR);
+        let margin = (theme::LAUNCH_BAR - theme::CONTROL) / 2.0;
+        let edits = if changed { theme::LAUNCH_BAR } else { 0.0 };
+        let height = (ui.available_height() - foot.height() - edits).max(40.0);
         egui::ScrollArea::vertical()
             .id_salt(("panel", id))
             .auto_shrink(false)
@@ -258,32 +261,38 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
                     .inner_margin(egui::Margin::symmetric(16, 4))
                     .show(ui, |ui| body(app, ui, id, &account));
             });
-        ui.painter()
-            .hline(area.x_range(), ui.cursor().top(), (1.0, p.border));
-        egui::Frame::new()
-            .inner_margin(egui::Margin::symmetric(16, 8))
-            .show(ui, |ui| {
-                if changed {
-                    let answers = widgets::footer(
-                        ui,
-                        &[Button::new("Save (Ctrl+S)").primary()],
-                        &[Button::new("Undo changes")],
-                    );
-                    if answers[0].clicked() {
-                        app.save_draft();
-                    }
-                    if answers[1].clicked() {
-                        app.draft = app.account(id).map(Draft::new);
-                    }
+        let line = |ui: &Ui, top: f32| {
+            ui.painter()
+                .hline(area.x_range(), top + 0.5, (1.0, p.border));
+        };
+        if changed {
+            let row = foot.translate(vec2(0.0, -edits));
+            line(ui, row.top());
+            // `footer` leaves 4 points above its buttons.
+            let inner = row.shrink2(vec2(16.0, margin)).translate(vec2(0.0, -4.0));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+                let answers = widgets::footer(
+                    ui,
+                    &[Button::new("Save (Ctrl+S)").primary()],
+                    &[Button::new("Undo changes")],
+                );
+                if answers[0].clicked() {
+                    app.save_draft();
                 }
-                let remove = Button::new("Remove").danger();
-                ui.horizontal(|ui| {
-                    ui.add_space((ui.available_width() - remove.size(ui).x).max(0.0));
-                    if ui.add(remove).clicked() {
-                        app.ask_remove();
-                    }
-                });
+                if answers[1].clicked() {
+                    app.draft = app.account(id).map(Draft::new);
+                }
             });
+        }
+        line(ui, foot.top());
+        let builder = egui::UiBuilder::new()
+            .max_rect(foot.shrink2(vec2(16.0, margin)))
+            .layout(egui::Layout::right_to_left(egui::Align::Center));
+        ui.scope_builder(builder, |ui| {
+            if ui.add(Button::new("Remove").danger()).clicked() {
+                app.ask_remove();
+            }
+        });
     });
 }
 
@@ -389,13 +398,15 @@ fn body(app: &mut App, ui: &mut Ui, id: AccountId, account: &Account) {
             form.about(ui, focus, &groups, &mut app.new_group);
             section(ui, "Session");
             form_row(ui, "Sign-in", LABEL, |ui, _| {
-                sign_in.show(ui);
-                if ui
-                    .add(Button::new("Check").kind(widgets::Kind::Quiet))
-                    .clicked()
-                {
-                    check = true;
-                }
+                // The button first: long words are cut instead of pushing it,
+                // and with it the panel, out of its width.
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    check = ui.add(Button::only(Icon::Refresh, "Check")).clicked();
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                        sign_in.show(ui);
+                    });
+                });
             });
             renew = account_state::facts(ui, account, LABEL);
             if !hide {

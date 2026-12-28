@@ -481,7 +481,8 @@ impl RobloxClient {
             return ApiError::ChallengeRequired { kind };
         }
         match reply.status.as_u16() {
-            401 => ApiError::SessionExpired,
+            // Without a cookie it says nothing about any account.
+            401 if actor.cookie.is_some() => ApiError::SessionExpired,
             403 if reply
                 .messages()
                 .iter()

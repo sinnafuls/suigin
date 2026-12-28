@@ -512,3 +512,24 @@ async fn pictures_come_only_from_the_picture_servers_and_have_a_size_limit() {
         assert!(matches!(answer, Err(ApiError::InvalidInput(_))), "{url}");
     }
 }
+
+#[tokio::test]
+async fn a_401_means_signed_out_only_when_a_cookie_was_sent() {
+    let (server, client, _) = start().await;
+    let missing = ResponseTemplate::new(401).set_body_json(
+        json!({ "errors": [{ "code": 9002, "message": "Authentication token is missing" }] }),
+    );
+    on(&server, "POST", "/v1/presence/users", missing).await;
+    let users = [UserId(5)];
+    assert!(matches!(
+        client.presence(None, &users).await,
+        Err(ApiError::Unexpected { status: 401, .. })
+    ));
+    assert_eq!(
+        client
+            .presence(Some(&who("FAKE-COOKIE")), &users)
+            .await
+            .unwrap_err(),
+        ApiError::SessionExpired
+    );
+}

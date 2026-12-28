@@ -280,3 +280,42 @@ fn a_log_that_cannot_be_written_is_said_once() {
     assert_eq!(rig.app().notices.len(), 1);
     assert!(rig.shows("cannot write its log file: access denied"));
 }
+
+#[test]
+fn remove_is_in_line_with_launch() {
+    let mut rig = Rig::new();
+    let id = rig.id(0);
+    let visible = rig.app().visible();
+    rig.app().selection.click(id, false, false, &visible);
+    rig.turn();
+    rig.turn();
+    let middle = |rig: &Rig, label: &str| rig.harness.get_by_label(label).rect().center().y;
+    let launch = middle(&rig, "Launch");
+    assert!((middle(&rig, "Remove") - launch).abs() < 1.0);
+
+    // Unsaved changes add a row above and move nothing.
+    rig.app().draft.as_mut().unwrap().now.alias.push('x');
+    rig.turn();
+    rig.turn();
+    assert!((middle(&rig, "Remove") - launch).abs() < 1.0);
+    let save = middle(&rig, "Save (Ctrl+S)");
+    assert!((launch - save - theme::LAUNCH_BAR).abs() < 1.0);
+}
+
+#[test]
+fn a_long_sign_in_state_stays_inside_the_side_panel() {
+    let mut rig = Rig::new();
+    let id = rig.id(0);
+    let state = ram_core::AccountState {
+        kind: ram_core::StateKind::LaunchFailed,
+        reason: "FAKE reason".to_owned(),
+        since: Some(time::OffsetDateTime::now_utc() - time::Duration::minutes(59)),
+    };
+    rig.app().on_account_state(id, state);
+    let visible = rig.app().visible();
+    rig.app().selection.click(id, false, false, &visible);
+    rig.turn();
+    rig.turn();
+    let check = rig.harness.get_by_label("Check").rect();
+    assert!(check.right() <= 1100.0 - 16.0 + 0.5, "{check:?}");
+}
