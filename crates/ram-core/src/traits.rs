@@ -12,6 +12,7 @@ use crate::account::{
 };
 use crate::challenge::{ChallengePass, ContinueResult, PowPuzzle, TicketReply};
 use crate::error::{ApiError, LaunchError, VaultError, WatchError};
+use crate::groups::Grouping;
 use crate::instance::{ConnectionState, ProcessKey, ProcessPriority, WindowRect};
 use crate::quick_login::{LoginOffer, OfferStatus, PendingApproval, QuickLoginCode};
 use crate::roblox::{
@@ -231,6 +232,7 @@ pub struct VaultData {
     pub settings: Settings,
     pub secrets: AppSecrets,
     pub schedules: Schedules,
+    pub grouping: Grouping,
 }
 
 #[derive(Clone, Debug)]

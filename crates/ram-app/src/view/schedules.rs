@@ -103,7 +103,7 @@ fn skipped_entries(bad: &[usize]) -> Option<String> {
     }
 }
 
-fn group_label(group: &str) -> String {
+pub(super) fn group_label(group: &str) -> String {
     let name = GroupKey::parse(group).name;
     if name.is_empty() {
         "No group".to_owned()

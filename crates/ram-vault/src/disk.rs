@@ -3,6 +3,7 @@
 
 use std::io::{self, Write};
 
+use ram_core::groups::Grouping;
 use ram_core::schedule::Schedules;
 use ram_core::settings::{AppSecrets, FavouriteGame, RecentGame, Session, Settings};
 use ram_core::traits::VaultData;
@@ -32,6 +33,7 @@ struct DataOut<'a> {
     companion_token: Option<&'a str>,
     companion_endpoint: Option<&'a str>,
     schedules: &'a Schedules,
+    grouping: &'a Grouping,
 }
 
 #[derive(Serialize)]
@@ -79,6 +81,8 @@ struct DataIn {
     companion_endpoint: Option<String>,
     #[serde(default)]
     schedules: Schedules,
+    #[serde(default)]
+    grouping: Grouping,
 }
 
 #[derive(Deserialize)]
@@ -140,6 +144,7 @@ pub(crate) fn encode(data: &VaultData) -> Result<Zeroizing<Vec<u8>>, VaultError>
         companion_token: exposed(&data.secrets.companion_token),
         companion_endpoint: data.secrets.companion_endpoint.as_deref(),
         schedules: &data.schedules,
+        grouping: &data.grouping,
     };
     let fail = |_| VaultError::Corrupt("the data could not be serialised");
     // Measured first so the buffer never grows and leaves copies of secrets
@@ -186,6 +191,7 @@ pub(crate) fn decode(plain: &[u8]) -> Result<VaultData, VaultError> {
             companion_endpoint: data.companion_endpoint,
         },
         schedules: data.schedules,
+        grouping: data.grouping,
     })
 }
 

@@ -8,7 +8,7 @@ use hyper::{Method, Request, Response, StatusCode};
 use ram_core::account::{DEFAULT_GROUP, MAX_ALIAS_CHARS, MAX_DESCRIPTION_CHARS};
 use ram_core::instance::ProcessKey;
 use ram_core::settings::{ApiScope, LocalApiSettings};
-use ram_core::{Account, AccountId, JoinTarget, SecretString, UserId, WatchError};
+use ram_core::{Account, AccountId, JoinTarget, SecretString, StateKind, UserId, WatchError};
 use ram_engine::EngineError;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -26,6 +26,7 @@ enum Route {
     Account(AccountId),
     Edit(AccountId),
     Done(AccountId),
+    ReportDone,
     Cookie(AccountId),
     Blocked(AccountId),
     Block(AccountId, bool),
@@ -50,7 +51,7 @@ impl Route {
             | Self::Clients
             | Self::Sessions
             | Self::Events => ApiScope::ReadAccounts,
-            Self::Edit(_) | Self::Done(_) => ApiScope::EditAccounts,
+            Self::Edit(_) | Self::Done(_) | Self::ReportDone => ApiScope::EditAccounts,
             Self::Launch | Self::Follow | Self::Queue | Self::Close | Self::StartSession(_) => {
                 ApiScope::Launch
             }
@@ -70,6 +71,7 @@ impl Route {
         let parts: Vec<&str> = path.split('/').skip(1).collect();
         let (wanted, route) = match parts.as_slice() {
             ["v1", "accounts"] => (get, Self::Accounts),
+            ["v1", "accounts", "done"] => (post, Self::ReportDone),
             ["v1", "accounts", account] if *method == Method::PATCH => {
                 (Method::PATCH, Self::Edit(id(account)?))
             }
@@ -186,6 +188,12 @@ struct DoneBody {
 }
 
 #[derive(Deserialize)]
+struct ReportBody {
+    user_id: Option<u64>,
+    username: Option<String>,
+}
+
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LaunchBody {
     account: AccountId,
@@ -231,6 +239,30 @@ struct ImportBody {
     cookie: String,
 }
 
+/// The one account an executor script names.
+fn reported(accounts: Vec<Account>, body: ReportBody) -> Result<AccountId, Refusal> {
+    let found: Vec<AccountId> = match (body.user_id, body.username) {
+        (Some(user), None) if user > 0 => {
+            let same = accounts.iter().filter(|a| a.user_id.0 == user);
+            same.map(|a| a.id).collect()
+        }
+        (None, Some(name)) if !name.is_empty() => {
+            let same = accounts
+                .iter()
+                .filter(|a| a.username.eq_ignore_ascii_case(&name));
+            same.map(|a| a.id).collect()
+        }
+        _ => return Err(Refusal::invalid("Give either `user_id` or `username`.")),
+    };
+    match found[..] {
+        [id] => Ok(id),
+        [] => Err(EngineError::NoSuchAccount.into()),
+        _ => Err(Refusal::invalid(
+            "Several accounts have that name. Give `user_id`.",
+        )),
+    }
+}
+
 pub(crate) fn account(shared: &Shared, id: AccountId) -> Result<Account, Refusal> {
     let mut accounts = shared.engine.accounts()?.into_iter();
     let found = accounts.find(|account| account.id == id);
@@ -266,17 +298,25 @@ pub(crate) async fn run(
         }
         Route::Done(id) => {
             let body: DoneBody = parse(&body)?;
-            let group = account(shared, id)?.group;
+            account(shared, id)?;
             // A mark can then close a client, start another or remove the
             // account.
-            let switches = engine.schedules()?;
-            if switches.switch(&group).is_some_and(|s| s.enabled)
-                || engine.settings()?.general.remove_finished
-            {
+            if engine.done_acts_on_clients(id)? {
                 serve::require(settings, ApiScope::Launch)?;
             }
             engine.set_done(&[id], body.done).await?;
             ok(&json!({}))
+        }
+        Route::ReportDone => {
+            let body: ReportBody = parse(&body)?;
+            let id = reported(engine.accounts()?, body)?;
+            if engine.done_acts_on_clients(id)? {
+                serve::require(settings, ApiScope::Launch)?;
+            }
+            engine.set_done(&[id], true).await?;
+            // An account Roblox stopped keeps the state that says why.
+            let done = account(shared, id)?.state.kind == StateKind::Done;
+            ok(&json!({ "account": id, "done": done }))
         }
         Route::Cookie(id) => {
             let cookie = engine.reveal_cookie(id)?;

@@ -7,7 +7,8 @@ use std::sync::Arc;
 use eframe::egui::{
     self, Align2, Key, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, WidgetInfo, accesskit::Role, vec2,
 };
-use ram_core::account::JoinTarget;
+use ram_core::account::{GroupKey, JoinTarget};
+use ram_core::groups::{JoinMode, pool_target};
 use ram_core::instance::WindowRect;
 use ram_core::settings::{Session, SessionEntry};
 use ram_core::{AccountId, Explanation, LaunchError};
@@ -15,10 +16,12 @@ use ram_engine::{EngineError, Spread};
 use ram_watch::layout;
 use uuid::Uuid;
 
+use super::groups::{id_select, mode_select};
 use super::running::{
     cell, hover_text, queue_head, queue_header, queue_rows, row, row_button, who,
 };
 use super::{PageDef, settled};
+use crate::account_list::group_names;
 use crate::app::{App, Page};
 use crate::background::update;
 use crate::dialog::Dialog;
@@ -302,6 +305,9 @@ impl App {
             name: self.sessions.free_name(),
             entries: Vec::new(),
             hotkey: None,
+            pool: None,
+            mode: Default::default(),
+            rotation: Default::default(),
         });
     }
 
@@ -345,8 +351,9 @@ impl App {
         let jobs: Vec<(AccountId, JoinTarget)> = session
             .entries
             .iter()
-            .filter(|e| self.account(e.account).is_some())
-            .map(|e| (e.account, e.target.clone()))
+            .enumerate()
+            .filter(|(_, e)| self.account(e.account).is_some())
+            .filter_map(|(at, e)| Some((e.account, self.groups.data.session_target(session, at)?)))
             .collect();
         if jobs.is_empty() {
             self.warn("This session has no accounts.", "Add accounts to it first.");
@@ -630,6 +637,8 @@ fn editor(app: &mut App, ui: &mut Ui) {
         });
     }
     ui.add_space(10.0);
+    servers(app, ui, &mut draft);
+    ui.add_space(10.0);
     accounts(app, ui, &mut draft);
     ui.add_space(10.0);
     let layout_asked = windows(app, ui, &mut draft);
@@ -646,6 +655,45 @@ fn editor(app: &mut App, ui: &mut Ui) {
         Some(LayoutAct::UseCurrent) => app.use_current_positions(),
         None => {}
     }
+}
+
+/// The server pool of the session and what happens to finished accounts.
+fn servers(app: &App, ui: &mut Ui, draft: &mut Session) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+        ui.label(Type::Body.text("Server pool"));
+        let pools = app.groups.data.pools.iter();
+        let choices: Vec<_> = pools.map(|p| (p.id, p.name.as_str())).collect();
+        id_select(ui, "Server pool", &mut draft.pool, &choices);
+        ui.label(Type::Body.text("Joining"));
+        mode_select(ui, &mut draft.mode);
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+        let name = "Replace finished accounts";
+        widgets::switch(ui, &mut draft.rotation.enabled, name);
+        ui.label(Type::Body.text(name));
+        if !draft.rotation.enabled {
+            return;
+        }
+        ui.label(Type::Body.text("from"));
+        let source = &mut draft.rotation.source_group;
+        let own = "Their own group";
+        let current = source
+            .as_ref()
+            .map_or_else(|| own.to_owned(), |g| GroupKey::parse(g).name);
+        widgets::select(ui, "Replacements from", &current, Some(170.0), |ui| {
+            if widgets::menu_item(ui, Item::new(own)).clicked() {
+                *source = None;
+            }
+            for group in group_names(&app.accounts) {
+                let words = GroupKey::parse(&group).name;
+                if widgets::menu_item(ui, Item::new(&words)).clicked() {
+                    *source = Some(group);
+                }
+            }
+        });
+    });
 }
 
 enum Asked {
@@ -863,11 +911,15 @@ fn accounts(app: &mut App, ui: &mut Ui, draft: &mut Session) {
                     .is_some_and(|f| f.account == entry.account);
                 widgets::row_back(ui, rect, open, ui.rect_contains_pointer(rect));
                 let cells = widgets::columns(rect, &widths);
-                let game = match &entry.target {
+                let pool = app.groups.data.pool(draft.pool);
+                let pooled = pool_target(pool, draft.mode, at, entry.server)
+                    .and_then(|target| pool?.servers.iter().find(|s| s.target == target))
+                    .cloned();
+                let game = match pooled.as_ref().map_or(&entry.target, |s| &s.target) {
                     JoinTarget::FollowUser { .. } => "Their game".to_owned(),
                     target => app.target_label(target),
                 };
-                let server = server_words(&entry.target);
+                let server = pooled.map_or_else(|| server_words(&entry.target), |s| s.name.clone());
                 let window = entry
                     .window
                     .map_or_else(|| "Default".to_owned(), |w| place_words(w, &app.monitors));
@@ -1014,6 +1066,7 @@ fn added(app: &App, adding: &Adding, free: &[AccountId]) -> Result<Vec<SessionEn
                 account: id,
                 target,
                 window: None,
+                server: None,
             })
         })
         .collect()
@@ -1024,10 +1077,12 @@ fn entry_editor(app: &mut App, ui: &mut Ui, draft: &mut Session) {
     let Some(mut form) = app.sessions.form.take() else {
         return;
     };
+    let (draft_pool, assigned) = (draft.pool, draft.mode == JoinMode::Assigned);
     let Some(entry) = draft.entries.iter_mut().find(|e| e.account == form.account) else {
         return;
     };
     let p = widgets::palette(ui);
+    let pool = app.groups.data.pool(draft_pool).filter(|_| assigned);
     let name = app.name_of(form.account);
     let hide = app.settings.general.hide_usernames;
     let mut done = false;
@@ -1083,6 +1138,17 @@ fn entry_editor(app: &mut App, ui: &mut Ui, draft: &mut Session) {
             if let Some(why) = form.error {
                 let words = format!("{why} The previous choice is kept until then.");
                 widgets::remark(ui, Icon::Error, Tone::Error, &words);
+            }
+            if let Some(pool) = pool {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(Type::Body.text("Pool server").color(p.text2));
+                    let choices: Vec<_> = pool
+                        .servers
+                        .iter()
+                        .map(|s| (s.id, s.name.as_str()))
+                        .collect();
+                    id_select(ui, "Pool server", &mut entry.server, &choices);
+                });
             }
             ui.horizontal_wrapped(|ui| {
                 ui.label(Type::Body.text("Window").color(p.text2));

@@ -20,6 +20,9 @@ fn session(hotkey: &str) -> Session {
         name: "Fake farm".to_owned(),
         entries: Vec::new(),
         hotkey: Some(hotkey.to_owned()),
+        pool: None,
+        mode: Default::default(),
+        rotation: Default::default(),
     }
 }
 

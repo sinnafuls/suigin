@@ -9,6 +9,7 @@ mod challenges;
 mod client_tests;
 mod clients;
 mod error;
+mod groups;
 mod health;
 mod notify;
 mod place_files;
@@ -393,6 +394,7 @@ impl Engine {
             // A schedule never starts by itself on accounts that just arrived,
             // and none of them is removed by itself.
             data.schedules.switch_off();
+            stop_rotation(data);
             data.settings.general.remove_finished = false;
             summary
         })
@@ -446,6 +448,7 @@ impl Engine {
                 session.entries.retain(|e| !ids.contains(&e.account));
             }
             data.schedules.forget(ids);
+            data.grouping.forget(ids);
         })
         .await
     }
@@ -799,7 +802,15 @@ impl Engine {
 /// Nothing in an older file starts, or needs its notice accepted, by itself.
 fn make_quiet(data: &mut VaultData) {
     data.schedules.switch_off();
+    stop_rotation(data);
     data.settings.leave_risky_off();
+}
+
+fn stop_rotation(data: &mut VaultData) {
+    data.grouping.switch_off();
+    for session in &mut data.sessions {
+        session.rotation.enabled = false;
+    }
 }
 
 /// Runs until the engine is dropped.

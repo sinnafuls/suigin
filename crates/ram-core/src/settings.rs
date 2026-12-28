@@ -9,6 +9,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::account::{AccountId, JoinTarget, PlaceId};
+use crate::groups::JoinMode;
 use crate::instance::{WatchRules, WindowRect};
 use crate::scripts::ScriptSettings;
 use crate::secret::SecretString;
@@ -566,6 +567,22 @@ pub struct Session {
     pub entries: Vec<SessionEntry>,
     /// For example `Ctrl+Alt+1`.
     pub hotkey: Option<String>,
+    /// The server pool its accounts are spread over, as `mode` says.
+    #[serde(default)]
+    pub pool: Option<Uuid>,
+    #[serde(default)]
+    pub mode: JoinMode,
+    #[serde(default)]
+    pub rotation: SessionRotation,
+}
+
+/// What happens when an account of a started session is marked as done.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SessionRotation {
+    pub enabled: bool,
+    /// The group replacements come from. `None` is the finished account's.
+    pub source_group: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -573,6 +590,9 @@ pub struct SessionEntry {
     pub account: AccountId,
     pub target: JoinTarget,
     pub window: Option<WindowRect>,
+    /// The pool server of this entry in [`JoinMode::Assigned`].
+    #[serde(default)]
+    pub server: Option<Uuid>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

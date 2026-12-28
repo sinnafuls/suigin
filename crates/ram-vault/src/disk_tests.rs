@@ -1,6 +1,8 @@
 use std::time::Duration;
 
+use ram_core::groups::{PoolServer, ServerPool};
 use ram_core::schedule::ListOwner;
+use ram_core::{JoinTarget, PlaceId, PrivateCode};
 
 use super::*;
 
@@ -92,4 +94,29 @@ fn a_file_from_before_the_last_utilities_opens_with_them_off() {
     assert!(!data.settings.unlocker.on() && !data.settings.reports.on());
     assert!(!data.settings.system.hide_window_buttons);
     assert_eq!(data.accounts[0].account.watch, Default::default());
+}
+
+#[test]
+fn pools_and_groups_survive_a_round_trip_and_older_files_open_without_them() {
+    let mut data = VaultData::default();
+    data.grouping.pools.push(ServerPool {
+        id: Default::default(),
+        name: "Fake".into(),
+        servers: vec![PoolServer {
+            id: Default::default(),
+            name: "Private".into(),
+            target: JoinTarget::PrivateServer {
+                place: PlaceId(1),
+                link_code: PrivateCode("FAKE-LINK".into()),
+                access_code: None,
+            },
+        }],
+    });
+    let written = encode(&data).unwrap();
+    assert_eq!(decode(&written).unwrap().grouping, data.grouping);
+
+    let mut old: serde_json::Value = serde_json::from_slice(&written).unwrap();
+    assert!(old.as_object_mut().unwrap().remove("grouping").is_some());
+    let read = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
+    assert_eq!(read.grouping, Grouping::default());
 }

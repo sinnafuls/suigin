@@ -22,6 +22,7 @@ mod helper;
 mod memory;
 mod place_files;
 mod reports;
+mod rotation;
 mod schedules;
 mod servers;
 mod states;
@@ -426,6 +427,7 @@ async fn a_session_starts_everyone_and_places_their_windows() {
         account,
         target: place(id),
         window,
+        server: None,
     };
     let session = Session {
         id: Uuid::new_v4(),
@@ -436,6 +438,9 @@ async fn a_session_starts_everyone_and_places_their_windows() {
             entry(AccountId::random(), 3, None),
         ],
         hotkey: None,
+        pool: None,
+        mode: Default::default(),
+        rotation: Default::default(),
     };
     let id = session.id;
     rig.engine.save_session(session).await.unwrap();

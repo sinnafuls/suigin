@@ -135,6 +135,7 @@ impl World {
             account,
             target,
             window: None,
+            server: None,
         };
         let private = JoinTarget::PrivateServer {
             place: PlaceId(5),
@@ -150,6 +151,9 @@ impl World {
                     entry(second, JoinTarget::Place { place: PlaceId(5) }),
                 ],
                 hotkey: None,
+                pool: None,
+                mode: Default::default(),
+                rotation: Default::default(),
             })
             .await
             .unwrap();

@@ -569,6 +569,36 @@ works. Enter and leave full screen: they stay hidden. Turn it off: both come bac
 
 Compare Mainboard and First disk in Settings, About with Device Manager. Pass: they match, and **Copy** holds them.
 
+### 80. Server pools
+
+Add a pool with a public place and a private server link. Give a group **Round-robin** and launch it with two
+accounts. Pass: one joins each, the link is never shown, and a share link works.
+
+### 81. Assigned servers
+
+Set the group to **Assigned** and give each account a server, then start a session with the same pool in **Assigned**.
+Pass: each account joins the server chosen for it; one without a choice joins its own game.
+
+### 82. A script reports done
+
+With rotation and a done group set and the API allowed to edit and launch, run the example of
+[local-api.md](local-api.md) in the game. Pass: within a few seconds that client closes, the next account joins the
+same server in the same window position, and the finished one is in the done group.
+
+### 83. Session rotation
+
+Start a session that replaces finished accounts from a second group and mark one. Pass: the replacement takes its
+entry, and the saved session shows it.
+
+### 84. Rotation without multi-instance
+
+With multi-instance off, mark the running account while nothing else is open, then again with another client open.
+Pass: the first is replaced; the second waits and says so once.
+
+### 85. A kicked account is left alone
+
+Get one client kicked, then mark its account done. Pass: its client stays open and nothing is started for it.
+
 ## Not ready to run
 
 ### 17. Updates

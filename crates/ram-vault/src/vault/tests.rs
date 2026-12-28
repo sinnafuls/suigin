@@ -51,8 +51,12 @@ fn sample(tag: &str) -> VaultData {
                 account: account.id,
                 target: target.clone(),
                 window: None,
+                server: None,
             }],
             hotkey: None,
+            pool: None,
+            mode: Default::default(),
+            rotation: Default::default(),
         }],
         favourites: vec![FavouriteGame {
             name: "fav".into(),

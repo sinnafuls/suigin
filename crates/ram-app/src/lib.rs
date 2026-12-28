@@ -117,6 +117,10 @@ pub enum Scene {
     Browser,
     CopyCookie,
     Schedules,
+    Groups,
+    ServerPools,
+    /// The dialog that edits a server of a pool.
+    AddServer,
     /// The goals on the Schedules page.
     Goals,
     /// The Scripts settings.
