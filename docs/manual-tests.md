@@ -77,8 +77,8 @@ Read log lines before you share them. The logs are in `%LOCALAPPDATA%\suigin\log
 
 1. Set Settings, Launching, **Frame rate cap** to 30 and launch an account.
    Check the frame rate with Shift+F5.
-2. Close it, turn the cap off, then launch again. Pass: the old frame rate is back.
-   Known risk: the capped client may write its setting back when it closes.
+2. Close it, turn the cap off, then launch again. Pass: the old frame rate is back,
+   also when the capped client wrote its setting back as it closed.
 
 ### 7. Several clients at once
 
@@ -256,6 +256,61 @@ sign-in.
 2. Run `suigin status` with the app open and closed. Pass: the same account
    counts, and clients and uptime only while it is open.
 3. With the app open, start it again. Pass: the first window comes to the front.
+
+### 31. Window size and grid
+
+1. In Settings, Windows, give new windows one size and launch two accounts. Pass:
+   each window takes the size once, after it appears, and you can then resize it.
+2. Save a position for one account and launch it again. Pass: the saved position
+   wins.
+3. Set windows in a row, a gap and the order by name, then **Arrange windows**.
+   Try it on a monitor scaled above 100 %.
+
+### 32. Username in the window title
+
+1. Turn it on. Pass: each title ends in the username within a scan, and Roblox
+   does not change it back.
+2. Turn on **Hide usernames**. Pass: the alias, or nothing.
+3. Set **Close a client unless its title is** to `Roblox`. Pass: nothing closes.
+4. Turn the title setting off. Pass: the old title is back.
+
+### 33. Global hotkeys
+
+1. Turn them on. With a client in front, press Ctrl+Alt+R. Pass: that client
+   closes. With another program in front, nothing happens.
+2. Press Ctrl+Alt+Q. Pass: the windows are arranged.
+3. Give a session Ctrl+Alt+R. Pass: Settings, Windows and a notice say so.
+
+### 34. Processor limit and mute
+
+1. Limit processors to 2 and launch two accounts. Pass: Task Manager shows each
+   client busy on different processors.
+2. Turn on **Mute clients**. Pass: only Roblox is muted in the volume mixer.
+3. Unmute one in the mixer. Pass: it stays unmuted.
+4. Turn mute off. Pass: both have sound, also a client launched afterwards.
+
+### 35. Status post
+
+1. Save a webhook and set a status post every 1 minute. Pass: one arrives after
+   about two minutes, with counts and no names, and no more until something
+   changes.
+2. Remove the webhook's channel. Pass: one notice, not one per attempt.
+
+### 36. About: this PC and the error report
+
+1. Open Settings, About. Pass: the processor, memory, build and graphics card are
+   right, and **Copy** copies them.
+2. Open **Error report…** after a failed launch. Read it: no names, addresses,
+   IDs or codes. Copy and Save give the same text.
+
+### 37. Second start and frame rate cap
+
+1. Start Suigin twice, also while it is in the tray. Pass: the first window comes
+   to the front.
+2. Start a copy from another folder while it runs. Pass: it says the account file
+   is in use.
+3. With a cap set, launch, change nothing and close the client. Pass: within a
+   scan `FramerateCap` in `GlobalBasicSettings_13.xml` is your old value.
 
 ## Not ready to run
 

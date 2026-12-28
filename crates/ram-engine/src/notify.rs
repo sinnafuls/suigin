@@ -25,6 +25,10 @@ pub trait Notifier: Send + Sync {
 impl Engine {
     /// Starts sending notifications, as far as the settings ask for them.
     pub fn notify_with(self: &Arc<Self>, notifier: Arc<dyn Notifier>) {
+        tokio::spawn(crate::status_post::run(
+            Arc::downgrade(self),
+            Arc::clone(&notifier),
+        ));
         tokio::spawn(run(Arc::downgrade(self), self.events(), notifier));
     }
 

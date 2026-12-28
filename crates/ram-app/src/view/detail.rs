@@ -602,6 +602,28 @@ impl Form<'_> {
                 }
             });
         });
+        form_row(ui, "Processors", LABEL, |ui, label| {
+            let edit = one_line(&mut values.cpu_limit, ("cpus", id), false)
+                .hint_text("As in settings")
+                .char_limit(3);
+            widgets::field(ui, edit)
+                .labelled_by(label)
+                .on_hover_text("How many this client may use. 0 for all.");
+        });
+        form_row(ui, "Sound", LABEL, |ui, _| {
+            let current = SOUNDS
+                .iter()
+                .find(|s| s.0 == values.mute)
+                .map_or("", |s| s.1);
+            let width = Some(ui.available_width());
+            widgets::select(ui, "Client sound", current, width, |ui| {
+                for (mute, name) in SOUNDS {
+                    if widgets::menu_item(ui, Item::new(name)).clicked() {
+                        values.mute = mute;
+                    }
+                }
+            });
+        });
     }
 
     fn rules(&mut self, ui: &mut Ui) {
@@ -665,6 +687,12 @@ const RESTARTS: [(RestartMode, &str); 3] = [
     (RestartMode::Global, "As in settings"),
     (RestartMode::Off, "Never"),
     (RestartMode::Hours, "Every so often"),
+];
+
+const SOUNDS: [(Option<bool>, &str); 3] = [
+    (None, "As in settings"),
+    (Some(true), "Muted"),
+    (Some(false), "Not muted"),
 ];
 
 const PRIORITIES: [(ProcessPriority, &str); 4] = [

@@ -81,6 +81,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) -> Option<Rect> {
         Dialog::Cookie(d) if d.account.is_none() => 660.0,
         Dialog::Browser(d) if d.account.is_none() => 660.0,
         Dialog::Palette(_) => 520.0,
+        Dialog::Report(_) => 620.0,
         Dialog::Import(d) if matches!(d.step, ImportStep::Choose) => 660.0,
         Dialog::Import(_) => 600.0,
         Dialog::QuickLogin(_) => 360.0,
@@ -176,6 +177,11 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) -> Option<Rect> {
             );
             let close = Button::new("Close all").danger();
             buttons(ui, &mut act, close, Act::CloseAll);
+        }
+        Dialog::Report(text) => {
+            if super::report::show(app, ui, text) {
+                act = Some(Act::Close);
+            }
         }
         Dialog::DeleteSession(id) => {
             let name = app.sessions.list.iter().find(|s| s.id == *id);

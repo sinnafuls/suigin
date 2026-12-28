@@ -13,7 +13,10 @@ mod notify;
 mod refresh;
 #[cfg(test)]
 mod state_tests;
+mod status_post;
 mod store;
+#[cfg(test)]
+mod system_tests;
 #[cfg(test)]
 mod tests;
 mod watch;

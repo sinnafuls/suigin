@@ -47,7 +47,7 @@ fn cpu_percent(used_100ns: u64, elapsed: Duration, processors: u32) -> f32 {
     (used_100ns as f64 / available * 100.0).clamp(0.0, 100.0) as f32
 }
 
-fn watch_error(error: io::Error) -> WatchError {
+pub(crate) fn watch_error(error: io::Error) -> WatchError {
     match error.raw_os_error() {
         Some(5) => WatchError::AccessDenied,
         // OpenProcess answers "invalid parameter" for a PID nobody has.
@@ -58,7 +58,7 @@ fn watch_error(error: io::Error) -> WatchError {
 }
 
 /// Opens the process only if it is still the one `key` names.
-fn open(key: ProcessKey, access: Access) -> Result<Process, WatchError> {
+pub(crate) fn open(key: ProcessKey, access: Access) -> Result<Process, WatchError> {
     let process = Process::open(key.pid, access).map_err(watch_error)?;
     if process.times().map_err(watch_error)?.created != key.started || !process.is_running() {
         return Err(WatchError::Gone);
@@ -87,7 +87,7 @@ fn main_windows() -> Result<HashMap<u32, Window>, WatchError> {
 }
 
 /// The main window of the process `key` names.
-fn main_window(key: ProcessKey) -> Result<Window, WatchError> {
+pub(crate) fn main_window(key: ProcessKey) -> Result<Window, WatchError> {
     let window = main_windows()?.remove(&key.pid);
     // Checked after the search: a process alive now owned that PID throughout.
     open(key, Access::Query)?;
@@ -107,7 +107,7 @@ impl WindowsProcesses {
         Self::with_image(CLIENT, CLOSE_TIMEOUT)
     }
 
-    fn with_image(image: &str, close_timeout: Duration) -> Self {
+    pub(crate) fn with_image(image: &str, close_timeout: Duration) -> Self {
         Self {
             image: image.to_owned(),
             close_timeout,

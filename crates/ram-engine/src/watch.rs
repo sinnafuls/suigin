@@ -101,6 +101,16 @@ pub(crate) struct Watch {
     restarting: HashSet<AccountId>,
 }
 
+/// A client the settings may act on.
+pub(crate) struct Tracked {
+    pub process: ProcessKey,
+    pub account: Option<AccountId>,
+    /// Started by this run of the app.
+    pub new: bool,
+    /// A saved position is still waiting to be applied.
+    pub placed: bool,
+}
+
 /// Whether `every` has passed since `last`, which then moves on. Switching the
 /// timer on starts it, and `None` switches it off.
 fn due(last: &mut Option<Duration>, every: Option<Duration>, now: Duration) -> bool {
@@ -163,6 +173,20 @@ impl Watch {
 
     pub fn account_of(&self, process: ProcessKey) -> Option<AccountId> {
         self.clients.get(&process)?.account
+    }
+
+    /// Every client but Roblox's tray process and those being closed.
+    pub fn tracked(&self) -> Vec<Tracked> {
+        self.clients
+            .iter()
+            .filter(|(key, c)| !c.tray && !self.closing.contains(*key))
+            .map(|(key, c)| Tracked {
+                process: *key,
+                account: c.account,
+                new: c.tracker.is_some_and(|t| self.started_here.contains(&t)),
+                placed: c.tracker.is_some_and(|t| self.placing.contains_key(&t)),
+            })
+            .collect()
     }
 
     /// The account's clients that may be closed to make room for a new one.

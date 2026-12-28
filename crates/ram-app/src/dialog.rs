@@ -206,4 +206,6 @@ pub(crate) enum Dialog {
     /// Asks before a password or cookie is copied.
     Secret(AccountId, SecretKind),
     Palette(PaletteState),
+    /// The error report, as it would be copied or saved.
+    Report(String),
 }

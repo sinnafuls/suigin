@@ -43,6 +43,7 @@ helps you fix what broke. It is a Rust rebuild of
 | **Launching** | A queue that spaces out launches, backs off when Roblox limits you, and retries only what failed. |
 | **Watching** | Reads process state and Roblox's own logs to tell joining from in game, disconnected or crashed, relaunches within limits you set, and can close or restart clients that hang, never join, fill the PC's memory or run out of time. |
 | **Sessions** | Start several accounts together, each in its own game, and arrange their windows. |
+| **Windows** | A grid with a fixed size or gaps, usernames in window titles, global hotkeys, and per-account CPU limits and mute. Off by default. |
 | **Games** | Search games, browse servers, find a player and keep favourites. |
 | **Local API** | Control the app from other programs on your PC, or with the `suigin` command. Off by default. |
 | **Import** | Brings over accounts from Roblox Account Manager and never changes the original file. |

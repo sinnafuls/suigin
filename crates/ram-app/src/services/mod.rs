@@ -5,12 +5,16 @@
 
 mod api;
 mod autostart;
+pub(crate) mod hardware;
 mod hotkeys;
 pub(crate) mod instance;
 mod notify;
 pub(crate) mod shell;
+pub(crate) mod system;
 mod update;
 
+#[cfg(test)]
+mod system_tests;
 #[cfg(test)]
 mod tests;
 
@@ -75,6 +79,8 @@ pub(crate) struct PageState {
     pub webhook_error: Option<Explanation>,
     /// `None` while the log is read.
     pub cookie_reads: Option<Vec<CookieRead>>,
+    /// `None` until the About page has asked.
+    pub pc: Option<hardware::Pc>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -230,6 +236,8 @@ impl App {
             .into_iter()
             .filter_map(|session| Some((session.id, session.hotkey?)))
             .filter(|(_, text)| !text.is_empty())
+            // After the sessions', which keep their keys.
+            .chain(system::wanted(&self.settings.system))
             .collect();
         if self.services.hotkeys != hotkeys {
             self.register(hotkeys);
@@ -245,6 +253,7 @@ impl App {
         let mut unreadable = Vec::new();
         for (session, text) in &self.services.hotkeys {
             match hotkeys::parse(text) {
+                Some(key) if system::taken(*session, key, &keys) => unreadable.push(*session),
                 Some(key) => keys.push((*session, key)),
                 None => unreadable.push(*session),
             }
@@ -255,6 +264,16 @@ impl App {
 
     fn refused(&mut self, sessions: &[Uuid]) {
         for id in sessions {
+            if let Some(what) = system::action(*id) {
+                if let Some((_, text)) = self.services.hotkeys.iter().find(|s| s.0 == *id) {
+                    let message = format!("The hotkey {text} for {what} does not work.");
+                    self.warn(
+                        message,
+                        "Another program or a session may use it. Change it in Settings, Windows.",
+                    );
+                }
+                continue;
+            }
             let name = self.services.sessions.iter().find(|s| s.0 == *id);
             let text = self.services.hotkeys.iter().find(|s| s.0 == *id);
             let (Some((_, name)), Some((_, text))) = (name, text) else {
@@ -418,7 +437,7 @@ impl App {
                 self.services.show_wanted = true;
                 self.services.exit_wanted = true;
             }
-            DesktopEvent::Start(session) => self.start_session(session),
+            DesktopEvent::Start(id) => self.global_hotkey(id),
             DesktopEvent::Refused(sessions) => self.refused(&sessions),
         }
     }
@@ -485,6 +504,9 @@ impl App {
         self.services.page.cookie_reads = None;
         if self.settings_tab == Tab::LocalApi {
             self.load_cookie_reads();
+        }
+        if self.settings_tab == Tab::About {
+            self.load_pc();
         }
     }
 

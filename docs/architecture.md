@@ -79,8 +79,19 @@ Constructors the engine and front ends rely on. Errors are the `ram-core` types.
 - The launch queue waits as long as `Retry-After` asks, up to 24 hours, even past
   the user's maximum delay.
 - All clients share one Roblox settings file, so launches with different frame
-  rate caps run one after another. A capped client may write its cap back when it
-  closes.
+  rate caps run one after another. A capped client writes its cap back when it
+  closes, so a journal keeps the user's value until no client runs, and it is
+  restored once more then. A value Suigin did not write is left alone.
+- Titles, CPU sets and sound go through `ClientTuning` (`ram_core::tuning`),
+  which the app hands the engine with `Engine::tune_with`. The engine applies
+  them after each scan. Title rules judge the title without Suigin's addition.
+- A fixed window size is applied once to a client this run started. A saved
+  position wins over it; "Arrange windows" moves every window.
+- The error report holds only fields known to be safe: of a log entry its time,
+  level, place in the code and, if listed in `report.rs`, its sentence. A new
+  warning appears by place alone until its sentence is listed.
+- The vault's lock keeps two copies off one data folder. A second start only
+  hands over to a window whose process runs the same program.
 - Old account dates without an offset are imported as UTC, though the original
   wrote local time. `AccountControlData.json` is not imported.
 

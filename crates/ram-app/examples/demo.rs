@@ -390,7 +390,7 @@ struct Demo {
     zoom: Option<f32>,
 }
 
-const SCENES: [(Scene, &str); 37] = [
+const SCENES: [(Scene, &str); 39] = [
     (Scene::Accounts, "accounts"),
     (Scene::Details, "details"),
     (Scene::Menu, "menu"),
@@ -425,6 +425,8 @@ const SCENES: [(Scene, &str); 37] = [
     (Scene::Watcher, "settings-watcher"),
     (Scene::Notifications, "settings-notifications"),
     (Scene::About, "settings-about"),
+    (Scene::WindowSettings, "settings-windows"),
+    (Scene::ErrorReport, "error-report"),
     (Scene::Palette, "palette"),
     (Scene::Browser, "add-browser"),
     (Scene::CopyCookie, "copy-cookie"),

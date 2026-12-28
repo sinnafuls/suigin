@@ -252,6 +252,9 @@ pub trait ClientLauncher: Send + Sync {
     async fn launch(&self, request: LaunchRequest) -> Result<Option<ProcessKey>, LaunchError>;
     /// Called with the current settings at start and after every change.
     fn configure(&self, _settings: &LaunchSettings) {}
+    /// After each look at the clients: puts back what a launch changed once it
+    /// can no longer be written over. May block.
+    fn settle(&self, _clients_running: bool) {}
 }
 
 /// Holds Roblox's singleton names from our own process. Dropping it releases

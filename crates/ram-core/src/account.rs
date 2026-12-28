@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 use crate::instance::{ProcessPriority, RelaunchPolicy, RestartOverride, WindowRect};
 use crate::secret::SecretString;
+use crate::system::ClientOverride;
 
 macro_rules! number_id {
     ($(#[$doc:meta])* $name:ident) => {
@@ -138,6 +139,7 @@ pub struct Account {
     pub restart: RestartOverride,
     pub fps_cap: Option<u16>,
     pub priority: ProcessPriority,
+    pub client: ClientOverride,
 }
 
 pub const DEFAULT_GROUP: &str = "Default";
@@ -167,6 +169,7 @@ impl Default for Account {
             restart: RestartOverride::Global,
             fps_cap: None,
             priority: ProcessPriority::Normal,
+            client: ClientOverride::default(),
         }
     }
 }

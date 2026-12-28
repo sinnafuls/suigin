@@ -3650,7 +3650,9 @@ dependencies = [
  "regex",
  "tempfile",
  "time",
+ "tracing",
  "uuid",
+ "windows",
  "windows-sys 0.61.2",
  "zeroize",
 ]

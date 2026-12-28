@@ -1,0 +1,465 @@
+//! What the settings ask of running clients: a window size, a name in the
+//! title, fewer processors, no sound. Also the order "Arrange windows" fills
+//! the grid in, and closing the client in front.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use ram_core::account::Account;
+use ram_core::instance::{InstanceSnapshot, ProcessKey, WindowRect};
+use ram_core::settings::Settings;
+use ram_core::system::{GridOrder, SystemSettings};
+use ram_core::traits::{ProcessControl, ProcessSample, VaultData};
+use ram_core::tuning::{ClientTuning, Cpu};
+use ram_core::{AccountId, Event, Severity, WatchError};
+use ram_watch::layout::{self, Grid};
+
+use super::{Clients, blocking, lock};
+use crate::watch::Tracked;
+use crate::{Engine, EngineError, store};
+
+/// Marks what Suigin added to a window title. It is invisible, and Roblox does
+/// not use it, so the title before it is the client's own even after a restart
+/// of Suigin.
+const MARK: char = '\u{2063}';
+
+/// Takes our addition off every title, so that whatever judges titles sees the
+/// client's own. Returns the titles as the windows have them.
+pub(super) fn own_titles(samples: &mut [ProcessSample]) -> Vec<(ProcessKey, String)> {
+    let mut shown = Vec::new();
+    for sample in samples.iter_mut().filter(|s| !s.is_tray) {
+        let Some(title) = &mut sample.window_title else {
+            continue;
+        };
+        shown.push((sample.key, title.clone()));
+        if let Some(at) = title.find(MARK) {
+            title.truncate(at);
+        }
+    }
+    shown
+}
+
+/// What was last done with one audio session.
+#[derive(Clone, Copy)]
+struct Dealt {
+    /// Whether it was to be muted then.
+    wanted: bool,
+    /// We muted it.
+    ours: bool,
+}
+
+#[derive(Default)]
+pub(super) struct State {
+    /// Windows that had their one chance to be sized.
+    sized: HashSet<ProcessKey>,
+    /// The limit in force and which share of the processors it took.
+    limited: HashMap<ProcessKey, (u32, usize)>,
+    /// Audio sessions already dealt with. Each is changed once per change of
+    /// the setting: what the user does in the Windows mixer stands.
+    heard: HashMap<ProcessKey, HashMap<String, Dealt>>,
+    /// Read from disk at first use.
+    muted_apps: Option<HashSet<String>>,
+    told_cpu: bool,
+    told_mute: bool,
+}
+
+/// What an account asks of its client.
+struct Wanted {
+    username: String,
+    alias: String,
+    saved_window: bool,
+    cpu_limit: Option<u32>,
+    mute: bool,
+}
+
+struct Job {
+    processes: Arc<dyn ProcessControl>,
+    tuning: Option<Arc<dyn ClientTuning>>,
+    settings: SystemSettings,
+    hide_usernames: bool,
+    tracked: Vec<Tracked>,
+    wanted: HashMap<AccountId, Wanted>,
+    titles: Vec<(ProcessKey, String)>,
+    alive: HashSet<ProcessKey>,
+}
+
+fn notice(message: &str, next_step: &str) -> Event {
+    Event::Notice {
+        severity: Severity::Warning,
+        message: message.to_owned(),
+        next_step: Some(next_step.to_owned()),
+    }
+}
+
+/// The processors for the client that takes share `slot`: one per core before a
+/// second one on any core, and the next client goes on where this one ends.
+/// Empty, which is no limit, when `limit` leaves none out.
+fn share(cpus: &[Cpu], limit: u32, slot: usize) -> Vec<u32> {
+    let limit = limit as usize;
+    if limit >= cpus.len() {
+        return Vec::new();
+    }
+    let mut seen: HashMap<u32, u32> = HashMap::new();
+    let mut ranked: Vec<_> = cpus
+        .iter()
+        .map(|cpu| {
+            let sibling = seen.entry(cpu.core).or_default();
+            *sibling += 1;
+            (*sibling, cpu.core, cpu.id)
+        })
+        .collect();
+    ranked.sort_unstable();
+    (0..limit)
+        .map(|i| ranked[(slot * limit + i) % ranked.len()].2)
+        .collect()
+}
+
+impl State {
+    fn size_windows(&mut self, job: &Job) -> Result<(), WatchError> {
+        let new: Vec<_> = job
+            .tracked
+            .iter()
+            .filter(|c| c.new && !self.sized.contains(&c.process))
+            .collect();
+        if new.is_empty() {
+            return Ok(());
+        }
+        let monitors = job.processes.monitors()?;
+        for client in new {
+            // Gone or without a window yet: another time.
+            let Ok(rect) = job.processes.window_rect(client.process) else {
+                continue;
+            };
+            // Minimised windows are off every monitor. They wait.
+            let on_screen = |m: &WindowRect| {
+                rect.x < m.x.saturating_add_unsigned(m.width)
+                    && m.x < rect.x.saturating_add_unsigned(rect.width)
+                    && rect.y < m.y.saturating_add_unsigned(m.height)
+                    && m.y < rect.y.saturating_add_unsigned(rect.height)
+            };
+            if !monitors.iter().any(on_screen) {
+                continue;
+            }
+            self.sized.insert(client.process);
+            // A saved position, with the size that goes with it, wins.
+            let saved = client
+                .account
+                .and_then(|id| job.wanted.get(&id))
+                .is_some_and(|w| w.saved_window)
+                || client.placed;
+            let Some(size) = job.settings.window_size else {
+                continue;
+            };
+            if saved {
+                continue;
+            }
+            if let Some(to) = layout::resized(rect, size, &monitors)
+                && let Err(error) = job.processes.move_window(client.process, to)
+            {
+                tracing::warn!(%error, "a window was not sized");
+            }
+        }
+        Ok(())
+    }
+
+    fn name_windows(&self, job: &Job, tuning: &dyn ClientTuning) {
+        for (process, shown) in &job.titles {
+            let own = shown.split(MARK).next().unwrap_or_default();
+            let account = job
+                .tracked
+                .iter()
+                .find(|c| c.process == *process)
+                .and_then(|c| job.wanted.get(&c.account?));
+            let name = account
+                .filter(|_| job.settings.name_in_title)
+                .map(|a| {
+                    if job.hide_usernames {
+                        &a.alias
+                    } else {
+                        &a.username
+                    }
+                })
+                .filter(|name| !name.is_empty());
+            let title = match name {
+                Some(name) => format!("{own}{MARK} - {name}"),
+                None => own.to_owned(),
+            };
+            // One that does not take it is tried again at the next scan.
+            if title != *shown
+                && let Err(error) = tuning.set_title(*process, &title)
+            {
+                tracing::debug!(%error, "a window title was not changed");
+            }
+        }
+    }
+
+    // shortcut: a limit set before Suigin restarted is not lifted by switching
+    // the setting off, only by restarting that client; upgrade when users ask.
+    fn limit_cpus(&mut self, job: &Job, tuning: &dyn ClientTuning, events: &mut Vec<Event>) {
+        let mut cpus = None;
+        for client in &job.tracked {
+            let Some(account) = client.account.and_then(|id| job.wanted.get(&id)) else {
+                continue;
+            };
+            let applied = self.limited.get(&client.process).copied();
+            if account.cpu_limit == applied.map(|(limit, _)| limit) {
+                continue;
+            }
+            let slot = applied.map_or_else(
+                || {
+                    let taken: HashSet<_> = self.limited.values().map(|(_, s)| *s).collect();
+                    (0..).find(|slot| !taken.contains(slot)).unwrap_or(0)
+                },
+                |(_, slot)| slot,
+            );
+            let done = match account.cpu_limit {
+                None => tuning.limit_cpus(client.process, &[]),
+                Some(limit) => cpus
+                    .get_or_insert_with(|| tuning.cpus())
+                    .as_ref()
+                    .map_err(|_| WatchError::AccessDenied)
+                    .and_then(|cpus| tuning.limit_cpus(client.process, &share(cpus, limit, slot))),
+            };
+            // Noted even after a failure, so that it is not tried every scan.
+            match account.cpu_limit {
+                Some(limit) => self.limited.insert(client.process, (limit, slot)),
+                None => self.limited.remove(&client.process),
+            };
+            if let Err(error) = done {
+                tracing::warn!(%error, "the CPU limit was not set");
+                if !std::mem::replace(&mut self.told_cpu, true) {
+                    events.push(notice(
+                        "The CPU limit could not be set for a client.",
+                        "The client runs without it. Restart it to try again.",
+                    ));
+                }
+            }
+        }
+    }
+
+    fn mute(&mut self, job: &Job, tuning: &dyn ClientTuning, events: &mut Vec<Event>) {
+        let apps = self.muted_apps.get_or_insert_with(|| tuning.muted_apps());
+        let before = apps.clone();
+        let wants: HashMap<u32, (ProcessKey, bool)> = job
+            .tracked
+            .iter()
+            .filter_map(|c| {
+                let wanted = job.wanted.get(&c.account?)?.mute;
+                Some((c.process.pid, (c.process, wanted)))
+            })
+            .collect();
+        // Once muting is involved every client is looked at, so that a mute of
+        // the user's own is not later taken for one Windows carried over.
+        let involved = !apps.is_empty()
+            || wants.values().any(|(_, wanted)| *wanted)
+            || self
+                .heard
+                .values()
+                .any(|h| h.values().any(|d| d.wanted || d.ours));
+        if !involved || wants.is_empty() {
+            return;
+        }
+        let pids: Vec<u32> = wants.keys().copied().collect();
+        // Apps that a session no longer needs remembered.
+        let mut released = HashSet::new();
+        let mut failed = false;
+        match tuning.audio(&pids) {
+            Err(error) => {
+                tracing::warn!(%error, "the audio sessions could not be read");
+                failed = true;
+            }
+            Ok(sessions) => {
+                for session in sessions {
+                    let Some(&(process, wanted)) = wants.get(&session.pid) else {
+                        continue;
+                    };
+                    let heard = self.heard.entry(process).or_default();
+                    let dealt = heard.get(&session.id).copied();
+                    let first = dealt.is_none_or(|d| d.wanted != wanted);
+                    // Muted by us now, or remembered by Windows from an earlier
+                    // client.
+                    let ours = dealt
+                        .map_or_else(|| session.muted && apps.contains(&session.app), |d| d.ours);
+                    let change = if wanted {
+                        (first && !session.muted).then_some(true)
+                    } else {
+                        (first && ours && session.muted).then_some(false)
+                    };
+                    let done = change.map(|muted| tuning.set_mute(&session, muted));
+                    if let Some(Err(error)) = &done {
+                        tracing::warn!(%error, "a client's sound was not changed");
+                        failed = true;
+                    }
+                    let changed = matches!(done, Some(Ok(())));
+                    let ours = if wanted {
+                        ours || changed
+                    } else {
+                        ours && !first
+                    };
+                    if ours {
+                        apps.insert(session.app.clone());
+                    } else if !wanted && first && (changed || !session.muted) {
+                        released.insert(session.app.clone());
+                    }
+                    heard.insert(session.id, Dealt { wanted, ours });
+                }
+            }
+        }
+        // While another client is muted by us, Windows still remembers it.
+        if !self.heard.values().any(|h| h.values().any(|d| d.ours)) {
+            apps.retain(|app| !released.contains(app));
+        }
+        if *apps != before {
+            tuning.remember_muted(apps);
+        }
+        if failed && !std::mem::replace(&mut self.told_mute, true) {
+            events.push(notice(
+                "A client could not be muted or unmuted.",
+                "Use the Windows volume mixer for it.",
+            ));
+        }
+    }
+
+    fn tend(&mut self, job: &Job) -> Result<Vec<Event>, WatchError> {
+        self.sized.retain(|key| job.alive.contains(key));
+        self.limited.retain(|key, _| job.alive.contains(key));
+        self.heard.retain(|key, _| job.alive.contains(key));
+        let mut events = Vec::new();
+        if let Some(tuning) = &job.tuning {
+            self.name_windows(job, &**tuning);
+            self.limit_cpus(job, &**tuning, &mut events);
+            self.mute(job, &**tuning, &mut events);
+        }
+        self.size_windows(job)?;
+        Ok(events)
+    }
+}
+
+fn wanted(data: &VaultData, account: &Account, window_in_goal: bool) -> Wanted {
+    let system = &data.settings.system;
+    Wanted {
+        username: account.username.clone(),
+        alias: account.alias.clone(),
+        saved_window: account.window.is_some() || window_in_goal,
+        cpu_limit: account.client.cpu_limit(system),
+        mute: account.client.muted(system),
+    }
+}
+
+/// Sorts for the grid. Clients of no account go last, as they were.
+fn sort(running: &mut [InstanceSnapshot], order: GridOrder, accounts: &[Account]) {
+    let account = |s: &InstanceSnapshot| {
+        let id = s.account?;
+        accounts.iter().enumerate().find(|(_, a)| a.id == id)
+    };
+    match order {
+        GridOrder::Started => {}
+        GridOrder::Manual => running.sort_by_key(|s| account(s).map_or(usize::MAX, |(at, _)| at)),
+        GridOrder::Name => running.sort_by_cached_key(|s| {
+            let name = account(s).map(|(_, a)| a.label().to_lowercase());
+            (name.is_none(), name)
+        }),
+        GridOrder::LastUsed => {
+            running.sort_by_key(|s| std::cmp::Reverse(account(s).and_then(|(_, a)| a.last_used)))
+        }
+    }
+}
+
+/// The settings and what the grid needs of the accounts.
+pub(super) fn grid_of(
+    running: &mut [InstanceSnapshot],
+    settings: &Settings,
+    accounts: &[Account],
+) -> Grid {
+    sort(running, settings.system.order, accounts);
+    Grid::from(&settings.system)
+}
+
+impl Engine {
+    /// Gives the engine the calls for titles, CPU sets and sound. Without them
+    /// those settings do nothing.
+    pub fn tune_with(&self, tuning: Arc<dyn ClientTuning>) {
+        if let Some(clients) = &self.clients {
+            // Given once, at start.
+            let _ = clients.tuning.set(tuning);
+        }
+    }
+
+    /// Closes the client whose window is in front, and nothing else.
+    pub async fn close_foreground_client(&self) -> Result<(), EngineError> {
+        let clients = self.clients()?;
+        let Some(tuning) = clients.tuning.get() else {
+            return Ok(());
+        };
+        let Some(pid) = tuning.foreground() else {
+            return Ok(());
+        };
+        let ours = self
+            .instances()?
+            .into_iter()
+            .find(|c| c.process.pid == pid && c.account.is_some());
+        match ours {
+            Some(client) => self.close_client(client.process).await,
+            None => Ok(()),
+        }
+    }
+
+    /// Idle and total processor time, and the share of memory in use.
+    pub(crate) async fn pc_reading(&self) -> Option<((u64, u64), u8)> {
+        let clients = self.clients.as_ref()?;
+        let tuning = Arc::clone(clients.tuning.get()?);
+        let processes = Arc::clone(&clients.processes);
+        blocking(move || Some((tuning.pc_times().ok()?, processes.memory_load().ok()?)))
+            .await
+            .ok()?
+    }
+
+    /// After a scan: whatever the settings ask of the clients found.
+    pub(super) async fn tend_clients(
+        &self,
+        clients: &Clients,
+        titles: Vec<(ProcessKey, String)>,
+        alive: HashSet<ProcessKey>,
+        any_client: bool,
+    ) -> Result<(), EngineError> {
+        let tracked = lock(&clients.watch).tracked();
+        let goals: HashSet<AccountId> = {
+            let watch = lock(&clients.watch);
+            let accounts = tracked.iter().filter_map(|c| c.account);
+            accounts
+                .filter(|&id| watch.goal_of(id).is_some_and(|g| g.window.is_some()))
+                .collect()
+        };
+        let (settings, wanted) = self.store.read(|data| {
+            let wanted = tracked.iter().filter_map(|c| {
+                let account = &store::find(data, c.account?)?.account;
+                Some((
+                    account.id,
+                    wanted(data, account, goals.contains(&account.id)),
+                ))
+            });
+            (data.settings.clone(), wanted.collect())
+        })?;
+        let job = Job {
+            processes: Arc::clone(&clients.processes),
+            tuning: clients.tuning.get().cloned(),
+            settings: settings.system,
+            hide_usernames: settings.general.hide_usernames,
+            tracked,
+            wanted,
+            titles,
+            alive,
+        };
+        let state = Arc::clone(&clients.system);
+        let launcher = Arc::clone(&clients.launcher);
+        let events = blocking(move || {
+            launcher.settle(any_client);
+            lock(&state).tend(&job)
+        })
+        .await??;
+        for event in events {
+            self.emit(event);
+        }
+        Ok(())
+    }
+}

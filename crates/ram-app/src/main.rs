@@ -14,7 +14,7 @@ use ram_core::settings::LaunchSettings;
 use ram_engine::{ClientParts, Engine, Store};
 use ram_launch::{NamedObjectGuard, WindowsLauncher};
 use ram_vault::{FileVault, LegacyFiles};
-use ram_watch::WindowsProcesses;
+use ram_watch::{WindowsProcesses, WindowsTuning};
 use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::layer::SubscriberExt;
 
@@ -68,6 +68,7 @@ fn start() -> Result<(), String> {
         let _inside = runtime.enter();
         Engine::with_clients(store, Arc::new(api), Arc::new(LegacyFiles::new()), parts)
     };
+    engine.tune_with(Arc::new(WindowsTuning::new(&folder)));
     let host = Host {
         data_folder: folder,
         exe: exe.clone(),
@@ -99,7 +100,10 @@ fn log_to(folder: &Path) -> std::io::Result<()> {
     let lines = tracing_subscriber::fmt::layer()
         .with_ansi(false)
         .with_writer(Mutex::new(file));
-    let subscriber = tracing_subscriber::registry().with(levels).with(lines);
+    let subscriber = tracing_subscriber::registry()
+        .with(levels)
+        .with(lines)
+        .with(ram_app::Recent);
     if tracing::subscriber::set_global_default(subscriber).is_ok() {
         // The message of a panic could quote a secret, so only its place is kept.
         std::panic::set_hook(Box::new(|panic| {

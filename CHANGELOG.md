@@ -9,6 +9,14 @@ Nothing has been released, and nothing has been tried against live Roblox.
 
 ### Added
 
+- A fixed size for client windows, and windows per row, gap and order for the arranged grid.
+- Optionally the username, or the alias, in each client's window title.
+- Global hotkeys to close the client in front and to arrange windows.
+- A processor limit and mute for clients, for all accounts or one.
+- A status post to the Discord webhook now and then, with counts and load and no names.
+- The PC's processor, memory, Windows build and graphics card in About, and an error report to read, copy or
+  save. Nothing is sent.
+- All of the above that changes anything is off by default.
 - Rules that close a client whose window stops responding, one that never joins a game, and the biggest one when
   the PC's memory is nearly full. Timed restarts, for all accounts or one, and timed minimising and closing. All
   off by default.
@@ -34,3 +42,8 @@ Nothing has been released, and nothing has been tried against live Roblox.
 - **Open browser at…**: a Roblox address, group link or group ID, opened signed in as each selected account. Joining
   a group is still a button you press in the window.
 - **Copy**, **Launch link**: the `roblox://` link of a game, server or private server, which signs nobody in.
+
+### Fixed
+
+- A frame rate cap that a closing client wrote back is restored once no client runs.
+- Another program's window can no longer make Suigin exit at start as if it were already open.

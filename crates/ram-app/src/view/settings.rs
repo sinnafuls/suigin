@@ -5,6 +5,7 @@ mod launching;
 mod local_api;
 mod notifications;
 mod watcher;
+mod windows;
 
 use std::time::Duration;
 
@@ -49,7 +50,7 @@ fn show(app: &mut App, ui: &mut Ui) {
             ui.painter()
                 .vline(edge.right() - 0.5, edge.y_range(), (1.0, p.border));
             ui.spacing_mut().item_spacing.y = 2.0;
-            // Ten pages do not fit a low window at a high zoom.
+            // The pages do not all fit a low window at a high zoom.
             let tabs = egui::ScrollArea::vertical().id_salt("pages");
             tabs.show(ui, |ui| {
                 for (each, name) in Tab::ALL {
@@ -98,6 +99,7 @@ fn show(app: &mut App, ui: &mut Ui) {
                                 Tab::Launching => launching::show(app, ui),
                                 Tab::MultiInstance => multi_instance(app, ui),
                                 Tab::Watcher => watcher::show(app, ui),
+                                Tab::Windows => windows::show(app, ui),
                                 Tab::Notifications => notifications::show(app, ui),
                                 Tab::LocalApi => local_api::show(app, ui),
                                 Tab::Themes => themes(app, ui),

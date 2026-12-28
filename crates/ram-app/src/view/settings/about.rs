@@ -15,6 +15,7 @@ const LICENCE: &str = "https://github.com/sinnafuls/suigin/blob/master/LICENSE";
 pub(super) fn show(app: &mut App, ui: &mut Ui) {
     widgets::text(ui, &format!("Suigin {}", env!("CARGO_PKG_VERSION")));
     updates(app, ui);
+    pc(app, ui);
     let mut open = None;
     section(ui, "Credits", |ui| {
         let mut link = |ui: &mut Ui, title: &str, about: &str, button: &str, address| {
@@ -43,6 +44,36 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
     );
     if let Some(address) = open {
         app.open_link(address);
+    }
+}
+
+fn pc(app: &mut App, ui: &mut Ui) {
+    let mut report = false;
+    section(ui, "This PC", |ui| {
+        let Some(pc) = &app.services.page.pc else {
+            egui::Frame::new()
+                .inner_margin(12)
+                .show(ui, |ui| widgets::working(ui, "Reading\u{2026}"));
+            return;
+        };
+        for (name, value) in pc.rows() {
+            setting_row(ui, name, value, |_, _| {});
+        }
+        setting_row(ui, "Read here only. Not saved or sent.", "", |ui, _| {
+            let button = Button::new("Copy").name("Copy the PC details");
+            if ui.add(button).clicked() {
+                ui.ctx().copy_text(pc.text());
+            }
+        });
+    });
+    section(ui, "Something wrong?", |ui| {
+        let about = "A text to read, then copy or save and send yourself.";
+        setting_row(ui, "Error report", about, |ui, _| {
+            report = ui.add(Button::new("Error report\u{2026}")).clicked();
+        });
+    });
+    if report {
+        app.open_error_report();
     }
 }
 

@@ -7,6 +7,7 @@ use std::io;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -55,6 +56,8 @@ pub struct WindowsLauncher {
     settings: Mutex<LaunchSettings>,
     cookie_file: Mutex<Option<File>>,
     settings_file: Arc<RwLock<()>>,
+    /// Whether a client was started since the last [`settle`](ClientLauncher::settle).
+    launched: AtomicBool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -80,6 +83,7 @@ impl WindowsLauncher {
             settings: Mutex::new(settings),
             cookie_file: Mutex::new(None),
             settings_file: Arc::default(),
+            launched: AtomicBool::new(false),
         };
         launcher.recover_cap();
         launcher.update_cookie_hold();
@@ -252,6 +256,28 @@ impl ClientLauncher for WindowsLauncher {
         self.set_settings(settings.clone());
     }
 
+    fn settle(&self, clients_running: bool) {
+        // Not while a launch is under way.
+        let Ok(_alone) = self.settings_file.try_write() else {
+            return;
+        };
+        // A launch that ended after the clients were looked for may have
+        // started one that was not seen.
+        let launched = self.launched.swap(false, Ordering::SeqCst);
+        let Some(base) = self.env.local_app_data() else {
+            return;
+        };
+        let paths = fps::Paths::under(&base);
+        let done = if clients_running || launched {
+            fps::recover(&paths)
+        } else {
+            fps::finish(&paths)
+        };
+        if let Err(error) = done {
+            tracing::warn!(%error, "an earlier frame-rate cap was not restored");
+        }
+    }
+
     /// Returns once the program has started. The frame-rate cap is restored in
     /// the background, and later launches wait for that where they must.
     async fn launch(&self, request: LaunchRequest) -> Result<Option<ProcessKey>, LaunchError> {
@@ -274,6 +300,7 @@ impl ClientLauncher for WindowsLauncher {
         let logs = self.log_folder();
         let before = logs.as_deref().map(player_logs).unwrap_or_default();
         let (process, applied) = self.start(&settings, &request, cap)?;
+        self.launched.store(true, Ordering::SeqCst);
 
         let pending = Pending {
             _cap: applied,
@@ -483,6 +510,7 @@ mod tests {
         let journal = fps::Paths::under(env.path()).journal;
         std::fs::create_dir_all(journal.parent().unwrap()).unwrap();
         std::fs::write(&journal, "previous=-1\n").unwrap();
+        // A journal of an earlier version, which named no cap.
         launcher(&env, LaunchSettings::default());
         assert_eq!(env.settings(), XML);
         assert!(!journal.exists());
@@ -536,3 +564,7 @@ mod tests {
         std::fs::write(&cookies, "y").unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "settle_tests.rs"]
+mod settle_tests;

@@ -8,6 +8,7 @@ use ram_core::account::{DEFAULT_GROUP, JoinTarget, MAX_ALIAS_CHARS, MAX_DESCRIPT
 use ram_core::instance::{
     ProcessPriority, QuietHours, RelaunchPolicy, RestartOverride, WindowRect,
 };
+use ram_core::system::ClientOverride;
 use ram_core::{Account, AccountId};
 use time::Time;
 
@@ -30,6 +31,9 @@ pub(crate) struct Values {
     pub restart: RestartMode,
     /// Hours, as typed. Used with [`RestartMode::Hours`].
     pub restart_hours: String,
+    /// Processors, as typed. Empty to follow the setting, 0 for all.
+    pub cpu_limit: String,
+    pub mute: Option<bool>,
 }
 
 /// Which kind of [`RestartOverride`] is chosen.
@@ -126,6 +130,11 @@ impl Values {
                 RestartOverride::Hours(hours) => hours.to_string(),
                 _ => String::new(),
             },
+            cpu_limit: account
+                .client
+                .cpu_limit
+                .map_or_else(String::new, |n| n.to_string()),
+            mute: account.client.mute,
             alias: account.alias.clone(),
             description: account.description.clone(),
             group: account.group.clone(),
@@ -154,6 +163,7 @@ pub(crate) struct Edit {
     priority: Option<ProcessPriority>,
     relaunch: Option<RelaunchPolicy>,
     restart: Option<RestartOverride>,
+    client: Option<ClientOverride>,
 }
 
 impl Edit {
@@ -187,6 +197,9 @@ impl Edit {
         }
         if let Some(restart) = self.restart {
             account.restart = restart;
+        }
+        if let Some(client) = self.client {
+            account.client = client;
         }
     }
 }
@@ -286,6 +299,19 @@ impl Draft {
                         .filter(|&hours| hours > 0)
                         .ok_or("The restart time is a number of hours.")?,
                 ),
+            });
+        }
+        if (&new.cpu_limit, new.mute) != (&old.cpu_limit, old.mute) {
+            let cpu_limit = match new.cpu_limit.trim() {
+                "" => None,
+                text => Some(
+                    text.parse()
+                        .map_err(|_| "The processor limit must be a number.")?,
+                ),
+            };
+            edit.client = Some(ClientOverride {
+                cpu_limit,
+                mute: new.mute,
             });
         }
         Ok(edit)
