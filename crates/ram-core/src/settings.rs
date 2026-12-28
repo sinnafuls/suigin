@@ -26,6 +26,7 @@ pub struct Settings {
     pub system: SystemSettings,
     pub regions: RegionSettings,
     pub scripts: ScriptSettings,
+    pub captcha: CaptchaSettings,
 }
 
 impl Settings {
@@ -47,6 +48,11 @@ impl Settings {
         self.regions.enabled = false;
         self.regions.notice_accepted = false;
         self.scripts.leave_off();
+        self.captcha.enabled = false;
+        self.captcha.notice_accepted = false;
+        self.captcha.third_party = false;
+        self.captcha.third_party_notice_accepted = false;
+        self.captcha.in_app = false;
     }
 }
 
@@ -304,6 +310,72 @@ pub struct AppSecrets {
     pub completion_webhook: Option<SecretString>,
     /// Asked whether a goal is met.
     pub condition_endpoint: Option<SecretString>,
+    /// Keys and addresses used only when the user enables captcha solving.
+    pub yescaptcha_key: Option<SecretString>,
+    pub omocaptcha_key: Option<SecretString>,
+    pub third_party_solver_url: Option<SecretString>,
+    pub third_party_solver_token: Option<SecretString>,
+    pub status_report_url: Option<SecretString>,
+}
+
+/// Which image-captcha provider, if any, the user configured. Keys live in
+/// [`AppSecrets`], never here.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CaptchaProvider {
+    #[default]
+    None,
+    YesCaptcha,
+    OmoCaptcha,
+}
+
+/// Optional handling of Roblox's launch challenges. Everything here is off
+/// until the user accepts the notice; solving can spend the user's provider
+/// credit, and the optional third-party solver receives the account cookie.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CaptchaSettings {
+    pub enabled: bool,
+    /// Set when the user accepted the notice. Required for the above.
+    pub notice_accepted: bool,
+    pub solve_pow: bool,
+    pub solve_captcha: bool,
+    pub provider: CaptchaProvider,
+    /// Sends the account session to the configured third-party URL.
+    pub third_party: bool,
+    pub third_party_notice_accepted: bool,
+    /// Try solving inside the client's own WebView2 debug port. Unverified live.
+    pub in_app: bool,
+    /// Attempts per account per cycle before giving up.
+    pub max_calls: u32,
+    /// How long a browser challenge window may stay open.
+    pub browser_timeout_seconds: u32,
+}
+
+impl Default for CaptchaSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            notice_accepted: false,
+            solve_pow: true,
+            solve_captcha: true,
+            provider: CaptchaProvider::None,
+            third_party: false,
+            third_party_notice_accepted: false,
+            in_app: false,
+            max_calls: 2,
+            browser_timeout_seconds: 300,
+        }
+    }
+}
+
+impl CaptchaSettings {
+    pub fn on(&self) -> bool {
+        self.enabled && self.notice_accepted
+    }
+    pub fn third_party_on(&self) -> bool {
+        self.on() && self.third_party && self.third_party_notice_accepted
+    }
 }
 
 /// A named set of accounts to start together.
@@ -350,6 +422,9 @@ mod tests {
         assert!(settings.api.scopes.is_empty());
         assert!(!settings.regions.on());
         assert!(!settings.general.remove_finished);
+        assert!(!settings.captcha.on());
+        assert!(!settings.captcha.third_party_on());
+        assert_eq!(settings.captcha.provider, CaptchaProvider::None);
         assert!(settings.launch.suspend_after_launch.is_none());
         assert!(settings.launch.multi_instance_helper.is_none());
         assert!(!settings.launch.check_experience_ban);

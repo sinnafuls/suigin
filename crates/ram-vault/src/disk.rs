@@ -21,6 +21,11 @@ struct DataOut<'a> {
     discord_webhook: Option<&'a str>,
     completion_webhook: Option<&'a str>,
     condition_endpoint: Option<&'a str>,
+    yescaptcha_key: Option<&'a str>,
+    omocaptcha_key: Option<&'a str>,
+    third_party_solver_url: Option<&'a str>,
+    third_party_solver_token: Option<&'a str>,
+    status_report_url: Option<&'a str>,
     schedules: &'a Schedules,
 }
 
@@ -47,6 +52,16 @@ struct DataIn {
     completion_webhook: Option<SecretString>,
     #[serde(default, deserialize_with = "secret")]
     condition_endpoint: Option<SecretString>,
+    #[serde(default, deserialize_with = "secret")]
+    yescaptcha_key: Option<SecretString>,
+    #[serde(default, deserialize_with = "secret")]
+    omocaptcha_key: Option<SecretString>,
+    #[serde(default, deserialize_with = "secret")]
+    third_party_solver_url: Option<SecretString>,
+    #[serde(default, deserialize_with = "secret")]
+    third_party_solver_token: Option<SecretString>,
+    #[serde(default, deserialize_with = "secret")]
+    status_report_url: Option<SecretString>,
     #[serde(default)]
     schedules: Schedules,
 }
@@ -99,6 +114,11 @@ pub(crate) fn encode(data: &VaultData) -> Result<Zeroizing<Vec<u8>>, VaultError>
         discord_webhook: exposed(&data.secrets.discord_webhook),
         completion_webhook: exposed(&data.secrets.completion_webhook),
         condition_endpoint: exposed(&data.secrets.condition_endpoint),
+        yescaptcha_key: exposed(&data.secrets.yescaptcha_key),
+        omocaptcha_key: exposed(&data.secrets.omocaptcha_key),
+        third_party_solver_url: exposed(&data.secrets.third_party_solver_url),
+        third_party_solver_token: exposed(&data.secrets.third_party_solver_token),
+        status_report_url: exposed(&data.secrets.status_report_url),
         schedules: &data.schedules,
     };
     let fail = |_| VaultError::Corrupt("the data could not be serialised");
@@ -134,6 +154,11 @@ pub(crate) fn decode(plain: &[u8]) -> Result<VaultData, VaultError> {
             discord_webhook: data.discord_webhook,
             completion_webhook: data.completion_webhook,
             condition_endpoint: data.condition_endpoint,
+            yescaptcha_key: data.yescaptcha_key,
+            omocaptcha_key: data.omocaptcha_key,
+            third_party_solver_url: data.third_party_solver_url,
+            third_party_solver_token: data.third_party_solver_token,
+            status_report_url: data.status_report_url,
         },
         schedules: data.schedules,
     })

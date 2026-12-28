@@ -3,6 +3,7 @@
 //! These are the contracts between crates. Only the lead changes them.
 
 pub mod account;
+pub mod challenge;
 pub mod clock;
 pub mod error;
 pub mod event;
