@@ -1584,17 +1584,5 @@ fn set_risky(settings: &mut Settings, risk: Risk, on: bool) {
 
 /// Imported settings never turn on what needs a notice first.
 pub(crate) fn leave_risky_off(settings: &mut Settings) {
-    for risk in [
-        Risk::MultiInstance,
-        Risk::CookieFile,
-        Risk::LocalApi,
-        Risk::ReadCookies,
-        Risk::AutoRefresh,
-        Risk::Regions,
-    ] {
-        set_risky(settings, risk, false);
-    }
-    settings.regions.notice_accepted = false;
-    settings.launch.multi_instance_risk_accepted = false;
-    settings.general.auto_refresh_risk_accepted = false;
+    settings.leave_risky_off();
 }

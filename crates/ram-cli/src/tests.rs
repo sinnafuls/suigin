@@ -537,6 +537,7 @@ fn a_session_name_that_fits_two_is_ambiguous() {
     assert!(failure.message.contains("a (0 accounts); A (0 accounts)"));
 }
 
+mod done;
 mod lag;
 
 #[tokio::test(start_paused = true)]

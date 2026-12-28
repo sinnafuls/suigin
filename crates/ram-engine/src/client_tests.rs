@@ -84,6 +84,11 @@ fn minutes(count: i64) -> OffsetDateTime {
 
 impl Rig {
     async fn new(multi: bool) -> Self {
+        Self::on(Arc::new(MemoryVault::default()), multi).await
+    }
+
+    /// A new start of the app over `vault`.
+    async fn on(vault: Arc<MemoryVault>, multi: bool) -> Self {
         let api = MockApi::default()
             .with_user("FAKE-COOKIE-1", 1, "fake_one")
             .with_user("FAKE-COOKIE-2", 2, "fake_two");
@@ -106,7 +111,7 @@ impl Rig {
         // Not `with_clients`: its background scan would run between the steps of
         // a slow test. The tests scan by hand.
         let engine = Engine::build(
-            Store::new(Arc::new(MemoryVault::default())),
+            Store::new(vault),
             api.clone(),
             Arc::new(NoImporter),
             Some(ClientParts {

@@ -25,6 +25,7 @@ enum Route {
     Accounts,
     Account(AccountId),
     Edit(AccountId),
+    Done(AccountId),
     Cookie(AccountId),
     Blocked(AccountId),
     Block(AccountId, bool),
@@ -49,7 +50,7 @@ impl Route {
             | Self::Clients
             | Self::Sessions
             | Self::Events => ApiScope::ReadAccounts,
-            Self::Edit(_) => ApiScope::EditAccounts,
+            Self::Edit(_) | Self::Done(_) => ApiScope::EditAccounts,
             Self::Launch | Self::Follow | Self::Queue | Self::Close | Self::StartSession(_) => {
                 ApiScope::Launch
             }
@@ -73,6 +74,7 @@ impl Route {
                 (Method::PATCH, Self::Edit(id(account)?))
             }
             ["v1", "accounts", account] => (get, Self::Account(id(account)?)),
+            ["v1", "accounts", account, "done"] => (post, Self::Done(id(account)?)),
             ["v1", "accounts", account, "cookie"] => (post, Self::Cookie(id(account)?)),
             ["v1", "accounts", account, "blocked"] => (get, Self::Blocked(id(account)?)),
             ["v1", "accounts", account, "block"] => (post, Self::Block(id(account)?, true)),
@@ -179,6 +181,12 @@ pub(crate) fn check_description(description: Option<&str>) -> Result<(), Refusal
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct DoneBody {
+    done: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct LaunchBody {
     account: AccountId,
     place: u64,
@@ -254,6 +262,12 @@ pub(crate) async fn run(
             engine
                 .edit_account(id, |account| edit.apply(account))
                 .await?;
+            ok(&json!({}))
+        }
+        Route::Done(id) => {
+            let body: DoneBody = parse(&body)?;
+            account(shared, id)?;
+            engine.set_done(&[id], body.done).await?;
             ok(&json!({}))
         }
         Route::Cookie(id) => {

@@ -110,8 +110,12 @@ Constructors the engine and front ends rely on. Errors are the `ram-core` types.
 
 ## Schedules
 
-- Place lists and timed switches live in the vault (`ram_core::schedule`); what a
-  switch has seen of the current turn does not.
+- Place lists and timed switches live in the vault (`ram_core::schedule`), as do
+  a turn's account and how long it has run, so a restart of the app goes on with
+  it. Only awake time seen by the watcher counts.
+- A switch writes that at once. Otherwise it is written once a minute of awake
+  time and on close, with `Vault::save_progress`, which takes no backup: routine
+  progress must not push older versions out.
 - The timed switch runs after each scan of the clients and counts the same awake
   time as the other client timers. It closes a client through
   `Engine::close_client`, so no relaunch follows, and only when the next account
@@ -120,7 +124,9 @@ Constructors the engine and front ends rely on. Errors are the `ram-core` types.
   expired, restricted or asked for a security check, a launch in the group that
   was tried and failed, or disconnect code 267, 268, 524 or 600 turns the group's
   switch off and says so.
-- Restoring a backup and importing turn every switch off.
+- Restoring or recovering a backup and importing turn every switch off, and turn
+  off what needs a notice first (`Settings::leave_risky_off`; an import only when
+  it brings settings). Unlocking changes neither.
 - The completion webhook takes any `https` address, so `ram-app` resolves the name
   itself, refuses it unless every address is public, connects only to those, and
   uses no proxy and no redirect.

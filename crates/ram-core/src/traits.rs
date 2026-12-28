@@ -194,6 +194,11 @@ pub trait Vault: Send + Sync {
     /// Atomic, verified by reading back, and keeps the previous version as a
     /// backup. An empty account list is saved like any other.
     fn save(&self, data: &VaultData, key: &VaultKey) -> Result<(), VaultError>;
+    /// Like [`Vault::save`], for a change that is not worth a backup: it must
+    /// not push older versions out.
+    fn save_progress(&self, data: &VaultData, key: &VaultKey) -> Result<(), VaultError> {
+        self.save(data, key)
+    }
     /// Newest first.
     fn backups(&self) -> Result<Vec<Backup>, VaultError>;
     /// Reads a backup without changing the live file.

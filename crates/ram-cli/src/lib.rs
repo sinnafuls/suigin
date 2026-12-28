@@ -49,6 +49,16 @@ enum Command {
     Status,
     /// Start one account.
     Launch(Launch),
+    /// Mark an account as finished.
+    Done {
+        /// Alias, username or user ID.
+        account: String,
+    },
+    /// Take the finished mark away.
+    Undone {
+        /// Alias, username or user ID.
+        account: String,
+    },
     /// Saved sets of accounts and games.
     #[command(subcommand)]
     Session(SessionCommand),
@@ -293,6 +303,8 @@ async fn execute(cli: Cli, host: &mut Host, output: &mut Output<'_>) -> Result<(
             Ok(())
         }
         Command::Launch(launch) => start_one(&backend, launch, host, output).await,
+        Command::Done { account } => mark(&backend, account, true, output).await,
+        Command::Undone { account } => mark(&backend, account, false, output).await,
         Command::Session(SessionCommand::Start { name }) => {
             let sessions = backend.sessions().await?;
             let session = names::session(&sessions, name)?;
@@ -333,6 +345,26 @@ async fn start_one(
         }
         Backend::App(api) => api.launch(account.id, spec.as_ref(), follow, output).await,
     }
+}
+
+async fn mark(
+    backend: &Backend,
+    name: &str,
+    done: bool,
+    output: &mut Output<'_>,
+) -> Result<(), Failure> {
+    let accounts = backend.accounts().await?;
+    let account = names::account(&accounts, name)?;
+    match backend {
+        Backend::Direct(engine) => engine.set_done(&[account.id], done).await?,
+        Backend::App(api) => api.set_done(account.id, done).await?,
+    }
+    let report = serde_json::json!({ "account": account.id, "done": done });
+    output.show(&report, || {
+        let word = if done { "done" } else { "not done" };
+        format!("{}: marked as {word}", account.username)
+    });
+    Ok(())
 }
 
 fn account_table(accounts: &[AccountView]) -> String {

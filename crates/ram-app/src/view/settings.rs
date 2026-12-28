@@ -258,6 +258,17 @@ fn general(app: &mut App, ui: &mut Ui) {
         };
         let title = "Renew old sign-ins by itself";
         risky(app, ui, Risk::AutoRefresh, on, title, about);
+        optional(
+            ui,
+            (
+                "Call a sign-in old",
+                "A session check says so after this long without a new one.",
+            ),
+            &mut app.editing.general.stale_days,
+            30,
+            1..=3650,
+            " days",
+        );
     });
 }
 

@@ -7,6 +7,7 @@ use ram_core::traits::{AuthApi, CookieSink, Vault};
 
 use super::*;
 
+mod reset;
 mod safety;
 
 /// A vault whose saves can be made to fail.

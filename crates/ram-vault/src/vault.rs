@@ -169,26 +169,10 @@ impl FileVault {
         }
         Ok(target)
     }
-}
 
-impl Vault for FileVault {
-    fn exists(&self) -> bool {
-        // "Cannot tell" counts as present, so nobody starts a new vault over it.
-        self.dir.join(LIVE).try_exists().unwrap_or(true)
-            || self.backup_names().map_or(true, |names| !names.is_empty())
-    }
-
-    fn needs_password(&self) -> Result<bool, VaultError> {
-        let _lock = self.locked()?;
-        format::needs_password(&self.read_live()?)
-    }
-
-    fn open(&self, key: &VaultKey) -> Result<VaultData, VaultError> {
-        let _lock = self.locked()?;
-        disk::decode(&format::open(&self.read_live()?, key)?)
-    }
-
-    fn save(&self, data: &VaultData, key: &VaultKey) -> Result<(), VaultError> {
+    /// Replaces the live file, keeping the version before as a backup when
+    /// `keep` is set.
+    fn write(&self, data: &VaultData, key: &VaultKey, keep: bool) -> Result<(), VaultError> {
         let _lock = self.locked()?;
         let live_path = self.dir.join(LIVE);
         let live = match read_bounded(&live_path) {
@@ -211,7 +195,8 @@ impl Vault for FileVault {
 
         let result = (|| {
             write_verified(&temp, &sealed, &data_key)?;
-            let backup = live.as_ref().map(|live| self.back_up(live)).transpose()?;
+            let previous = live.as_ref().filter(|_| keep);
+            let backup = previous.map(|live| self.back_up(live)).transpose()?;
             if let Err(error) = replace(&temp, &live_path) {
                 // Nothing changed, so this backup would only push out an older one.
                 if let Some(backup) = backup {
@@ -232,6 +217,32 @@ impl Vault for FileVault {
             }
         }
         result
+    }
+}
+
+impl Vault for FileVault {
+    fn exists(&self) -> bool {
+        // "Cannot tell" counts as present, so nobody starts a new vault over it.
+        self.dir.join(LIVE).try_exists().unwrap_or(true)
+            || self.backup_names().map_or(true, |names| !names.is_empty())
+    }
+
+    fn needs_password(&self) -> Result<bool, VaultError> {
+        let _lock = self.locked()?;
+        format::needs_password(&self.read_live()?)
+    }
+
+    fn open(&self, key: &VaultKey) -> Result<VaultData, VaultError> {
+        let _lock = self.locked()?;
+        disk::decode(&format::open(&self.read_live()?, key)?)
+    }
+
+    fn save(&self, data: &VaultData, key: &VaultKey) -> Result<(), VaultError> {
+        self.write(data, key, true)
+    }
+
+    fn save_progress(&self, data: &VaultData, key: &VaultKey) -> Result<(), VaultError> {
+        self.write(data, key, false)
     }
 
     fn backups(&self) -> Result<Vec<Backup>, VaultError> {

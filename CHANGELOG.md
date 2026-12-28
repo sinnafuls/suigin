@@ -5,6 +5,22 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 
 ## [Unreleased]
 
+### Added
+
+- **Call a sign-in old** in General settings: after how many days a session check says so (30, as before), or never.
+- `suigin done` and `suigin undone`, and `POST /v1/accounts/{id}/done`, so that other programs can mark an account
+  as finished.
+
+### Changed
+
+- A bulk session check waits as long as Roblox asks after a rate limit, up to 24 hours, instead of at most five
+  minutes. It can be cancelled during the wait.
+- The timed switch keeps a turn's progress when Suigin is restarted. Time while Suigin is closed is not counted.
+
+### Fixed
+
+- Restoring or recovering a backup now turns off the settings that need a notice first, as an import does.
+
 ## [1.0.0] - 2026-12-28
 
 The first release. Launching, game tracking, the server list and the signed-in browser have been tried on live

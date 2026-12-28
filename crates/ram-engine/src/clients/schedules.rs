@@ -24,9 +24,11 @@ use crate::{Engine, EngineError, Notifier, store};
 const LOOK_AGAIN: Duration = Duration::from_secs(5 * 60);
 const HOUR: Duration = Duration::from_secs(60 * 60);
 
-/// What one group's timed switch has seen.
-// shortcut: kept in memory, so a turn counts from zero after a restart of the
-// app; upgrade when users close the app during turns of several hours.
+/// How often the progress of running turns is written.
+const KEEP_EVERY: Duration = Duration::from_secs(60);
+
+/// What one group's timed switch has seen. `active` and `ran` are also kept in
+/// the vault, on [`ram_core::schedule::GroupSwitch`].
 #[derive(Default)]
 struct Run {
     /// The account whose turn it is.
@@ -44,6 +46,8 @@ struct Run {
 #[derive(Default)]
 pub(crate) struct State {
     runs: Mutex<HashMap<String, Run>>,
+    /// Awake time when progress was last written.
+    kept_at: Mutex<Duration>,
     /// One switch at a time, whether timed or asked for.
     switching: tokio::sync::Mutex<()>,
     pub(crate) notifier: OnceLock<Arc<dyn Notifier>>,
@@ -205,13 +209,17 @@ impl Engine {
     ) -> Result<(), EngineError> {
         // Turning it on or off starts the count again.
         let before = self.schedules()?.switch(group).map(|s| s.enabled);
-        if before != Some(enabled) {
+        let turned = before != Some(enabled);
+        if turned {
             lock(&self.scheduled.runs).remove(group);
         }
         self.change(|data| {
             let switch = data.schedules.switch_mut(group);
             switch.enabled = enabled;
             switch.hours = hours.max(1);
+            if turned {
+                switch.forget_turn();
+            }
             if enabled {
                 switch.stopped = None;
             }
@@ -236,6 +244,7 @@ impl Engine {
             .change(|data| {
                 let switch = data.schedules.switch_mut(group);
                 switch.enabled = false;
+                switch.forget_turn();
                 switch.stopped = Some(reason.clone());
             })
             .await;
@@ -281,6 +290,32 @@ impl Engine {
         }
     }
 
+    /// Notes a turn's progress for the next save. `true` when it is another
+    /// account's turn than the one noted before.
+    fn keep_turn(&self, group: &str, active: Option<AccountId>, ran: Duration) -> bool {
+        let mut new_turn = false;
+        self.store.stage_progress(|data| {
+            let switches = &mut data.schedules.switches;
+            let Some(switch) = switches.iter_mut().find(|s| s.group == group && s.enabled) else {
+                return false;
+            };
+            if switch.active == active && switch.ran == ran {
+                return false;
+            }
+            new_turn = switch.active != active;
+            switch.active = active;
+            switch.ran = ran;
+            true
+        });
+        new_turn
+    }
+
+    async fn write_progress(&self) {
+        if let Err(error) = self.store.save().await {
+            self.warn(Severity::Error, &error);
+        }
+    }
+
     /// Lets the enabled timed switches run in this process.
     pub fn run_timed_switches(&self) {
         self.scheduled.timed.store(true, Ordering::SeqCst);
@@ -302,6 +337,8 @@ impl Engine {
             .filter(|s| s.enabled)
             .collect();
         lock(&self.scheduled.runs).retain(|group, _| enabled.iter().any(|s| s.group == *group));
+        let mut new_turn = false;
+        let any = !enabled.is_empty();
         for switch in enabled {
             let group = switch.group.as_str();
             let Ok(all) = self.store.read(|data| members(data, group)) else {
@@ -310,6 +347,8 @@ impl Engine {
             let mut run = {
                 let mut runs = lock(&self.scheduled.runs);
                 runs.remove(group).unwrap_or_else(|| Run {
+                    active: switch.active,
+                    ran: switch.ran,
                     seen: awake,
                     ..Run::default()
                 })
@@ -395,8 +434,22 @@ impl Engine {
                 .schedules()
                 .is_ok_and(|s| s.switch(group).is_some_and(|s| s.enabled));
             if on {
+                new_turn |= self.keep_turn(group, run.active, run.ran);
                 lock(&self.scheduled.runs).insert(switch.group.clone(), run);
             }
+        }
+        // Another account's turn is written at once, the time it has run now
+        // and then.
+        let due = {
+            let mut kept_at = lock(&self.scheduled.kept_at);
+            let due = new_turn || any && awake.saturating_sub(*kept_at) >= KEEP_EVERY;
+            if due {
+                *kept_at = awake;
+            }
+            due
+        };
+        if due {
+            self.write_progress().await;
         }
     }
 
@@ -525,6 +578,8 @@ impl Engine {
                 ..Run::default()
             };
         }
+        self.keep_turn(group, Some(next), Duration::ZERO);
+        self.write_progress().await;
         Ok(next)
     }
 

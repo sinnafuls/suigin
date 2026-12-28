@@ -12,6 +12,8 @@ use ram_core::{AccountState, ApiError};
 
 use super::*;
 
+mod progress;
+
 const STEP: u64 = 600;
 
 /// Scans ten minutes apart, so that six make the hour of the switch.
@@ -33,7 +35,11 @@ impl Turns {
     }
 
     async fn with_timer(timer: bool) -> Self {
-        let mut rig = Rig::new(true).await;
+        Self::over(Arc::new(MemoryVault::default()), timer).await
+    }
+
+    async fn over(vault: Arc<MemoryVault>, timer: bool) -> Self {
+        let mut rig = Rig::on(vault, true).await;
         if timer {
             rig.engine.run_timed_switches();
         }
