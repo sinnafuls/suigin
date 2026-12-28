@@ -17,6 +17,7 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
 };
+use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
@@ -29,6 +30,7 @@ use windows_sys::Win32::System::Threading::{
     PROCESS_SET_LIMITED_INFORMATION, PROCESS_TERMINATE, QueryFullProcessImageNameW,
     SetPriorityClass, TerminateProcess,
 };
+use windows_sys::Win32::System::WindowsProgramming::DRIVE_REMOTE;
 use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
 };
@@ -64,6 +66,13 @@ fn wide_text(buffer: &[u16]) -> String {
 pub fn processor_count() -> u32 {
     // SAFETY: takes a constant and has no pointers.
     unsafe { GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) }.max(1)
+}
+
+/// Whether the drive with this letter is on another computer.
+pub fn is_network_drive(letter: u8) -> bool {
+    let root = [u16::from(letter), u16::from(b':'), u16::from(b'\\'), 0];
+    // SAFETY: `root` is a NUL-terminated string that outlives the call.
+    unsafe { GetDriveTypeW(root.as_ptr()) == DRIVE_REMOTE }
 }
 
 /// Percentage of physical memory in use.
@@ -175,14 +184,19 @@ impl Process {
 
     /// File name of the executable.
     pub fn image_name(&self) -> io::Result<String> {
+        let path = self.image_path()?;
+        Ok(path.rsplit('\\').next().unwrap_or_default().to_owned())
+    }
+
+    /// Full path of the executable.
+    pub fn image_path(&self) -> io::Result<String> {
         let mut buffer = vec![0u16; 32_768];
         let mut length = buffer.len() as u32;
         // SAFETY: `length` holds the capacity of `buffer`.
         check(unsafe {
             QueryFullProcessImageNameW(self.raw(), 0, buffer.as_mut_ptr(), &mut length)
         })?;
-        let path = wide_text(&buffer);
-        Ok(path.rsplit('\\').next().unwrap_or_default().to_owned())
+        Ok(wide_text(&buffer))
     }
 
     pub fn working_set(&self) -> io::Result<u64> {

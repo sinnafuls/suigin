@@ -14,7 +14,7 @@ use ram_core::settings::LaunchSettings;
 use ram_engine::{ClientParts, Engine, Store};
 use ram_launch::{NamedObjectGuard, WindowsLauncher};
 use ram_vault::{FileVault, LegacyFiles};
-use ram_watch::{WindowsProcesses, WindowsTuning};
+use ram_watch::{WindowsHosts, WindowsProcesses, WindowsTuning};
 use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::layer::SubscriberExt;
 
@@ -69,6 +69,7 @@ fn start() -> Result<(), String> {
         Engine::with_clients(store, Arc::new(api), Arc::new(LegacyFiles::new()), parts)
     };
     engine.tune_with(Arc::new(WindowsTuning::new(&folder)));
+    engine.scripts_with(local, Arc::new(WindowsHosts));
     let host = Host {
         data_folder: folder,
         exe: exe.clone(),

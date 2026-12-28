@@ -10,7 +10,7 @@ use time::OffsetDateTime;
 use crate::app::App;
 use crate::browser::{BrowserSignIn, SignInStep};
 use crate::clipboard::SecretKind;
-use crate::dialog::{CookieEntry, Dialog, Import, ImportStep, Restore};
+use crate::dialog::{CookieEntry, Dialog, Import, ImportStep, Restore, Risk};
 use crate::icons::{self, Icon};
 use crate::paste::Outcome;
 use crate::quick_login::{APPROVE_AFTER, AddAccount, AddStep, QuickLogin, Step, identified};
@@ -224,10 +224,19 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) -> Option<Rect> {
         Dialog::Risk(risk) => {
             let focus = first_frame(ui.ctx(), "risk");
             let (what, risks) = risk.notice();
+            let address = match risk {
+                Risk::Tracker => Some(&app.editing.scripts.tracker.url),
+                Risk::GameChange => Some(&app.editing.scripts.game_change.url),
+                _ => None,
+            };
+            let what = match address {
+                Some(url) => format!("{what} Address: {url}"),
+                None => what.to_owned(),
+            };
             let answer = widgets::risk_notice(
                 ui,
                 risk.title(),
-                what,
+                &what,
                 risks,
                 "I understand, turn it on",
                 focus,

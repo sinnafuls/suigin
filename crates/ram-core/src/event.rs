@@ -75,6 +75,8 @@ pub enum Severity {
 pub enum Event {
     /// Accounts, sessions, favourites or settings changed. Fetch them again.
     DataChanged,
+    /// What script hosts and their files say changed. Fetch it again.
+    ScriptsChanged,
     Launch {
         account: AccountId,
         #[serde(flatten)]

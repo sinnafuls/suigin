@@ -10,6 +10,7 @@ mod dialogs;
 mod frame;
 mod games;
 mod gate;
+pub(crate) mod goals;
 mod launch_bar;
 mod list;
 mod palette;
@@ -18,7 +19,7 @@ mod report;
 mod running;
 mod schedules;
 mod sessions;
-mod settings;
+pub(crate) mod settings;
 mod tools;
 
 pub(crate) use games::{GameDialog, GameTab, Games};

@@ -6,12 +6,14 @@ pub mod account;
 pub mod clock;
 pub mod error;
 pub mod event;
+pub mod goals;
 pub mod instance;
 #[cfg(any(test, feature = "mock"))]
 pub mod mock;
 pub mod quick_login;
 pub mod roblox;
 pub mod schedule;
+pub mod scripts;
 pub mod secret;
 pub mod settings;
 pub mod state;

@@ -26,6 +26,7 @@ use tokio::sync::broadcast;
 use uuid::Uuid;
 
 pub(crate) mod schedules;
+pub(crate) mod scripts;
 
 use crate::health::Verdict;
 use crate::watch::{Goal, Scan, Watch, Watched};
@@ -883,6 +884,7 @@ impl Engine {
             .await?;
         self.remember_windows(clients, settings.watch, now.local)
             .await?;
+        self.run_scripts(clients, awake).await;
         self.run_schedules(clients, awake).await;
         Ok(())
     }

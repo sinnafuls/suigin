@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use crate::account::{AccountId, JoinTarget, PlaceId};
 use crate::instance::{WatchRules, WindowRect};
+use crate::scripts::ScriptSettings;
 use crate::secret::SecretString;
 use crate::system::SystemSettings;
 
@@ -24,6 +25,7 @@ pub struct Settings {
     pub theme: Theme,
     pub system: SystemSettings,
     pub regions: RegionSettings,
+    pub scripts: ScriptSettings,
 }
 
 impl Settings {
@@ -39,6 +41,7 @@ impl Settings {
         self.general.auto_refresh_risk_accepted = false;
         self.regions.enabled = false;
         self.regions.notice_accepted = false;
+        self.scripts.leave_off();
     }
 }
 
@@ -275,6 +278,8 @@ pub struct AppSecrets {
     pub api_token: Option<SecretString>,
     pub discord_webhook: Option<SecretString>,
     pub completion_webhook: Option<SecretString>,
+    /// Asked whether a goal is met.
+    pub condition_endpoint: Option<SecretString>,
 }
 
 /// A named set of accounts to start together.

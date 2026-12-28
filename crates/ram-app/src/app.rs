@@ -10,6 +10,7 @@ use eframe::egui;
 use ram_core::account::JoinTarget;
 use ram_core::instance::{InstanceSnapshot, WindowRect};
 use ram_core::roblox::Presence;
+use ram_core::scripts::RemoteLoader;
 use ram_core::settings::{ApiScope, FavouriteGame, RecentGame, Settings, Theme};
 use ram_core::traits::{Backup, VaultKey};
 use ram_core::{
@@ -32,6 +33,7 @@ use crate::draft::Draft;
 use crate::launch::{LaunchForm, Mode, fields_of, game_target, user_target};
 use crate::services::Services;
 pub(crate) use crate::view::Page;
+use crate::view::settings::scripts::ScriptsPage;
 use crate::view::{GameTab, Games, Running, ScheduleDialog, SchedulePage, Sessions, Tools};
 use crate::widgets::Face;
 use crate::{FrameReport, Probe, Scene, theme, win};
@@ -125,6 +127,7 @@ pub(crate) enum Tab {
     Watcher,
     Windows,
     Notifications,
+    Scripts,
     LocalApi,
     Themes,
     Backups,
@@ -133,13 +136,14 @@ pub(crate) enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [(Self, &'static str); 11] = [
+    pub const ALL: [(Self, &'static str); 12] = [
         (Self::General, "General"),
         (Self::Launching, "Launching"),
         (Self::MultiInstance, "Multi-instance"),
         (Self::Watcher, "Watcher"),
         (Self::Windows, "Windows"),
         (Self::Notifications, "Notifications"),
+        (Self::Scripts, "Scripts"),
         (Self::LocalApi, "Local API"),
         (Self::Themes, "Themes"),
         (Self::Backups, "Backups"),
@@ -253,6 +257,7 @@ pub(crate) struct App {
 
     pub games: Games,
     pub schedule: SchedulePage,
+    pub scripts: ScriptsPage,
     /// The account tools, while that subpage is open.
     pub tools: Option<Tools>,
 
@@ -324,6 +329,7 @@ impl App {
             instances: HashMap::new(),
             games: Games::default(),
             schedule: SchedulePage::default(),
+            scripts: ScriptsPage::default(),
             tools: None,
             favourites: Vec::new(),
             recent: Vec::new(),
@@ -507,6 +513,7 @@ impl App {
                     self.instances.remove(&account);
                 }
             }
+            Event::ScriptsChanged => self.load_scripts(),
             // Only the Running page shows these.
             Event::QueuePaused { .. } | Event::Relaunch { .. } => {}
         }
@@ -537,6 +544,7 @@ impl App {
         self.load_running();
         self.load_sessions();
         self.load_schedules();
+        self.load_scripts();
         self.time_presence();
         self.sync_services();
     }
@@ -1499,6 +1507,14 @@ impl App {
             }
             Scene::Palette => self.open_palette(),
             Scene::Schedules => self.open_page(Page::Schedules),
+            Scene::Goals => {
+                self.open_page(Page::Schedules);
+                self.schedule.goals.reveal = true;
+            }
+            Scene::Scripts => {
+                self.open_settings(Tab::Scripts);
+                self.find_hosts();
+            }
             Scene::RemoveFinished => {
                 self.open_page(Page::Schedules);
                 self.ask_remove_finished();
@@ -1573,6 +1589,8 @@ fn set_risky(settings: &mut Settings, risk: Risk, on: bool) {
             settings.regions.enabled = on;
             settings.regions.notice_accepted |= on;
         }
+        Risk::Tracker => accept(&mut settings.scripts.tracker, on),
+        Risk::GameChange => accept(&mut settings.scripts.game_change, on),
         Risk::ReadCookies => {
             settings.api.scopes.retain(|s| *s != ApiScope::ReadCookies);
             if on {
@@ -1580,6 +1598,11 @@ fn set_risky(settings: &mut Settings, risk: Risk, on: bool) {
             }
         }
     }
+}
+
+/// A remote script is on for the address the notice showed, and no other.
+fn accept(loader: &mut RemoteLoader, on: bool) {
+    loader.accepted_url = on.then(|| loader.url.clone());
 }
 
 /// Imported settings never turn on what needs a notice first.

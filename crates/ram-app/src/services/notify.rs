@@ -72,6 +72,12 @@ impl Notifier for Outside {
             .await
     }
 
+    async fn condition(&self, url: &SecretString, body: &str) -> Option<bool> {
+        super::completion::Completion::default()
+            .condition(url, body)
+            .await
+    }
+
     async fn webhook(&self, url: &SecretString, text: &str) -> bool {
         let (Some(http), Some(url)) = (&self.http, self.target(url.expose())) else {
             return false;

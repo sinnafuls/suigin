@@ -1,0 +1,621 @@
+//! Script hosts, what their scripts report and goals. A child of `clients`,
+//! which holds the watcher and the timed switch.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, SystemTime};
+
+use ram_core::goals::{Goal as ScriptGoal, GoalProfile, Stats};
+use ram_core::instance::ProcessKey;
+use ram_core::schedule::{ListOwner, may_switch_to};
+use ram_core::scripts::{
+    AccountScripts, Heartbeat, HostControl, HostKind, STALE_AFTER, ScriptHost, ScriptSettings,
+    ScriptStatus, StatsRead,
+};
+use ram_core::{AccountId, ApiError, Event, SecretString, Severity, UserId, WatchError};
+use ram_watch::workspace;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+
+use super::{Clients, blocking, lock};
+use crate::{Engine, EngineError, store};
+
+/// How often the scripts are looked at again when no setting changed.
+const SYNC_EVERY: Duration = Duration::from_secs(30);
+/// The least time between two questions to the condition endpoint about one
+/// account.
+const ASK_EVERY: Duration = Duration::from_secs(60);
+
+/// What was seen of the files of one client.
+struct Seen {
+    process: ProcessKey,
+    /// The newest server time the heartbeat named, and when it last moved on.
+    beat: Option<(OffsetDateTime, Duration)>,
+    moved: bool,
+    /// The stats file as last read, and when a write was last seen.
+    file: Option<(SystemTime, Vec<u8>)>,
+    wrote: Option<Duration>,
+}
+
+impl Seen {
+    fn new(process: ProcessKey) -> Self {
+        Self {
+            process,
+            beat: None,
+            moved: false,
+            file: None,
+            wrote: None,
+        }
+    }
+
+    /// Freshness comes from the server's time moving on between two looks,
+    /// timed on the awake clock. The PC's clock has no part in it.
+    fn heartbeat(
+        &mut self,
+        time: Option<OffsetDateTime>,
+        unreadable: bool,
+        awake: Duration,
+    ) -> Heartbeat {
+        if let Some(time) = time {
+            match self.beat {
+                None => self.beat = Some((time, awake)),
+                Some((last, _)) if time > last => {
+                    self.beat = Some((time, awake));
+                    self.moved = true;
+                }
+                Some(_) => {}
+            }
+        }
+        match self.beat {
+            None if unreadable => Heartbeat::Unreadable,
+            None => Heartbeat::NotSeen,
+            Some((_, at)) if awake.saturating_sub(at) > STALE_AFTER => Heartbeat::Stale,
+            Some(_) if self.moved => Heartbeat::Fresh,
+            Some(_) => Heartbeat::Waiting,
+        }
+    }
+
+    /// The stats, when a write of them was seen recently.
+    fn stats(
+        &mut self,
+        found: Option<Result<(SystemTime, Vec<u8>), &'static str>>,
+        awake: Duration,
+    ) -> (StatsRead, Option<Stats>) {
+        let (written, bytes) = match found {
+            None => return (StatsRead::NotSeen, None),
+            Some(Err(why)) => return (StatsRead::Unreadable(why.to_owned()), None),
+            Some(Ok(found)) => found,
+        };
+        let stats = match serde_json::from_slice::<Stats>(&bytes) {
+            Ok(stats) => stats,
+            // Only the place: the message could quote the file.
+            Err(error) => {
+                let why = format!("Not as expected at line {}.", error.line());
+                return (StatsRead::Unreadable(why), None);
+            }
+        };
+        let now = (written, bytes);
+        if self.file.as_ref().is_some_and(|before| *before != now) {
+            self.wrote = Some(awake);
+        }
+        self.file = Some(now);
+        match self.wrote {
+            None => (StatsRead::Waiting, None),
+            Some(at) if awake.saturating_sub(at) > STALE_AFTER => (StatsRead::Stale, None),
+            Some(_) => (StatsRead::Fresh, Some(stats)),
+        }
+    }
+}
+
+/// The server time a heartbeat of `username` names.
+fn beat_time(bytes: &[u8], username: &str) -> Option<OffsetDateTime> {
+    let beat: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    let ours = beat["playerName"].as_str()?.eq_ignore_ascii_case(username);
+    ours.then(|| OffsetDateTime::parse(beat["time"].as_str()?, &Rfc3339).ok())?
+}
+
+#[derive(Default)]
+struct Inner {
+    status: ScriptStatus,
+    seen: HashMap<AccountId, Seen>,
+    /// The settings the folders were last brought in line with, and when.
+    synced: Option<(ScriptSettings, Duration)>,
+    /// Folders written to, with their roots, so that they are cleared once they
+    /// are no longer approved.
+    folders: HashSet<(PathBuf, PathBuf)>,
+    asked: HashMap<AccountId, Duration>,
+}
+
+#[derive(Default)]
+pub(crate) struct State {
+    env: OnceLock<(PathBuf, Arc<dyn HostControl>)>,
+    inner: Mutex<Inner>,
+    /// Clients whose goal was met: their account's turn is over.
+    met: Mutex<HashMap<AccountId, ProcessKey>>,
+    endpoint_failed: AtomicBool,
+    /// One sync at a time: they share the temporary files.
+    syncing: tokio::sync::Mutex<()>,
+}
+
+fn refused(why: &'static str) -> EngineError {
+    ApiError::InvalidInput(why).into()
+}
+
+/// One running client, and what is needed to judge it.
+struct Subject {
+    id: AccountId,
+    process: ProcessKey,
+    username: String,
+    user: UserId,
+    eligible: bool,
+    goal: Option<GoalProfile>,
+}
+
+/// What the workspaces hold for one account.
+struct Found {
+    beat: Option<OffsetDateTime>,
+    unreadable_beat: bool,
+    stats: Option<Result<(SystemTime, Vec<u8>), &'static str>>,
+}
+
+fn look(hosts: &[ScriptHost], username: &str) -> Found {
+    let mut found = Found {
+        beat: None,
+        unreadable_beat: false,
+        stats: None,
+    };
+    for host in hosts {
+        let Some(folder) = &host.workspace else {
+            continue;
+        };
+        // Two hosts may hold a file of one account: the newest counts.
+        match workspace::read(&host.root, folder, username, ".heartbeat.json") {
+            Some(Ok((_, bytes))) => match beat_time(&bytes, username) {
+                Some(time) => found.beat = found.beat.max(Some(time)),
+                None => found.unreadable_beat = true,
+            },
+            Some(Err(_)) => found.unreadable_beat = true,
+            None => {}
+        }
+        if let Some(stats) = workspace::read(&host.root, folder, username, ".stats.json") {
+            let newer = match (&found.stats, &stats) {
+                (None | Some(Err(_)), _) => true,
+                (Some(Ok((old, _))), Ok((new, _))) => new > old,
+                _ => false,
+            };
+            if newer {
+                found.stats = Some(stats);
+            }
+        }
+    }
+    found
+}
+
+impl Engine {
+    /// Gives access to script hosts. Without it those settings do nothing.
+    /// `local` is `%LOCALAPPDATA%`.
+    pub fn scripts_with(&self, local: PathBuf, hosts: Arc<dyn HostControl>) {
+        // Given once, at start.
+        let _ = self.scripted.env.set((local, hosts));
+    }
+
+    fn host_env(&self) -> Result<&(PathBuf, Arc<dyn HostControl>), EngineError> {
+        let env = self.scripted.env.get();
+        env.ok_or_else(|| refused("Script hosts are not available here."))
+    }
+
+    pub fn script_status(&self) -> ScriptStatus {
+        lock(&self.scripted.inner).status.clone()
+    }
+
+    /// The known hosts installed here, as they would be approved. Blocks on
+    /// the disk in a background task.
+    pub async fn find_hosts(
+        &self,
+    ) -> Result<Vec<(HostKind, PathBuf, Result<ScriptHost, &'static str>)>, EngineError> {
+        let local = self.host_env()?.0.clone();
+        blocking(move || {
+            workspace::installed(&local)
+                .into_iter()
+                .map(|(kind, root)| {
+                    let exe = workspace::program(kind, &root);
+                    let host = workspace::discover(kind, &root, exe.as_deref());
+                    (kind, root, host)
+                })
+                .collect()
+        })
+        .await
+    }
+
+    /// What a folder the user typed holds.
+    pub async fn check_host(
+        &self,
+        root: PathBuf,
+        exe: Option<PathBuf>,
+    ) -> Result<ScriptHost, EngineError> {
+        blocking(move || workspace::discover(HostKind::Custom, &root, exe.as_deref()))
+            .await?
+            .map_err(refused)
+    }
+
+    /// Approves exactly what was shown. Refused when the folders changed since.
+    pub async fn approve_host(&self, shown: ScriptHost) -> Result<(), EngineError> {
+        let host = shown.clone();
+        let now = blocking(move || workspace::discover(host.kind, &host.root, host.exe.as_deref()))
+            .await?
+            .map_err(refused)?;
+        if now != shown {
+            return Err(refused("The folders changed. Look at them again."));
+        }
+        self.change(|data| {
+            let hosts = &mut data.settings.scripts.hosts;
+            hosts.retain(|h| h.root != shown.root);
+            hosts.push(shown);
+        })
+        .await?;
+        self.sync_scripts().await
+    }
+
+    /// Takes the approval back and removes Suigin's scripts from the folders.
+    pub async fn remove_host(&self, root: &Path) -> Result<(), EngineError> {
+        // Noted first, in case nothing was synced since the start.
+        let hosts = self.settings()?.scripts.hosts;
+        let folders = hosts.iter().filter(|h| h.root == root);
+        let folders = folders.flat_map(|h| h.autoexec.iter().map(|f| (h.root.clone(), f.clone())));
+        lock(&self.scripted.inner).folders.extend(folders);
+        self.change(|data| data.settings.scripts.hosts.retain(|h| h.root != root))
+            .await?;
+        self.sync_scripts().await
+    }
+
+    /// Brings every approved folder in line with the settings, now.
+    pub async fn sync_scripts(&self) -> Result<(), EngineError> {
+        let _one = self.scripted.syncing.lock().await;
+        let settings = self.settings()?.scripts;
+        let awake = self.clients.as_ref().map(|c| lock(&c.watch).awake());
+        let mut folders = lock(&self.scripted.inner).folders.clone();
+        let approved: HashSet<(PathBuf, PathBuf)> = settings
+            .hosts
+            .iter()
+            .flat_map(|h| h.autoexec.iter().map(|f| (h.root.clone(), f.clone())))
+            .collect();
+        folders.extend(approved.iter().cloned());
+        let for_disk = settings.clone();
+        let keep = approved.clone();
+        let (files, left) = blocking(move || {
+            let (mut files, mut left) = (Vec::new(), HashSet::new());
+            for pair in folders {
+                let wanted = keep.contains(&pair).then_some(&for_disk);
+                let synced = workspace::sync(&pair.0, &pair.1, wanted);
+                // A script that could not be removed is tried again.
+                if wanted.is_none() && !synced.is_empty() {
+                    left.insert(pair);
+                }
+                files.extend(synced);
+            }
+            files.sort_by(|a, b| a.path.cmp(&b.path));
+            (files, left)
+        })
+        .await?;
+        let changed = {
+            let mut inner = lock(&self.scripted.inner);
+            inner.folders = approved;
+            inner.folders.extend(left);
+            inner.synced = Some((settings, awake.unwrap_or_default()));
+            let changed = inner.status.files != files;
+            inner.status.files = files;
+            changed
+        };
+        if changed {
+            self.emit(Event::ScriptsChanged);
+        }
+        Ok(())
+    }
+
+    fn approved_program(&self, root: &Path) -> Result<PathBuf, EngineError> {
+        let hosts = self.settings()?.scripts.hosts;
+        let host = hosts.into_iter().find(|h| h.root == root);
+        host.and_then(|h| h.exe)
+            .ok_or_else(|| refused("No program is approved for this host."))
+    }
+
+    async fn on_program<T: Send + 'static>(
+        &self,
+        root: &Path,
+        work: impl FnOnce(&dyn HostControl, &Path) -> Result<T, WatchError> + Send + 'static,
+    ) -> Result<T, EngineError> {
+        let exe = self.approved_program(root)?;
+        let hosts = Arc::clone(&self.host_env()?.1);
+        Ok(blocking(move || work(&*hosts, &exe)).await??)
+    }
+
+    /// Starts the host's program, unless it is running already.
+    pub async fn start_host(&self, root: &Path) -> Result<(), EngineError> {
+        self.on_program(root, |hosts, exe| {
+            if hosts.running(exe)? {
+                Ok(())
+            } else {
+                hosts.start(exe)
+            }
+        })
+        .await
+    }
+
+    /// Ends and starts the host's program. Only ever on the user's request:
+    /// clients it is attached to may close.
+    pub async fn restart_host(&self, root: &Path) -> Result<(), EngineError> {
+        self.on_program(root, |hosts, exe| {
+            hosts.stop(exe)?;
+            hosts.start(exe)
+        })
+        .await
+    }
+
+    // --------------------------------------------------------------- goals
+
+    /// Saves the goal of an account or group from its JSON text. The error
+    /// says where the text is wrong.
+    pub async fn set_goal(
+        &self,
+        owner: ListOwner,
+        text: &str,
+        enabled: bool,
+    ) -> Result<Result<(), String>, EngineError> {
+        let profile = match GoalProfile::parse(text) {
+            Ok(profile) => profile,
+            Err(why) => return Ok(Err(why)),
+        };
+        self.change(|data| {
+            let goals = &mut data.schedules.goals;
+            goals.retain(|g| g.owner != owner);
+            goals.push(ScriptGoal {
+                owner,
+                enabled,
+                profile,
+            });
+        })
+        .await?;
+        Ok(Ok(()))
+    }
+
+    pub async fn remove_goal(&self, owner: &ListOwner) -> Result<(), EngineError> {
+        self.change(|data| data.schedules.goals.retain(|g| g.owner != *owner))
+            .await
+    }
+
+    pub fn has_condition_endpoint(&self) -> Result<bool, EngineError> {
+        self.store
+            .read(|data| data.secrets.condition_endpoint.is_some())
+    }
+
+    pub async fn set_condition_endpoint(
+        &self,
+        url: Option<SecretString>,
+    ) -> Result<(), EngineError> {
+        if url
+            .as_ref()
+            .is_some_and(|u| !u.expose().starts_with("https://"))
+        {
+            return Err(refused("The address must start with https://."));
+        }
+        self.scripted.endpoint_failed.store(false, Ordering::SeqCst);
+        self.change(|data| data.secrets.condition_endpoint = url)
+            .await
+    }
+
+    /// Whether the account's turn ended because its goal was met.
+    pub(super) fn goal_was_met(&self, account: AccountId) -> bool {
+        lock(&self.scripted.met).contains_key(&account)
+    }
+
+    fn subjects(&self, clients: &Clients) -> Result<Vec<Subject>, EngineError> {
+        let running: Vec<(AccountId, ProcessKey)> = {
+            let tracked = lock(&clients.watch).tracked();
+            tracked
+                .into_iter()
+                .filter_map(|t| Some((t.account?, t.process)))
+                .collect()
+        };
+        self.store.read(|data| {
+            running
+                .into_iter()
+                .filter_map(|(id, process)| {
+                    let account = &store::find(data, id)?.account;
+                    let goal = data.schedules.goal_for(id, &account.group);
+                    Some(Subject {
+                        id,
+                        process,
+                        username: account.username.clone(),
+                        user: account.user_id,
+                        eligible: may_switch_to(account.state.kind),
+                        goal: goal.map(|g| g.profile.clone()),
+                    })
+                })
+                .collect()
+        })
+    }
+
+    /// Keeps the scripts in place, reads what they wrote and judges goals.
+    /// Nothing here closes a client for a stale file.
+    pub(super) async fn run_scripts(self: &Arc<Self>, clients: &Clients, awake: Duration) {
+        // Only the desktop app looks after script hosts.
+        if self.scripted.env.get().is_none() {
+            return;
+        }
+        let Ok(settings) = self.settings().map(|s| s.scripts) else {
+            return;
+        };
+        let due = {
+            let inner = lock(&self.scripted.inner);
+            match &inner.synced {
+                Some((last, at)) => *last != settings || awake.saturating_sub(*at) >= SYNC_EVERY,
+                None => !settings.hosts.is_empty(),
+            }
+        };
+        if due && let Err(error) = self.sync_scripts().await {
+            self.warn(Severity::Warning, &error);
+        }
+        let Ok(subjects) = self.subjects(clients) else {
+            return;
+        };
+        // Forgotten with its client, or once the mark is taken away.
+        if let Ok(done) = self.store.read(|data| {
+            let accounts = data.accounts.iter().map(|r| &r.account);
+            let done = accounts.filter(|a| a.state.kind == ram_core::StateKind::Done);
+            done.map(|a| a.id).collect::<HashSet<_>>()
+        }) {
+            lock(&self.scripted.met).retain(|id, process| {
+                let running = subjects
+                    .iter()
+                    .any(|s| s.id == *id && s.process == *process);
+                running && done.contains(id)
+            });
+        }
+        let hosts = settings.hosts;
+        let names: Vec<String> = subjects.iter().map(|s| s.username.clone()).collect();
+        let found = if hosts.is_empty() {
+            Vec::new()
+        } else {
+            let read = blocking(move || names.iter().map(|n| look(&hosts, n)).collect()).await;
+            read.unwrap_or_default()
+        };
+        let mut found = found.into_iter();
+        let mut met = Vec::new();
+        let mut ask = Vec::new();
+        let changed = {
+            let mut inner = lock(&self.scripted.inner);
+            let mut accounts = HashMap::new();
+            for subject in &subjects {
+                let seen = inner
+                    .seen
+                    .entry(subject.id)
+                    .or_insert_with(|| Seen::new(subject.process));
+                if seen.process != subject.process {
+                    *seen = Seen::new(subject.process);
+                }
+                let mut says = AccountScripts::default();
+                let mut stats = None;
+                if let Some(files) = found.next() {
+                    says.heartbeat = seen.heartbeat(files.beat, files.unreadable_beat, awake);
+                    (says.stats, stats) = seen.stats(files.stats, awake);
+                }
+                if let Some(goal) = subject.goal.as_ref().filter(|_| subject.eligible) {
+                    let passed = if !goal.checks_stats() {
+                        true
+                    } else if let Some(stats) = &stats {
+                        let missing = goal.missing(stats);
+                        if !missing.is_empty() {
+                            says.goal = Some(format!("Not met: {}", missing.join(", ")));
+                        }
+                        missing.is_empty()
+                    } else {
+                        says.goal = Some("Waiting for fresh stats".to_owned());
+                        false
+                    };
+                    if passed && !goal.ask_endpoint {
+                        met.push((subject.id, subject.process));
+                    } else if passed {
+                        says.goal = Some("Asking the condition endpoint".to_owned());
+                        let last = inner.asked.get(&subject.id);
+                        if last.is_none_or(|&at| awake.saturating_sub(at) >= ASK_EVERY) {
+                            inner.asked.insert(subject.id, awake);
+                            ask.push((subject.id, subject.process, subject.user));
+                        }
+                    }
+                }
+                accounts.insert(subject.id, says);
+            }
+            inner.seen.retain(|id, _| accounts.contains_key(id));
+            let changed = inner.status.accounts != accounts;
+            inner.status.accounts = accounts;
+            changed
+        };
+        if changed {
+            self.emit(Event::ScriptsChanged);
+        }
+        for (account, process) in met {
+            self.complete_goal(account, process).await;
+        }
+        for (account, process, user) in ask {
+            self.ask_endpoint(account, process, user);
+        }
+    }
+
+    /// Asks in the background, so that a slow reply holds nothing up. Only the
+    /// Roblox user ID is sent.
+    fn ask_endpoint(self: &Arc<Self>, account: AccountId, process: ProcessKey, user: UserId) {
+        let url = self
+            .store
+            .read(|data| data.secrets.condition_endpoint.clone());
+        let notifier = self.scheduled.notifier.get().cloned();
+        let engine = Arc::downgrade(self);
+        tokio::spawn(async move {
+            let answer = match (url, notifier) {
+                (Ok(Some(url)), Some(notifier)) => {
+                    let body = serde_json::json!({ "user_id": user.0 }).to_string();
+                    notifier.condition(&url, &body).await
+                }
+                _ => None,
+            };
+            let Some(engine) = engine.upgrade() else {
+                return;
+            };
+            let failed = answer.is_none();
+            let before = engine
+                .scripted
+                .endpoint_failed
+                .swap(failed, Ordering::SeqCst);
+            if failed && !before {
+                engine.emit(Event::Notice {
+                    severity: Severity::Warning,
+                    message: "The condition endpoint gave no usable answer, so the goal is \
+                              not met."
+                        .to_owned(),
+                    next_step: Some("Check its address under Schedules, Goals.".to_owned()),
+                });
+            }
+            if answer == Some(true) {
+                engine.complete_goal(account, process).await;
+            }
+        });
+    }
+
+    /// Marks the account as done, once. The timed switch of its group, when
+    /// on, then takes its next turn as soon as another account can start.
+    async fn complete_goal(self: &Arc<Self>, account: AccountId, process: ProcessKey) {
+        // Judged again: it may have been kicked, or the goal switched off.
+        let still = self.store.read(|data| {
+            store::find(data, account).is_some_and(|r| {
+                may_switch_to(r.account.state.kind)
+                    && data.schedules.goal_for(account, &r.account.group).is_some()
+            })
+        });
+        // A kicked account is left for the user to look at.
+        let kicked = self.clients.as_ref().is_some_and(|clients| {
+            let kicked = super::schedules::kicked(clients);
+            kicked.iter().any(|(id, _)| *id == account)
+        });
+        if !matches!(still, Ok(true)) || kicked {
+            return;
+        }
+        if let Err(error) = self.set_done(&[account], true).await {
+            self.warn(Severity::Warning, &error);
+            return;
+        }
+        lock(&self.scripted.met).insert(account, process);
+        self.emit(Event::Notice {
+            severity: Severity::Info,
+            message: format!(
+                "{} reached its goal and was marked as done.",
+                self.public_name(account)
+            ),
+            next_step: None,
+        });
+    }
+}
+
+#[cfg(test)]
+#[path = "script_tests.rs"]
+mod tests;

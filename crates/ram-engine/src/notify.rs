@@ -26,6 +26,11 @@ pub trait Notifier: Send + Sync {
     async fn completion(&self, _url: &SecretString, _body: &str) -> bool {
         false
     }
+    /// Posts the JSON `body` to the condition endpoint, under the same rules as
+    /// [`Self::completion`]. `None` when no usable answer came.
+    async fn condition(&self, _url: &SecretString, _body: &str) -> Option<bool> {
+        None
+    }
 }
 
 impl Engine {

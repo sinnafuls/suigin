@@ -6,6 +6,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
+use crate::goals::Goal;
 use crate::{AccountId, JoinTarget, StateKind, UserId};
 
 /// Hours between timed switches unless the user chooses otherwise.
@@ -140,6 +141,7 @@ impl Default for GroupSwitch {
 pub struct Schedules {
     pub lists: Vec<PlaceList>,
     pub switches: Vec<GroupSwitch>,
+    pub goals: Vec<Goal>,
 }
 
 impl Schedules {
@@ -176,8 +178,19 @@ impl Schedules {
         self.switches.iter().any(|s| s.enabled)
     }
 
+    /// The account's own goal, else its group's, when it is on.
+    pub fn goal_for(&self, account: AccountId, group: &str) -> Option<&Goal> {
+        let find = |owner| self.goals.iter().find(|g| g.owner == owner);
+        find(ListOwner::Account(account))
+            .or_else(|| find(ListOwner::Group(group.to_owned())))
+            .filter(|goal| goal.enabled)
+    }
+
     /// Nothing runs until the user turns it on again.
     pub fn switch_off(&mut self) {
+        for goal in &mut self.goals {
+            goal.enabled = false;
+        }
         for switch in &mut self.switches {
             switch.enabled = false;
             switch.forget_turn();
@@ -186,6 +199,10 @@ impl Schedules {
 
     /// Drops the lists of removed accounts.
     pub fn forget(&mut self, accounts: &[AccountId]) {
+        self.goals.retain(|g| match g.owner {
+            ListOwner::Account(id) => !accounts.contains(&id),
+            ListOwner::Group(_) => true,
+        });
         self.lists.retain(|l| match l.owner {
             ListOwner::Account(id) => !accounts.contains(&id),
             ListOwner::Group(_) => true,

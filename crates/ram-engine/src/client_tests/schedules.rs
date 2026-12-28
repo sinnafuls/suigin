@@ -12,6 +12,7 @@ use ram_core::{AccountState, ApiError};
 
 use super::*;
 
+mod goals;
 mod progress;
 
 const STEP: u64 = 600;
