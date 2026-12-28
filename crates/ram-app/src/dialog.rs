@@ -14,7 +14,7 @@ use crate::clipboard::SecretKind;
 use crate::paste::CookieLine;
 use crate::quick_login::{AddAccount, QuickLogin};
 use crate::signin_list::LoginWindow;
-use crate::view::{GameDialog, PaletteState, ScheduleDialog, ToolDialog};
+use crate::view::{GameDialog, GroupDialog, PaletteState, ScheduleDialog, ToolDialog};
 
 /// The text of a password or cookie field. Wiped when dropped.
 #[derive(Default)]
@@ -364,6 +364,7 @@ pub(crate) enum Dialog {
     Game(GameDialog),
     Tool(ToolDialog),
     Schedule(ScheduleDialog),
+    Groups(GroupDialog),
     Browser(BrowserSignIn),
     BrowserAt(BrowserAt),
     /// Asks before a password or cookie is copied.

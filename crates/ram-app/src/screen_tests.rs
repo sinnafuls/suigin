@@ -281,9 +281,13 @@ impl Rig {
                         place: PlaceId(1234),
                     },
                     window: None,
+                    server: None,
                 })
                 .collect(),
             hotkey: hotkey.map(str::to_owned),
+            pool: None,
+            mode: Default::default(),
+            rotation: Default::default(),
         };
         let id = session.id;
         self.runtime
@@ -566,4 +570,5 @@ fn positions_are_put_in_words() {
     assert_eq!(place_words(area(1920), &monitors), "2, full");
 }
 
+mod groups;
 mod lag;

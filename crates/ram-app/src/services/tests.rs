@@ -168,6 +168,9 @@ fn switching_the_settings_starts_and_stops_what_they_name() {
             name: "Farm".to_owned(),
             entries: Vec::new(),
             hotkey: Some("Ctrl+Alt+1".to_owned()),
+            pool: None,
+            mode: Default::default(),
+            rotation: Default::default(),
         });
     });
     rig.settle();

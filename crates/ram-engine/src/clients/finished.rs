@@ -75,6 +75,10 @@ impl Engine {
         };
         let mut ready = Vec::new();
         for account in done {
+            // Rotation closes and replaces it first.
+            if lock(&clients.rotation).waits(account) {
+                continue;
+            }
             if lock(&clients.finished).kept.contains(&account) || clients.queue.knows(account) {
                 continue;
             }

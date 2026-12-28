@@ -50,6 +50,7 @@ need, and make a token. The port is 7963 unless you change it.
 | `GET /v1/accounts/{id}` | `read_accounts` | | `Account` |
 | `PATCH /v1/accounts/{id}` | `edit_accounts` | `{"alias"?, "description"?, "group"?, "fields"?: {name: text or null}}` | `{}` |
 | `POST /v1/accounts/{id}/done` | `edit_accounts`, sometimes also `launch` | `{"done": true \| false}` | `{}` |
+| `POST /v1/accounts/done` | `edit_accounts`, sometimes also `launch` | `{"user_id"}` or `{"username"}` | `{"account", "done"}` |
 | `POST /v1/launch` | `launch` | `{"account", "place", "job"?, "private_server"?}` | `{"queued": 1}` |
 | `POST /v1/follow` | `launch` | `{"account", "user_id"}` or `{"account", "username"}` | `{"queued", "user_id"}` |
 | `POST /v1/queue` | `launch` | `{"action": "pause" \| "resume" \| "cancel_all" \| "retry_failed"}` or `{"action": "cancel", "account"}` | `{}`, `{"cancelled"}` or `{"queued"}` |
@@ -71,9 +72,42 @@ failed to launch keeps the state that says why; taking the mark off such an
 account succeeds and changes nothing.
 
 A mark can make Suigin close a client, start the next account or remove the
-account. So `done` also needs `launch` while the timed switch of the account's
-group is on, or removing finished accounts by itself is on. Without it the answer
-is 403 `missing_scope` and nothing changes, for `"done": false` too.
+account. So both `done` routes also need `launch` while the timed switch of the
+account's group is on, removing finished accounts by itself is on, or replacing
+finished accounts is on for its group or for a saved session that holds it.
+Without it the answer is 403 `missing_scope` and nothing changes, for
+`"done": false` too.
+
+### Reporting from a script
+
+`POST /v1/accounts/done` marks the account a script is running on, without
+knowing its ID. Give exactly one of `user_id` and `username`; the name is matched
+without regard to case and must belong to one account, else the answer is 400.
+An unknown account is 404 `no_such_account`. Sending it again is harmless.
+`done` in the reply is `false` when the account keeps a state from Roblox.
+
+Turn the API on, allow **edit accounts** (and **launch** when something acts on
+the mark, as above) and make a token. The script needs that token and nothing
+else; it never needs a cookie. Anyone who reads the script can use the token for
+every permission that is on, so allow no more than these two.
+
+```lua
+local Players = game:GetService("Players")
+local HttpService = game:GetService("HttpService")
+
+request({
+    Url = "http://127.0.0.1:7963/v1/accounts/done",
+    Method = "POST",
+    Headers = {
+        ["Authorization"] = "Bearer " .. TOKEN,
+        ["Content-Type"] = "application/json",
+    },
+    Body = HttpService:JSONEncode({ user_id = Players.LocalPlayer.UserId }),
+})
+```
+
+`request` is the executor's own HTTP function and its name differs between
+executors. This has not been tried with one.
 
 An account known to be signed out or restricted is not launched: alone it gets
 409 `session_expired` or `moderated`, and among several (a saved session) only it

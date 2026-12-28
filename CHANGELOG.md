@@ -7,6 +7,11 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- A **Groups** page: a default place per group, **Launch group**, and named server pools of places and private
+  server links that a group or a saved session joins round-robin or by the server assigned to each account.
+- **Replace finished accounts**, per group and per session, off by default: when an account is marked done its client
+  is closed and the next one starts in its place. The account can be moved to a done group.
+- `POST /v1/accounts/done` with `user_id` or `username`, for a script running in the game to report its account.
 - **Settings > Remote**, off by default: let a server you run send commands to the app over HTTP long-poll, a
   WebSocket or Socket.IO, with separate permissions for managing, settings, scripts, cookies and restarting the PC.
   The token is sent only to the address it was saved for, scripts the server wrote are removed with its permission,

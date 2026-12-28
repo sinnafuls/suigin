@@ -30,6 +30,7 @@ mod ban;
 mod finished;
 pub(crate) mod helper;
 mod memory;
+mod rotation;
 pub(crate) mod schedules;
 pub(crate) mod scripts;
 mod suspend;
@@ -63,6 +64,7 @@ pub(crate) struct Clients {
     applied: Mutex<Option<LaunchSettings>>,
     system: Arc<Mutex<system::State>>,
     finished: Mutex<finished::State>,
+    rotation: Mutex<rotation::State>,
     said_no_server: AtomicBool,
     bans: Mutex<ban::State>,
     frozen: suspend::Frozen,
@@ -140,6 +142,7 @@ impl Clients {
             applied: Mutex::new(None),
             system: Arc::default(),
             finished: Mutex::default(),
+            rotation: Mutex::default(),
             said_no_server: AtomicBool::new(false),
             bans: Mutex::default(),
             frozen: Arc::default(),
@@ -563,18 +566,20 @@ impl Engine {
     pub fn start_session(self: &Arc<Self>, id: Uuid) -> Result<usize, EngineError> {
         let jobs = self.store.read(|data| {
             let session = data.sessions.iter().find(|s| s.id == id)?;
-            let entries = session.entries.iter();
-            let known = entries.filter(|e| store::find(data, e.account).is_some());
-            let goals = known.map(|entry| {
+            let entries = session.entries.iter().enumerate();
+            let known = entries.filter(|(_, e)| store::find(data, e.account).is_some());
+            let goals = known.filter_map(|(at, entry)| {
                 let goal = Goal {
-                    target: entry.target.clone(),
+                    target: data.grouping.session_target(session, at)?,
                     window: entry.window,
                 };
-                (entry.account, goal)
+                Some((entry.account, goal))
             });
             Some(goals.collect())
         })?;
-        self.launch_goals(jobs.ok_or(EngineError::NoSuchSession)?)
+        let queued = self.launch_goals(jobs.ok_or(EngineError::NoSuchSession)?)?;
+        self.session_started(id);
+        Ok(queued)
     }
 
     /// Launches the account again to where it was last sent, or else to its
@@ -726,6 +731,7 @@ impl Engine {
                 account,
                 target,
                 window: processes.window_rect(process).ok(),
+                server: None,
             };
             goals.into_iter().map(entry).collect()
         });
@@ -734,6 +740,9 @@ impl Engine {
             name,
             entries: entries.await?,
             hotkey: None,
+            pool: None,
+            mode: Default::default(),
+            rotation: Default::default(),
         })
     }
 
@@ -956,6 +965,7 @@ impl Engine {
             .await?;
         self.run_scripts(clients, awake).await;
         self.run_schedules(clients, awake).await;
+        self.rotate(clients).await;
         // After the switches: a finished account's turn passes on first.
         self.remove_done(clients).await;
         Ok(())

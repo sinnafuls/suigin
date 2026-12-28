@@ -130,6 +130,8 @@ impl Engine {
         reason: &'static str,
     ) -> Result<(), EngineError> {
         let now = self.clock.wall().to_offset(UtcOffset::UTC);
+        // Before the data is held: rotation fills the place of a client.
+        let playing: Vec<AccountId> = ids.iter().copied().filter(|&id| self.in_use(id)).collect();
         let changed = self
             .change(|data| {
                 let mut changed = Vec::new();
@@ -152,6 +154,8 @@ impl Engine {
                         AccountState::default()
                     };
                     changed.push((id, record.account.state.clone()));
+                    // In the same change, so that nothing removes it first.
+                    self.note_done(data, id, done, playing.contains(&id));
                 }
                 changed
             })

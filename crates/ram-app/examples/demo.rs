@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use ram_app::{FrameReport, FrameRequest, Probe, Scene};
 use ram_core::account::{JobId, JoinTarget, PrivateCode};
+use ram_core::groups::{GroupConfig, GroupRotation, JoinMode, PoolServer, ServerPool};
 use ram_core::instance::{ProcessKey, RelaunchPolicy, WindowRect};
 use ram_core::mock::{MemoryVault, MockApi, MockGuard, MockProcesses};
 use ram_core::roblox::{Game, GameServer, Presence, PresenceKind, PrivateServer, User};
@@ -151,6 +152,48 @@ fn white() -> Theme {
     }
 }
 
+/// A fake pool that the first group spreads its accounts over.
+fn grouping(data: &mut VaultData) {
+    let pool = uuid::Uuid::from_u128(100);
+    let server = |n: u128, name: &str, target| PoolServer {
+        id: uuid::Uuid::from_u128(100 + n),
+        name: name.to_owned(),
+        target,
+    };
+    let public = JoinTarget::Place {
+        place: PlaceId(7_001),
+    };
+    let private = JoinTarget::PrivateServer {
+        place: PlaceId(7_002),
+        link_code: PrivateCode("FAKE-DEMO-LINK".to_owned()),
+        access_code: None,
+    };
+    data.grouping.pools = vec![ServerPool {
+        id: pool,
+        name: "Sample farm servers".to_owned(),
+        servers: vec![
+            server(1, "Public lobby", public),
+            server(2, "Sample private one", private),
+        ],
+    }];
+    let mut main = data.accounts.iter().filter(|r| r.account.group == "1 Main");
+    let Some(first) = main.next() else {
+        return;
+    };
+    let group = first.account.group.clone();
+    data.grouping.configs = vec![GroupConfig {
+        assigned: [(first.account.id, uuid::Uuid::from_u128(102))].into(),
+        group,
+        default_place: Some(PlaceId(7_001)),
+        mode: JoinMode::Assigned,
+        pool: Some(pool),
+        rotation: GroupRotation {
+            enabled: true,
+            done_group: Some("Done".to_owned()),
+        },
+    }];
+}
+
 fn fakes(count: usize, light: bool, clients: bool) -> Result<(MemoryVault, MockApi), VaultError> {
     let now = OffsetDateTime::now_utc();
     let mut data = VaultData {
@@ -185,6 +228,7 @@ fn fakes(count: usize, light: bool, clients: bool) -> Result<(MemoryVault, MockA
     for record in data.accounts.iter_mut().skip(6).step_by(17) {
         record.account.state.kind = StateKind::Done;
     }
+    grouping(&mut data);
     let switch = data.schedules.switch_mut("1 Main");
     switch.enabled = true;
     let switch = data.schedules.switch_mut("2 Trading");
@@ -385,6 +429,7 @@ fn client_data(data: &mut VaultData) {
                     width: 640,
                     height: 520,
                 }),
+                server: None,
             })
             .collect()
     };
@@ -394,12 +439,18 @@ fn client_data(data: &mut VaultData) {
             name: "Sample evening".to_owned(),
             entries: entries(0, 4),
             hotkey: Some("Ctrl+Alt+1".to_owned()),
+            pool: Some(uuid::Uuid::from_u128(100)),
+            mode: JoinMode::RoundRobin,
+            rotation: Default::default(),
         },
         Session {
             id: uuid::Uuid::from_u128(2),
             name: "Sample second batch".to_owned(),
             entries: entries(6, 5),
             hotkey: None,
+            pool: None,
+            mode: Default::default(),
+            rotation: Default::default(),
         },
     ];
 }
@@ -440,7 +491,7 @@ struct Demo {
     zoom: Option<f32>,
 }
 
-const SCENES: [(Scene, &str); 47] = [
+const SCENES: [(Scene, &str); 50] = [
     (Scene::Accounts, "accounts"),
     (Scene::Details, "details"),
     (Scene::Menu, "menu"),
@@ -465,6 +516,9 @@ const SCENES: [(Scene, &str); 47] = [
     (Scene::Running, "running"),
     (Scene::CloseAll, "close-all"),
     (Scene::Sessions, "sessions"),
+    (Scene::Groups, "groups"),
+    (Scene::ServerPools, "server-pools"),
+    (Scene::AddServer, "server-add"),
     (Scene::SessionStarting, "session-starting"),
     (Scene::Games, "games"),
     (Scene::GameServers, "games-servers"),

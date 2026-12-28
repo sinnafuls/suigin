@@ -11,6 +11,7 @@ mod frame;
 mod games;
 mod gate;
 pub(crate) mod goals;
+mod groups;
 mod launch_bar;
 mod list;
 mod palette;
@@ -23,6 +24,7 @@ pub(crate) mod settings;
 mod tools;
 
 pub(crate) use games::{GameDialog, GameTab, Games};
+pub(crate) use groups::{GroupDialog, GroupTab, GroupsPage, ServerForm};
 pub(crate) use tools::{ToolDialog, Tools};
 
 use eframe::egui::{self, Key, Modifiers, Ui};
@@ -49,6 +51,7 @@ pub(crate) enum Page {
     Sessions,
     Games,
     Schedules,
+    Groups,
     Settings,
 }
 
@@ -68,13 +71,14 @@ pub(crate) struct PageDef {
 }
 
 impl Page {
-    /// In sidebar order. Ctrl+1 to Ctrl+5 pick the ones not at the foot.
-    pub const ALL: [Self; 6] = [
+    /// In sidebar order. Ctrl+1 to Ctrl+6 pick the ones not at the foot.
+    pub const ALL: [Self; 7] = [
         Self::Accounts,
         Self::Running,
         Self::Sessions,
         Self::Games,
         Self::Schedules,
+        Self::Groups,
         Self::Settings,
     ];
 
@@ -85,6 +89,7 @@ impl Page {
             Self::Sessions => &sessions::PAGE,
             Self::Games => &games::PAGE,
             Self::Schedules => &schedules::PAGE,
+            Self::Groups => &groups::PAGE,
             Self::Settings => &settings::PAGE,
         }
     }
@@ -180,7 +185,14 @@ impl App {
         if pressed(Modifiers::CTRL, Key::Comma) {
             self.open_page(Page::Settings);
         }
-        let numbers = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5];
+        let numbers = [
+            Key::Num1,
+            Key::Num2,
+            Key::Num3,
+            Key::Num4,
+            Key::Num5,
+            Key::Num6,
+        ];
         let sections = Page::ALL.into_iter().filter(|page| !page.def().foot);
         for (key, page) in numbers.into_iter().zip(sections) {
             if pressed(Modifiers::CTRL, key) {

@@ -34,7 +34,10 @@ use crate::launch::{LaunchForm, Mode, fields_of, game_target, user_target};
 use crate::services::Services;
 pub(crate) use crate::view::Page;
 use crate::view::settings::scripts::ScriptsPage;
-use crate::view::{GameTab, Games, Running, ScheduleDialog, SchedulePage, Sessions, Tools};
+use crate::view::{
+    GameTab, Games, GroupDialog, GroupTab, GroupsPage, Running, ScheduleDialog, SchedulePage,
+    ServerForm, Sessions, Tools,
+};
 use crate::widgets::Face;
 use crate::{FrameReport, Probe, Scene, theme, win};
 use ram_browser::BrowserHost;
@@ -274,6 +277,7 @@ pub(crate) struct App {
 
     pub games: Games,
     pub schedule: SchedulePage,
+    pub groups: GroupsPage,
     pub scripts: ScriptsPage,
     /// The account tools, while that subpage is open.
     pub tools: Option<Tools>,
@@ -346,6 +350,7 @@ impl App {
             instances: HashMap::new(),
             games: Games::default(),
             schedule: SchedulePage::default(),
+            groups: GroupsPage::default(),
             scripts: ScriptsPage::default(),
             tools: None,
             favourites: Vec::new(),
@@ -567,6 +572,7 @@ impl App {
         self.load_running();
         self.load_sessions();
         self.load_schedules();
+        self.load_groups();
         self.load_scripts();
         self.time_presence();
         self.sync_services();
@@ -1244,6 +1250,7 @@ impl App {
         // A value still being typed counts.
         self.commit_settings();
         self.commit_session();
+        self.commit_group();
         self.page = page;
         self.games.regions.leave();
         self.row_menu = false;
@@ -1324,6 +1331,7 @@ impl App {
         self.save_draft();
         self.commit_settings();
         self.commit_session();
+        self.commit_group();
         let offer = match self.dialog.take() {
             Some(Dialog::AddAccount(dialog)) => Some(dialog.close()),
             _ => None,
@@ -1532,6 +1540,17 @@ impl App {
                 self.open_error_report();
             }
             Scene::Palette => self.open_palette(),
+            Scene::Groups => self.open_page(Page::Groups),
+            Scene::ServerPools | Scene::AddServer => {
+                self.open_page(Page::Groups);
+                self.groups.tab = GroupTab::Pools;
+                if scene == Scene::AddServer
+                    && let Some(pool) = self.groups.data.pools.first()
+                {
+                    let form = ServerForm::new(pool.id, pool.servers.last());
+                    self.dialog = Some(Dialog::Groups(GroupDialog::Server(form)));
+                }
+            }
             Scene::Schedules => self.open_page(Page::Schedules),
             Scene::Goals => {
                 self.open_page(Page::Schedules);

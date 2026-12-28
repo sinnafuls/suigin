@@ -153,6 +153,29 @@ Constructors the engine and front ends rely on. Errors are the `ram-core` types.
   `ListOwner::Global`. A list file (`ram_core::place_file`) only ever adds to a
   list and never holds private server codes.
 
+## Server pools and rotation
+
+- Pools and group settings are in the vault (`ram_core::groups`), keyed by the raw
+  group string; a session holds its own pool, joining mode and rotation. Private
+  server codes stay inside `JoinTarget`, whose `Debug` hides them, and no API
+  reply or event carries a pool. Share links are resolved at launch like any other.
+- A pooled server wins over the account's saved game, which wins over the group's
+  default place. In a session it wins over the entry's game. Round-robin counts
+  the accounts that could be started, running ones included.
+- Only the done mark rotates (`ram-engine/src/clients/rotation.rs`); no state set
+  by Roblox does, and a client that shows a kick or ban is left where it is. A
+  started session with rotation on comes before the group. The group's timed
+  switch, when on, picks the next account itself.
+- The next account is the next in list order that is signed in, not running or
+  queued and in the source group. It gets the finished one's target and window,
+  except for a server assigned to it. It waits while the queue is paused, and
+  without multi-instance while another client is open.
+- Pending marks and which sessions were started are kept in memory only: after a
+  restart nothing is replaced until an account is marked again, and a session
+  counts from its next start.
+- Automatic removal waits until the replacement is queued. Restoring, recovering
+  and importing turn rotation off; unlocking does not.
+
 ## Launch challenges
 
 - With Captcha settings off, a launch asks for its ticket as before; a challenge is `ChallengeRequired`, which marks

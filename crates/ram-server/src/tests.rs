@@ -131,8 +131,12 @@ impl Rig {
                 account: first,
                 target: private,
                 window: None,
+                server: None,
             }],
             hotkey: None,
+            pool: None,
+            mode: Default::default(),
+            rotation: Default::default(),
         };
         let id = session.id;
         engine.save_session(session).await.unwrap();
