@@ -20,7 +20,7 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_REPLY: usize = 16 * 1024 * 1024;
 
 const HOW_TO: &str = "Either close Suigin, or in Suigin open Settings, Local API: turn on the \
-    local API, allow \"List accounts\" (and \"Start games\" to launch), make a token, and set it \
+    local API, allow \"List accounts\" (and \"Start games\" to launch, \"Change account details\" to mark as done), make a token, and set it \
     in the SUIGIN_API_TOKEN environment variable. Set SUIGIN_API_PORT if the port is not 7963.";
 
 pub(crate) struct Api {
@@ -147,6 +147,13 @@ impl Api {
 
     pub async fn sessions(&self) -> Result<Vec<SessionView>, Failure> {
         self.list("/v1/sessions", "sessions").await
+    }
+
+    pub async fn set_done(&self, account: AccountId, done: bool) -> Result<(), Failure> {
+        let path = format!("/v1/accounts/{account}/done");
+        let body = json!({ "done": done });
+        self.call(Method::POST, &path, Some(body)).await?;
+        Ok(())
     }
 
     pub async fn launch(

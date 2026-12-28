@@ -470,6 +470,12 @@ impl Vault for MemoryVault {
         lock(&self.versions).push((data.clone(), password_of(key)));
         Ok(())
     }
+    fn save_progress(&self, data: &VaultData, key: &VaultKey) -> Result<(), VaultError> {
+        let mut versions = lock(&self.versions);
+        versions.pop();
+        versions.push((data.clone(), password_of(key)));
+        Ok(())
+    }
     fn backups(&self) -> Result<Vec<Backup>, VaultError> {
         let older = lock(&self.versions).len().saturating_sub(1);
         Ok((1..=older)

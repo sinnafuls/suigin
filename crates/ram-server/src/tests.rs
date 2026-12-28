@@ -14,6 +14,7 @@ use uuid::Uuid;
 use super::*;
 
 mod chaos;
+mod done;
 
 struct NoImporter;
 
@@ -260,6 +261,14 @@ fn routes(rig: &Rig) -> Vec<(&'static str, String, String, Option<ApiScope>, u16
     add("GET", format!("/v1/accounts/{id}"), "", Some(Read), 200);
     let edit = r#"{"alias":"New","fields":{"a":"b","note":null}}"#;
     add("PATCH", format!("/v1/accounts/{id}"), edit, Some(Edit), 200);
+    let done = r#"{"done":true}"#;
+    add(
+        "POST",
+        format!("/v1/accounts/{id}/done"),
+        done,
+        Some(Edit),
+        200,
+    );
     add(
         "POST",
         format!("/v1/accounts/{id}/cookie"),

@@ -9,16 +9,16 @@ use ram_core::{
     AccountId, AccountState, ApiError, Credential, Event, Explain, Proof, SecretString,
     SessionCheck, SessionHealth, Severity, StateKind,
 };
+use ram_launch::queue::LONGEST_WAIT;
 use time::UtcOffset;
 use tokio::task::JoinSet;
 
-use crate::{Engine, EngineError, STALE_AFTER, belongs_to, set_user, store};
+use crate::{Engine, EngineError, belongs_to, set_user, store};
 
 /// Checks running at the same time.
 const AT_ONCE: usize = 3;
 /// The wait after a rate limit that did not say how long.
 const DEFAULT_PAUSE: Duration = Duration::from_secs(60);
-const LONGEST_PAUSE: Duration = Duration::from_secs(5 * 60);
 /// Rate limits in a row, with no answer between them, that end a run.
 const MOST_PAUSES: u32 = 5;
 
@@ -211,7 +211,7 @@ impl Engine {
                             failed = Some(ApiError::RateLimited { retry_after }.into());
                         }
                         let asked = retry_after.unwrap_or(DEFAULT_PAUSE);
-                        pause = Some(asked.min(LONGEST_PAUSE));
+                        pause = Some(asked.min(LONGEST_WAIT));
                     }
                     continue;
                 }
@@ -295,9 +295,13 @@ impl Engine {
             self.edit_account(id, |current| set_user(current, user))
                 .await?;
         }
-        let old = account
-            .last_refresh_attempt
-            .is_some_and(|at| self.clock.wall() - at > STALE_AFTER);
+        let stale_after = self.settings()?.general.stale_days;
+        let old = stale_after.is_some_and(|days| {
+            let limit = time::Duration::days(days.into());
+            account
+                .last_refresh_attempt
+                .is_some_and(|at| self.clock.wall() - at > limit)
+        });
         let (health, reason) = if old {
             (SessionHealth::Stale, "The sign-in works, but it is old.")
         } else {

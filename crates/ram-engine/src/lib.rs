@@ -33,7 +33,9 @@ use ram_core::{
     Account, AccountId, AccountRecord, AccountState, ApiError, Event, Explain, Proof, RedactedBody,
     SecretString, SessionHealth, Severity, StateKind, StatusCounts, UserId,
 };
-use time::{Duration, OffsetDateTime, UtcOffset};
+#[cfg(test)]
+use time::Duration;
+use time::{OffsetDateTime, UtcOffset};
 use tokio::sync::{broadcast, watch as signal};
 use tokio::task::AbortHandle;
 use uuid::Uuid;
@@ -45,10 +47,6 @@ pub use notify::Notifier;
 pub use ram_watch::layout::Spread;
 pub use store::Store;
 use store::find_mut;
-
-/// A working cookie older than this is flagged. Our own choice: Roblox does not
-/// publish a lifetime.
-const STALE_AFTER: Duration = Duration::days(30);
 const EVENT_BUFFER: usize = 1024;
 
 /// A code that was looked up as one account. Approving consumes it, and always
@@ -289,8 +287,7 @@ impl Engine {
             .await??;
         self.change(|current| {
             *current = data;
-            // A schedule never starts by itself from an older file.
-            current.schedules.switch_off();
+            make_quiet(current);
         })
         .await
     }
@@ -298,12 +295,14 @@ impl Engine {
     /// Gets out of a damaged or missing account file: moves it aside, makes the
     /// backup the account file and unlocks it.
     pub async fn recover(&self, name: String, key: VaultKey) -> Result<(), EngineError> {
-        if !self.store.recover(name.clone(), key.clone()).await? {
+        let recovered = self.store.recover(name.clone(), key.clone(), make_quiet);
+        if !recovered.await? {
             return self.restore_backup(name, key).await;
         }
-        if self.schedules()?.any_enabled() {
-            // A schedule never starts by itself from an older file.
-            return self.change(|data| data.schedules.switch_off()).await;
+        // The file is open by now, so a failed write is said, not returned; the
+        // next save retries it.
+        if let Err(error) = self.store.save().await {
+            self.warn(Severity::Error, &error);
         }
         self.apply_settings();
         self.emit(Event::DataChanged);
@@ -362,6 +361,7 @@ impl Engine {
             }
             if with_settings {
                 data.settings = preview.data.settings;
+                data.settings.leave_risky_off();
             }
             // A schedule never starts by itself on accounts that just arrived.
             data.schedules.switch_off();
@@ -746,6 +746,12 @@ impl Engine {
     pub async fn set_favourites(&self, games: Vec<FavouriteGame>) -> Result<(), EngineError> {
         self.change(|data| data.favourites = games).await
     }
+}
+
+/// Nothing in an older file starts, or needs its notice accepted, by itself.
+fn make_quiet(data: &mut VaultData) {
+    data.schedules.switch_off();
+    data.settings.leave_risky_off();
 }
 
 /// Runs until the engine is dropped.

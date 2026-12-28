@@ -9,6 +9,7 @@ use sha2::Digest;
 
 use super::*;
 
+mod progress;
 mod recovery;
 
 fn vault(dir: &Path) -> FileVault {

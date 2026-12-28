@@ -14,6 +14,9 @@ struct Open {
     key: VaultKey,
     /// Changed since the last successful save.
     dirty: bool,
+    /// Changed in a way not worth a backup, such as the progress of a timed
+    /// switch.
+    unbacked: bool,
     /// The last rotation of each account.
     rotations: HashMap<AccountId, Rotation>,
 }
@@ -29,6 +32,7 @@ impl Open {
             data,
             key,
             dirty: false,
+            unbacked: false,
             rotations: HashMap::new(),
         }
     }
@@ -92,18 +96,20 @@ impl Store {
         Ok(())
     }
 
-    /// Makes a backup the live file and opens it. `false` when a file is open
-    /// already, which is what restoring a backup is for.
+    /// Makes a backup the live file and opens it, changed by `prepare` before
+    /// anyone can read it. The change is for the next save. `false` when a file
+    /// is open already, which is what restoring a backup is for.
     pub(crate) async fn recover(
         self: &Arc<Self>,
         name: String,
         key: VaultKey,
+        prepare: impl FnOnce(&mut VaultData),
     ) -> Result<bool, EngineError> {
         let _saving = self.saving.lock().await;
         if self.state().is_some() {
             return Ok(false);
         }
-        let (data, key) = self
+        let (mut data, key) = self
             .blocking(move |vault| {
                 vault.recover(&name, &key)?;
                 // A password typed for a copy that has none must not end up
@@ -116,7 +122,11 @@ impl Store {
                 vault.open(&key).map(|data| (data, key))
             })
             .await??;
-        *self.state() = Some(Open::new(data, key));
+        prepare(&mut data);
+        let mut open = Open::new(data, key);
+        // The backup still holds this version, so the next save needs no other.
+        open.unbacked = true;
+        *self.state() = Some(open);
         Ok(true)
     }
 
@@ -147,6 +157,15 @@ impl Store {
         let result = change(&mut open.data);
         open.dirty |= result.is_some();
         Ok(result)
+    }
+
+    /// Changes a timed switch's progress in memory, for the next save, which
+    /// takes no backup if nothing else changed. `change` returns whether it
+    /// changed something.
+    pub(crate) fn stage_progress(&self, change: impl FnOnce(&mut VaultData) -> bool) {
+        if let Some(open) = self.state().as_mut() {
+            open.unbacked |= change(&mut open.data);
+        }
     }
 
     /// Changes the data in memory and saves it. When saving fails the change
@@ -190,20 +209,26 @@ impl Store {
     /// Writes unsaved changes, if there are any.
     pub(crate) async fn save(self: &Arc<Self>) -> Result<(), EngineError> {
         self.write(|store| {
-            let (data, key) = {
+            let (data, key, dirty) = {
                 let mut state = store.state();
                 let open = state.as_mut().ok_or(EngineError::Locked)?;
-                if !open.dirty {
+                if !open.dirty && !open.unbacked {
                     return Ok(());
                 }
-                open.dirty = false;
-                (open.data.clone(), open.key.clone())
+                let dirty = std::mem::take(&mut open.dirty);
+                open.unbacked = false;
+                (open.data.clone(), open.key.clone(), dirty)
             };
-            let saved = store.vault.save(&data, &key);
+            let saved = if dirty {
+                store.vault.save(&data, &key)
+            } else {
+                store.vault.save_progress(&data, &key)
+            };
             if saved.is_err()
                 && let Some(open) = store.state().as_mut()
             {
-                open.dirty = true;
+                open.dirty |= dirty;
+                open.unbacked = true;
             }
             Ok(saved?)
         })

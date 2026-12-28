@@ -17,6 +17,8 @@ use tokio::time::Instant;
 use super::*;
 use crate::refresh::{APART, DUE_AFTER, LOOK_EVERY};
 
+mod checks;
+
 const NOW: OffsetDateTime = datetime!(2026-12-27 12:00 UTC);
 const SECOND: std::time::Duration = std::time::Duration::from_secs(1);
 
@@ -387,7 +389,7 @@ async fn checks_run_three_at_a_time_and_report_progress() {
 
 #[tokio::test(start_paused = true)]
 async fn a_rate_limit_pauses_the_checks_and_they_finish() {
-    for (asked, waited) in [(Some(10), 10), (None, 60), (Some(9_000), 300)] {
+    for (asked, waited) in [(Some(10), 10), (None, 60), (Some(9_000), 9_000)] {
         let rig = Rig::new(5).await;
         rig.api.fail_next(ApiError::RateLimited {
             retry_after: asked.map(std::time::Duration::from_secs),

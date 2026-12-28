@@ -8,6 +8,8 @@ suigin status
 suigin launch <account> --place <id> [--job <server id>]
 suigin launch <account> --place <id> --private-server <link>
 suigin launch <account> --follow <username or user ID>
+suigin done <account>
+suigin undone <account>
 suigin session list
 suigin session start <name>
 ```
@@ -15,6 +17,11 @@ suigin session start <name>
 `status` prints counts and the version, never names: accounts, ok, expired,
 moderated, needing a security check. With Suigin open it adds the clients running
 and the uptime.
+
+`done` marks an account as finished and `undone` takes the mark away. A
+signed-out or restricted account keeps the state that says why. Through the app
+they need "List accounts" and "Change account details", and the app tells the
+completion webhook. With Suigin closed no webhook is sent.
 
 `<account>` is an alias, username or user ID, ignoring case. A name that fits two
 accounts is an error that lists them.
@@ -69,6 +76,7 @@ One object on standard output. Fields are only added, never renamed.
 | `list` | `{"accounts": [Account]}`, as in the local API |
 | `status` | `Status`, as in the local API |
 | `session list` | `{"sessions": [{"id", "name", "entries": [{"account", "target"}]}]}` |
+| `done`, `undone` | `{"account", "done"}`, what was asked for |
 | `launch` | `{"launches": [{"account", "status", "message"?, "next_step"?}]}` |
 | `session start` | the same, with `"session": <id>` |
 

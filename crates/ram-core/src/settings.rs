@@ -26,6 +26,22 @@ pub struct Settings {
     pub regions: RegionSettings,
 }
 
+impl Settings {
+    /// Turns off everything that needs its notice accepted, and forgets that it
+    /// was. For settings that come from elsewhere: an import or a backup.
+    pub fn leave_risky_off(&mut self) {
+        self.launch.multi_instance = false;
+        self.launch.multi_instance_risk_accepted = false;
+        self.launch.hold_client_cookie_file = false;
+        self.api.enabled = false;
+        self.api.scopes.retain(|s| *s != ApiScope::ReadCookies);
+        self.general.auto_refresh_cookies = false;
+        self.general.auto_refresh_risk_accepted = false;
+        self.regions.enabled = false;
+        self.regions.notice_accepted = false;
+    }
+}
+
 /// Where the game servers in the list are. Off until the notice is accepted.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -83,6 +99,9 @@ pub struct General {
     pub max_recent_games: usize,
     /// Accounts unused for this many days are marked. `None` turns it off.
     pub aging_days: Option<u32>,
+    /// A session check calls a sign-in old after this many days. `None` turns
+    /// it off. Our own choice: Roblox does not publish a lifetime.
+    pub stale_days: Option<u32>,
     pub developer_mode: bool,
 }
 
@@ -103,6 +122,7 @@ impl Default for General {
             auto_refresh_risk_accepted: false,
             max_recent_games: 8,
             aging_days: Some(20),
+            stale_days: Some(30),
             developer_mode: false,
         }
     }
@@ -301,6 +321,32 @@ mod tests {
         assert!(settings.api.scopes.is_empty());
         assert!(!settings.regions.on());
         assert_eq!(settings.regions.lookup_address, "");
+    }
+
+    #[test]
+    fn leaving_the_risky_off_twice_changes_nothing_else() {
+        let mut settings = Settings::default();
+        settings.launch.multi_instance = true;
+        settings.api.scopes = vec![ApiScope::Launch, ApiScope::ReadCookies];
+        settings.regions.lookup_address = "https://lookup.example/<ip>".to_owned();
+        settings.general.stale_days = None;
+        settings.leave_risky_off();
+        let once = settings.clone();
+        settings.leave_risky_off();
+        assert_eq!(settings, once);
+        let mut kept = Settings::default();
+        kept.api.scopes = vec![ApiScope::Launch];
+        kept.regions.lookup_address = "https://lookup.example/<ip>".to_owned();
+        kept.general.stale_days = None;
+        assert_eq!(settings, kept);
+    }
+
+    #[test]
+    fn settings_from_before_the_stale_age_keep_thirty_days() {
+        let mut old = serde_json::to_value(Settings::default()).unwrap();
+        old["general"].as_object_mut().unwrap().remove("stale_days");
+        let settings: Settings = serde_json::from_value(old).unwrap();
+        assert_eq!(settings.general.stale_days, Some(30));
     }
 
     #[test]

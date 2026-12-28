@@ -1,6 +1,8 @@
 //! Place lists, the timed switch and what the completion webhook sends.
 //! Nothing here does I/O.
 
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
@@ -105,6 +107,18 @@ pub struct GroupSwitch {
     pub hours: u32,
     /// Why the app switched it off. Plain words, never a secret.
     pub stopped: Option<String>,
+    /// The account whose turn it is, so that a restart of the app goes on.
+    pub active: Option<AccountId>,
+    /// How long that turn has lasted while the PC was awake.
+    pub ran: Duration,
+}
+
+impl GroupSwitch {
+    /// The next turn counts from zero.
+    pub fn forget_turn(&mut self) {
+        self.active = None;
+        self.ran = Duration::ZERO;
+    }
 }
 
 impl Default for GroupSwitch {
@@ -114,6 +128,8 @@ impl Default for GroupSwitch {
             enabled: false,
             hours: DEFAULT_SWITCH_HOURS,
             stopped: None,
+            active: None,
+            ran: Duration::ZERO,
         }
     }
 }
@@ -164,6 +180,7 @@ impl Schedules {
     pub fn switch_off(&mut self) {
         for switch in &mut self.switches {
             switch.enabled = false;
+            switch.forget_turn();
         }
     }
 

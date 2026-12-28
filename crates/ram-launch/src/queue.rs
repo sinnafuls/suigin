@@ -54,7 +54,7 @@ fn emit(events: &EventSink, account: AccountId, stage: LaunchStage) {
 }
 
 /// A nonsense `Retry-After` must not overflow the clock.
-const LONGEST_WAIT: Duration = Duration::from_secs(24 * 60 * 60);
+pub const LONGEST_WAIT: Duration = Duration::from_secs(24 * 60 * 60);
 
 struct Job {
     account: AccountId,
