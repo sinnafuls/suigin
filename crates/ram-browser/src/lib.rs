@@ -20,6 +20,12 @@ mod win;
 pub use error::BrowserError;
 pub use host::{BrowserHost, BrowserWindow, HELPER_NAME, SignIn};
 
+/// Whether a window signed in as an account may open `url`, so that a front end
+/// can refuse an address before it reads a cookie.
+pub fn allows_address(url: &str) -> bool {
+    policy::allows_page(url, false)
+}
+
 /// The helper's entry point. Not part of the library's API: the helper binary
 /// calls it with default options, and the window tests with their own.
 #[cfg(windows)]

@@ -20,3 +20,6 @@ Nothing has been released, and nothing has been tried against live Roblox.
   choice.
 - A library for signed updates, not yet offered by the window.
 - Portable zip and per-user installer packaging.
+- **Open browser at…**: a Roblox address, group link or group ID, opened signed in as each selected account. Joining
+  a group is still a button you press in the window.
+- **Copy**, **Launch link**: the `roblox://` link of a game, server or private server, which signs nobody in.

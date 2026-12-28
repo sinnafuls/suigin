@@ -182,6 +182,25 @@ Launch an account and watch its State on the Running page.
 2. Launch an account and end it in Task Manager. Pass: a Windows notification and a
    Discord message arrive, once each.
 
+### 18. Launch links
+
+The link format is assumed from Roblox's deep link page.
+
+1. Enter a public game in the launch bar, right-click an account and choose **Copy**,
+   **Launch link**. Press Win+R, paste and press Enter. Pass: Roblox opens that game,
+   as whichever account the client is signed in to.
+2. Repeat with a server ID in the Server field. Pass: you join that server.
+3. Repeat with a private server link that contains `privateServerLinkCode`, signed in
+   to an account that may join it. Pass: you join the private server, and the
+   clipboard is empty after a minute.
+
+### 19. Open browser at a page
+
+1. Select two accounts, right-click and choose **Open browser at…**. Enter the ID of a
+   group neither is in. Pass: two windows open on that group, each signed in as its
+   account, and neither has joined.
+2. Press the join button in one window. Pass: only that account joins.
+
 ## Not ready to run
 
 ### 17. Updates

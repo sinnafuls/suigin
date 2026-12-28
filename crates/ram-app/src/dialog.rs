@@ -8,6 +8,7 @@ use ram_engine::ImportSummary;
 use zeroize::Zeroize;
 
 use crate::browser::BrowserSignIn;
+use crate::browser_at::BrowserAt;
 use crate::clipboard::SecretKind;
 use crate::paste::CookieLine;
 use crate::quick_login::{AddAccount, QuickLogin};
@@ -189,6 +190,7 @@ pub(crate) enum Dialog {
     Game(GameDialog),
     Tool(ToolDialog),
     Browser(BrowserSignIn),
+    BrowserAt(BrowserAt),
     /// Asks before a password or cookie is copied.
     Secret(AccountId, SecretKind),
     Palette(PaletteState),

@@ -157,8 +157,16 @@ Ticket, confirmed as the website flow in [W]:
 RoALT 1.8.6 still launches with it, so the ticket is still in use. Fetch it
 just before launch and never log it or the full URI.
 
-Deeplinks (`roblox://` with placeId, gameInstanceId, linkCode): assumed to
-exist, format not verified. assumed: they carry no ticket, so they can't select
+Deeplinks, which "Copy launch link" makes:
+
+    roblox://placeId=<PLACE>
+    roblox://placeId=<PLACE>&gameInstanceId=<job UUID>
+    roblox://placeId=<PLACE>&linkCode=<CODE>      (and/or accessCode=<CODE>)
+
+The form and the parameter names are in Roblox's
+[deep link page](https://create.roblox.com/docs/production/promotion/deeplinks)
+(read 2026-12-28). assumed: the Windows client acts on them as written there
+(manual test 18). assumed: they carry no ticket, so they can't select
 an account. Do not use them for account launches.
 
 Finding the client:

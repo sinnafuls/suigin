@@ -26,6 +26,7 @@ use crate::quick_login::{APPROVE_AFTER, AddStep, POLL_EVERY, Step};
 use crate::theme;
 
 mod access;
+mod browser_links;
 mod chaos;
 mod safety;
 mod screens_games;

@@ -131,6 +131,10 @@ impl App {
         {
             self.open_browser(id, browser::HOME);
         }
+        let at = item("Open browser at\u{2026}", Icon::External, some);
+        if widgets::menu_item(ui, at).clicked() {
+            self.open_browser_at_dialog();
+        }
         if widgets::menu_item(ui, item("Check sign-in", Icon::OkCircle, some)).clicked() {
             self.check_health(ids.clone());
         }
@@ -178,6 +182,9 @@ impl App {
                 if widgets::menu_item(ui, entry).clicked() {
                     self.copy(ui.ctx(), what);
                 }
+            }
+            if widgets::menu_item(ui, Item::new("Launch link").icon(Icon::Copy)).clicked() {
+                self.copy_launch_link(ui.ctx());
             }
             ui.separator();
             for (kind, text) in [
