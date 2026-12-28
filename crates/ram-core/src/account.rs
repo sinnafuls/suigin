@@ -4,6 +4,7 @@
 //! API replies. Secrets live beside it in [`AccountRecord`], which only the
 //! vault and the engine handle.
 
+use crate::state::{AccountState, SessionCheck};
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -131,6 +132,8 @@ pub struct Account {
     #[serde(with = "time::serde::rfc3339::option")]
     pub last_refresh_attempt: Option<OffsetDateTime>,
     pub skip_auto_refresh: bool,
+    pub state: AccountState,
+    pub last_check: Option<SessionCheck>,
     pub relaunch: RelaunchPolicy,
     pub fps_cap: Option<u16>,
     pub priority: ProcessPriority,
@@ -157,6 +160,8 @@ impl Default for Account {
             last_used: None,
             last_refresh_attempt: None,
             skip_auto_refresh: false,
+            state: AccountState::default(),
+            last_check: None,
             relaunch: RelaunchPolicy::default(),
             fps_cap: None,
             priority: ProcessPriority::Normal,

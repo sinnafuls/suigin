@@ -91,7 +91,7 @@ pub(crate) async fn session(
     // The lock that lets several clients run is ours, so it goes when we do.
     if wanted.len() > 1 && !run.interrupted && run.started().count() > 0 {
         keep_running(engine, &mut exits, &run, interrupt, output).await;
-        engine.flush().await?;
+        engine.close().await?;
     }
     run.result()
 }

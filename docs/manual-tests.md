@@ -201,6 +201,20 @@ The link format is assumed from Roblox's deep link page.
    account, and neither has joined.
 2. Press the join button in one window. Pass: only that account joins.
 
+### 20. Automatic cookie refresh
+
+**Use a spare account.** This signs it out everywhere else and may lose the
+sign-in.
+
+1. Use a spare account that was neither used nor renewed for more than 20 days,
+   for example one imported from a long-unused `AccountData.json`. Sign it in on
+   another device or browser too, and keep no client of it running. Turn **Auto
+   renew** off, in the account details, for every other account.
+2. In Settings, General, turn on **Renew old sign-ins by itself** and accept the
+   notice. Keep the app open and unlocked for about 6 minutes.
+3. Pass: **Check** shows the sign-in as healthy, a launch works and the other
+   device is signed out. Restart the app and check again.
+
 ## Not ready to run
 
 ### 17. Updates

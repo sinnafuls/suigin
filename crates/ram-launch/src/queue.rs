@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use ram_core::instance::ProcessKey;
-use ram_core::{AccountId, ApiError, Event, Explain, LaunchError, LaunchStage};
+use ram_core::{AccountId, ApiError, Event, Explain, Explanation, LaunchError, LaunchStage};
 use time::OffsetDateTime;
 use tokio::sync::Notify;
 use tokio::task::{AbortHandle, JoinError, JoinHandle};
@@ -200,6 +200,20 @@ impl LaunchQueue {
         emit(&self.shared.events, account, LaunchStage::Queued);
         self.shared.changed.notify_one();
         true
+    }
+
+    /// Whether the account is waiting or being launched.
+    pub fn knows(&self, account: AccountId) -> bool {
+        self.shared.state().knows(account)
+    }
+
+    /// Reports a launch that was refused before it could be queued, so that
+    /// listeners and [`Self::stages`] see how it ended.
+    pub fn refuse(&self, account: AccountId, why: Explanation) {
+        let state = self.shared.state();
+        if !state.knows(account) {
+            emit(&self.shared.events, account, LaunchStage::failed(why));
+        }
     }
 
     /// No further launch starts until [`Self::resume`]. A running one finishes.

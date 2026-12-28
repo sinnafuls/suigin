@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use eframe::egui::{self, Ui};
 use ram_core::{ApiError, Explain, Explanation, SecretString};
 use ram_engine::EngineError;
 
@@ -21,35 +22,118 @@ pub(crate) struct CookieLine {
     pub label: String,
     /// Kept until Roblox has answered for it.
     pub cookie: Option<SecretString>,
+    /// What stood before the cookie, if anything.
+    pub password: Option<SecretString>,
     pub outcome: Outcome,
 }
 
+/// How every cookie Roblox hands out begins. The colon in it is why a line is
+/// not simply split on colons.
+const MARKER: &str = "_|WARNING:";
+
+/// Stands for a line break in the one-line field, which would otherwise turn it
+/// into a space that cannot be told from one in a password.
+const LINE_BREAK: char = '\u{1e}';
+
 /// Cookie text only, so that a `user:password` line is never sent anywhere.
 pub(crate) fn is_cookie(text: &str) -> bool {
-    text.starts_with("_|WARNING:")
-        || (text.len() >= 100 && text.bytes().all(|b| b.is_ascii_graphic() && b != b':'))
+    !text.contains(char::is_whitespace)
+        && (text.starts_with(MARKER)
+            || (text.len() >= 100 && text.bytes().all(|b| b.is_ascii_graphic() && b != b':')))
 }
 
-/// A cookie holds no white space, and a one-line field turns line breaks into
-/// spaces.
-fn lines(pasted: &str) -> Vec<CookieLine> {
-    pasted
-        .split_whitespace()
-        .enumerate()
-        .map(|(at, text)| {
-            let cookie = is_cookie(text).then(|| SecretString::from(text));
-            let outcome = match cookie {
-                Some(_) => Outcome::Waiting,
-                None => Outcome::Failed("Not a Roblox cookie".to_owned()),
-            };
-            CookieLine {
-                // Its place only: no part of a secret is shown.
-                label: format!("Line {}", at + 1),
-                cookie,
-                outcome,
+/// Call before the field is shown.
+pub(crate) fn keep_line_breaks(ui: &Ui) {
+    let mark = LINE_BREAK.to_string();
+    ui.input_mut(|input| {
+        for event in &mut input.events {
+            if let egui::Event::Paste(text) = event {
+                *text = text.replace("\r\n", &mark).replace(['\n', '\r'], &mark);
             }
-        })
-        .collect()
+        }
+    });
+}
+
+/// `cookie`, `username:cookie` or `username:password:cookie`. The password may
+/// hold colons and spaces. Returns the password, if there is one, and the
+/// cookie.
+fn entry(text: &str) -> Option<(Option<&str>, &str)> {
+    let start = text
+        .find(MARKER)
+        .unwrap_or_else(|| text.rfind(':').map_or(0, |at| at + 1));
+    let (before, cookie) = text.split_at(start);
+    if !is_cookie(cookie) {
+        return None;
+    }
+    if before.is_empty() {
+        return Some((None, cookie));
+    }
+    let before = before.strip_suffix(':')?;
+    let (name, password) = match before.split_once(':') {
+        Some((name, password)) => (name, Some(password)),
+        None => (before, None),
+    };
+    if name.is_empty() || name.contains(char::is_whitespace) {
+        return None;
+    }
+    Some((password.filter(|p| !p.is_empty()), cookie))
+}
+
+/// The entries of one line: the line itself, or, when it holds several cookies
+/// or does not read as one entry, each word of it.
+fn entries(line: &str) -> Vec<&str> {
+    let cookies = line
+        .split_whitespace()
+        .filter(|word| word.contains(MARKER) || is_cookie(word.rsplit(':').next().unwrap_or(word)));
+    if cookies.count() <= 1 && entry(line).is_some() {
+        vec![line]
+    } else {
+        line.split_whitespace().collect()
+    }
+}
+
+fn lines(pasted: &str) -> Vec<CookieLine> {
+    let pasted = pasted.replace('\u{feff}', "");
+    let rows: Vec<&str> = pasted
+        .split(['\n', '\r', LINE_BREAK])
+        .map(str::trim)
+        .collect();
+    let written = rows.iter().filter(|row| !row.is_empty()).count();
+    let mut found: Vec<CookieLine> = Vec::new();
+    let mut number = 0;
+    for row in &rows {
+        if row.is_empty() {
+            continue;
+        }
+        number += 1;
+        for text in entries(row) {
+            // Its place only: no part of a secret is shown.
+            let at = if written > 1 { number } else { found.len() + 1 };
+            let mut line = CookieLine {
+                label: format!("Line {at}"),
+                cookie: None,
+                password: None,
+                outcome: Outcome::Waiting,
+            };
+            match entry(text) {
+                None => line.outcome = Outcome::Failed("Not a Roblox cookie".to_owned()),
+                Some((password, cookie)) => {
+                    let again = found
+                        .iter()
+                        .find(|other| other.cookie.as_ref().is_some_and(|c| c.expose() == cookie));
+                    if let Some(first) = again {
+                        let why = format!("The same cookie as {}", first.label.to_lowercase());
+                        line.outcome = Outcome::Failed(why);
+                    } else {
+                        line.cookie = Some(SecretString::from(cookie));
+                        line.password = password.map(SecretString::from);
+                    }
+                }
+            }
+            found.push(line);
+        }
+    }
+    found
 }
 
 fn refusal(message: &str) -> Explanation {
@@ -84,14 +168,18 @@ impl App {
         let mut found = lines(&dialog.cookie.0);
         match found.len() {
             0 => {}
-            1 => match found.pop().and_then(|line| line.cookie) {
-                Some(cookie) => {
+            1 => match found.pop() {
+                Some(CookieLine {
+                    cookie: Some(cookie),
+                    password,
+                    ..
+                }) => {
                     dialog.cookie.clear();
                     dialog.busy = true;
                     let account = dialog.account;
-                    self.add_one_cookie(serial, account, cookie);
+                    self.add_one_cookie(serial, account, cookie, password);
                 }
-                None => dialog.error = Some(refusal("That is not a Roblox cookie.")),
+                _ => dialog.error = Some(refusal("That is not a Roblox cookie.")),
             },
             _ if dialog.account.is_some() => {
                 dialog.error = Some(refusal("Paste one cookie to sign this account in again."));
@@ -110,12 +198,16 @@ impl App {
         serial: u64,
         account: Option<ram_core::AccountId>,
         cookie: SecretString,
+        password: Option<SecretString>,
     ) {
         let engine = Arc::clone(&self.engine);
         self.background.write(async move {
             let done = match account {
-                Some(id) => engine.sign_in_again(id, cookie).await.map(|()| id),
-                None => engine.add_by_cookie(cookie).await,
+                Some(id) => {
+                    let done = engine.sign_in_pasted(id, cookie, password).await;
+                    done.map(|()| id)
+                }
+                None => engine.add_pasted(cookie, password).await,
             };
             update(move |app| {
                 let open = app.cookie_entry(serial).is_some();
@@ -157,10 +249,11 @@ impl App {
             return;
         };
         dialog.lines[at].outcome = Outcome::Trying;
+        let password = dialog.lines[at].password.clone();
         let known: Vec<_> = self.accounts.iter().map(|a| a.id).collect();
         let engine = Arc::clone(&self.engine);
         self.background.write(async move {
-            let done = engine.add_by_cookie(cookie).await;
+            let done = engine.add_pasted(cookie, password).await;
             update(move |app| {
                 let limited = matches!(done, Err(EngineError::Api(ApiError::RateLimited { .. })));
                 let outcome = match done {
@@ -185,6 +278,7 @@ impl App {
                 match outcome {
                     Ok((name, renewed)) => {
                         line.cookie = None;
+                        line.password = None;
                         line.outcome = Outcome::Added { name, renewed };
                     }
                     Err(why) if limited => {
@@ -195,11 +289,66 @@ impl App {
                     }
                     Err(why) => {
                         line.cookie = None;
+                        line.password = None;
                         line.outcome = Outcome::Failed(why.message);
                     }
                 }
                 app.add_next_cookie(serial);
             })
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const COOKIE: &str = "_|WARNING:-DO-NOT-SHARE-THIS.|_FAKE";
+    const OTHER: &str = "_|WARNING:-DO-NOT-SHARE-THIS.|_FAKE2";
+
+    fn read(text: &str) -> Vec<(Option<String>, Option<String>)> {
+        let owned = |s: Option<SecretString>| s.map(|s| s.expose().clone());
+        let lines = lines(text).into_iter();
+        lines
+            .map(|l| (owned(l.password), owned(l.cookie)))
+            .collect()
+    }
+
+    fn cookie(value: &str) -> (Option<String>, Option<String>) {
+        (None, Some(value.to_owned()))
+    }
+
+    fn with(password: &str, value: &str) -> (Option<String>, Option<String>) {
+        (Some(password.to_owned()), Some(value.to_owned()))
+    }
+
+    #[test]
+    fn the_three_forms_with_colons_and_spaces_in_passwords() {
+        assert_eq!(read(COOKIE), [cookie(COOKIE)]);
+        assert_eq!(read(&format!("zz_a:{COOKIE}")), [cookie(COOKIE)]);
+        let line = format!("zz_a:p:a ss:{COOKIE}");
+        assert_eq!(read(&line), [with("p:a ss", COOKIE)]);
+        // A cookie from before the warning prefix.
+        let bare = "F".repeat(120);
+        assert_eq!(read(&format!("zz_a:pw:{bare}")), [with("pw", &bare)]);
+    }
+
+    #[test]
+    fn a_bad_line_stops_nothing_and_marks_and_repeats_are_handled() {
+        let text =
+            format!("\u{feff}  {COOKIE}  \r\n\r\nnonsense\u{1e}zz_b:pw:{OTHER}\nzz_a:{COOKIE}");
+        let found = lines(&text);
+        let labels: Vec<_> = found.iter().map(|l| l.label.as_str()).collect();
+        assert_eq!(labels, ["Line 1", "Line 2", "Line 3", "Line 4"]);
+        let none = (None, None);
+        assert_eq!(
+            read(&text),
+            [cookie(COOKIE), none.clone(), with("pw", OTHER), none]
+        );
+        for line in found {
+            if let Outcome::Failed(why) = line.outcome {
+                assert!(!why.contains("nonsense") && !why.contains("FAKE"), "{why}");
+            }
+        }
     }
 }

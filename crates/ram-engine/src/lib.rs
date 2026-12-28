@@ -8,25 +8,31 @@ mod actions;
 mod client_tests;
 mod clients;
 mod error;
+mod health;
 mod notify;
+mod refresh;
+#[cfg(test)]
+mod state_tests;
 mod store;
 #[cfg(test)]
 mod tests;
 mod watch;
 
 use std::path::PathBuf;
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, OnceLock, Weak};
 
+use ram_core::clock::{Clock, SystemClock};
 use ram_core::quick_login::{DeviceInfo, LoginOffer, OfferStatus, PendingApproval, QuickLoginCode};
 use ram_core::roblox::{NewLogin, User};
 use ram_core::settings::{FavouriteGame, RecentGame, Session, Settings};
 use ram_core::traits::{Backup, ImportPreview, LegacyImporter, RobloxApi, VaultData, VaultKey};
 use ram_core::{
-    Account, AccountId, AccountRecord, ApiError, Event, Explain, SecretString, SessionHealth,
-    Severity, UserId,
+    Account, AccountId, AccountRecord, AccountState, ApiError, Event, Explain, Proof, SecretString,
+    SessionHealth, Severity, UserId,
 };
-use time::{Duration, OffsetDateTime};
-use tokio::sync::broadcast;
+use time::{Duration, OffsetDateTime, UtcOffset};
+use tokio::sync::{broadcast, watch as signal};
+use tokio::task::AbortHandle;
 use uuid::Uuid;
 
 pub use clients::ClientParts;
@@ -74,6 +80,14 @@ pub struct Engine {
     importer: Arc<dyn LegacyImporter>,
     events: broadcast::Sender<Event>,
     clients: Option<Clients>,
+    clock: Arc<dyn Clock>,
+    /// Held while a cookie is being replaced, so that no launch or sign-in
+    /// reads or writes it in between.
+    signing: tokio::sync::Mutex<()>,
+    /// Counts the times running session checks were told to stop.
+    stop_checks: signal::Sender<u64>,
+    /// The task that renews old sign-ins.
+    refresher: OnceLock<AbortHandle>,
 }
 
 impl Engine {
@@ -96,6 +110,8 @@ impl Engine {
     ) -> Arc<Self> {
         let engine = Self::build(store, api, importer, Some(parts));
         tokio::spawn(clients::watch_clients(Arc::downgrade(&engine)));
+        // Only here: renewing needs to know which clients are running.
+        engine.start_refreshing();
         engine
     }
 
@@ -105,6 +121,17 @@ impl Engine {
         importer: Arc<dyn LegacyImporter>,
         parts: Option<ClientParts>,
     ) -> Arc<Self> {
+        let clock = Arc::new(SystemClock::default());
+        Self::build_timed(store, api, importer, parts, clock)
+    }
+
+    fn build_timed(
+        store: Arc<Store>,
+        api: Arc<dyn RobloxApi>,
+        importer: Arc<dyn LegacyImporter>,
+        parts: Option<ClientParts>,
+        clock: Arc<dyn Clock>,
+    ) -> Arc<Self> {
         let (events, _) = broadcast::channel(EVENT_BUFFER);
         let engine = Arc::new(Self {
             store,
@@ -112,12 +139,22 @@ impl Engine {
             importer,
             clients: parts.map(|parts| Clients::new(parts, events.clone())),
             events,
+            clock,
+            signing: tokio::sync::Mutex::default(),
+            stop_checks: signal::Sender::new(0),
+            refresher: OnceLock::new(),
         });
         tokio::spawn(save_rotated_cookies(
             Arc::clone(&engine.store),
             Arc::downgrade(&engine),
         ));
         engine
+    }
+
+    fn start_refreshing(self: &Arc<Self>) {
+        let task = tokio::spawn(refresh::keep_fresh(Arc::downgrade(self)));
+        // Set once: this is called once.
+        let _ = self.refresher.set(task.abort_handle());
     }
 
     pub fn events(&self) -> broadcast::Receiver<Event> {
@@ -205,8 +242,22 @@ impl Engine {
         Ok(())
     }
 
-    /// Retries unsaved changes. Call before exit.
+    /// Retries unsaved changes. Waits for a cookie that is being replaced, so
+    /// that it is part of what is saved.
     pub async fn flush(&self) -> Result<(), EngineError> {
+        let _signing = self.signing.lock().await;
+        self.store.save().await
+    }
+
+    /// Call before exit: ends the renewing of sign-ins, between two accounts,
+    /// and saves. An exit in the middle of a renewal would lose the only cookie
+    /// that still works.
+    pub async fn close(&self) -> Result<(), EngineError> {
+        let _signing = self.signing.lock().await;
+        // It cannot be sending or saving while the lock is held here.
+        if let Some(refresher) = self.refresher.get() {
+            refresher.abort();
+        }
         self.store.save().await
     }
 
@@ -372,8 +423,19 @@ impl Engine {
     /// Checks the cookie with Roblox, then adds the account, or renews the
     /// cookie of the one with the same user.
     pub async fn add_by_cookie(&self, cookie: SecretString) -> Result<AccountId, EngineError> {
+        self.add_pasted(cookie, None).await
+    }
+
+    /// [`Self::add_by_cookie`] with the password that came with the cookie. It
+    /// is kept only if saving passwords is on.
+    pub async fn add_pasted(
+        &self,
+        cookie: SecretString,
+        password: Option<SecretString>,
+    ) -> Result<AccountId, EngineError> {
+        let _signing = self.signing.lock().await;
         let login = self.api.validate(&cookie).await?;
-        self.save_login(login).await
+        self.save_login(login, password).await
     }
 
     /// Renews the cookie of one account. Refuses a different user's cookie.
@@ -382,136 +444,95 @@ impl Engine {
         id: AccountId,
         cookie: SecretString,
     ) -> Result<(), EngineError> {
+        self.sign_in_pasted(id, cookie, None).await
+    }
+
+    /// [`Self::sign_in_again`] with the password that came with the cookie. It
+    /// is kept only if saving passwords is on.
+    pub async fn sign_in_pasted(
+        &self,
+        id: AccountId,
+        cookie: SecretString,
+        password: Option<SecretString>,
+    ) -> Result<(), EngineError> {
+        let _signing = self.signing.lock().await;
         let login = self.api.validate(&cookie).await?;
-        self.change(|data| {
-            let record = find_mut(data, id).ok_or(EngineError::NoSuchAccount)?;
-            if !belongs_to(&record.account, &login.user) {
-                return Err(EngineError::WrongUser);
-            }
-            renew(record, login);
-            Ok(())
-        })
-        .await??;
-        self.emit(Event::Health {
-            account: id,
-            health: SessionHealth::Healthy,
-        });
+        let now = self.clock.wall().to_offset(UtcOffset::UTC);
+        let state = self
+            .change(|data| {
+                let keep = data.settings.general.save_passwords;
+                let record = find_mut(data, id).ok_or(EngineError::NoSuchAccount)?;
+                if !belongs_to(&record.account, &login.user) {
+                    return Err(EngineError::WrongUser);
+                }
+                let cleared = renew(record, login, password.filter(|_| keep), now);
+                Ok(cleared)
+            })
+            .await??;
+        self.signed_in(id, state);
         Ok(())
     }
 
-    async fn save_login(&self, login: NewLogin) -> Result<AccountId, EngineError> {
-        let id = self
+    fn signed_in(&self, account: AccountId, cleared: Option<AccountState>) {
+        self.emit(Event::Health {
+            account,
+            health: SessionHealth::Healthy,
+        });
+        if let Some(state) = cleared {
+            self.emit(Event::AccountState { account, state });
+        }
+    }
+
+    async fn save_login(
+        &self,
+        login: NewLogin,
+        password: Option<SecretString>,
+    ) -> Result<AccountId, EngineError> {
+        let now = self.clock.wall().to_offset(UtcOffset::UTC);
+        let (id, cleared) = self
             .change(|data| {
+                let password = password.filter(|_| data.settings.general.save_passwords);
                 let existing = data
                     .accounts
                     .iter_mut()
                     .find(|r| belongs_to(&r.account, &login.user));
                 if let Some(record) = existing {
-                    renew(record, login);
-                    return record.account.id;
+                    let cleared = renew(record, login, password, now);
+                    return (record.account.id, cleared);
                 }
                 let mut record = AccountRecord {
                     account: Account::default(),
                     cookie: None,
                     password: None,
                 };
-                renew(&mut record, login);
+                renew(&mut record, login, password, now);
                 let id = record.account.id;
                 data.accounts.push(record);
-                id
+                (id, None)
             })
             .await?;
-        self.emit(Event::Health {
-            account: id,
-            health: SessionHealth::Healthy,
-        });
+        self.signed_in(id, cleared);
         Ok(id)
-    }
-
-    /// Checks accounts one after another. A failure affects only its own
-    /// account, except that a rate limit ends the run early.
-    pub async fn check_health(&self, ids: &[AccountId]) -> Result<(), EngineError> {
-        for &id in ids {
-            let health = match self.check_one(id).await {
-                Ok(health) => health,
-                Err(
-                    error @ (EngineError::Locked
-                    | EngineError::Vault(_)
-                    | EngineError::Api(ApiError::RateLimited { .. })),
-                ) => return Err(error),
-                Err(error) => {
-                    tracing::warn!(account = %id, %error, "session check failed");
-                    SessionHealth::Unknown
-                }
-            };
-            self.emit(Event::Health {
-                account: id,
-                health,
-            });
-        }
-        Ok(())
-    }
-
-    async fn check_one(&self, id: AccountId) -> Result<SessionHealth, EngineError> {
-        let who = match self.store.credential(id) {
-            Ok(who) => who,
-            Err(EngineError::Api(ApiError::SessionExpired)) => return Ok(SessionHealth::Expired),
-            Err(error) => return Err(error),
-        };
-        let NewLogin { user, cookie } = match self.api.validate(&who.cookie).await {
-            Ok(login) => login,
-            Err(ApiError::SessionExpired) => return Ok(SessionHealth::Expired),
-            Err(ApiError::Moderated) => return Ok(SessionHealth::Moderated),
-            Err(error) => return Err(error.into()),
-        };
-        let account = self
-            .store
-            .read(|data| store::find(data, id).map(|r| r.account.clone()))?
-            .ok_or(EngineError::NoSuchAccount)?;
-        if !belongs_to(&account, &user) {
-            return Err(EngineError::WrongUser);
-        }
-        if cookie.expose() != who.cookie.expose() {
-            self.change(|data| {
-                // A sign-in that finished during the check is newer: keep it.
-                if let Some(record) = find_mut(data, id)
-                    && record
-                        .cookie
-                        .as_ref()
-                        .is_some_and(|now| now.expose() == who.cookie.expose())
-                {
-                    record.cookie = Some(cookie);
-                }
-            })
-            .await?;
-        }
-        let mut updated = account.clone();
-        set_user(&mut updated, user.clone());
-        if updated != account {
-            self.edit_account(id, |current| set_user(current, user))
-                .await?;
-        }
-        let old = account
-            .last_refresh_attempt
-            .is_some_and(|at| OffsetDateTime::now_utc() - at > STALE_AFTER);
-        Ok(if old {
-            SessionHealth::Stale
-        } else {
-            SessionHealth::Healthy
-        })
     }
 
     /// Signs out every other session and keeps the replacement cookie.
     pub async fn sign_out_others(&self, id: AccountId) -> Result<(), EngineError> {
+        let _signing = self.signing.lock().await;
         let who = self.store.credential(id)?;
-        let cookie = self.api.sign_out_others(&who).await?;
+        let answer = self.api.sign_out_others(&who).await;
+        let cookie = self.seen(&who, answer).await?;
+        let now = self.clock.wall().to_offset(UtcOffset::UTC);
+        let kept = cookie.clone();
         self.change(|data| {
             let record = find_mut(data, id).ok_or(EngineError::NoSuchAccount)?;
-            record.cookie = Some(cookie);
-            record.account.last_refresh_attempt = Some(OffsetDateTime::now_utc());
-            Ok(())
+            record.cookie = Some(kept);
+            record.account.last_refresh_attempt = Some(now);
+            Ok::<_, EngineError>(())
         })
-        .await?
+        .await??;
+        let proof = health::Verdict::Proof(Proof::Check);
+        self.judge_and_save(id, Some(&cookie), proof).await;
+        Ok(())
     }
 
     pub async fn refresh_presence(&self) -> Result<(), EngineError> {
@@ -536,7 +557,8 @@ impl Engine {
         code: QuickLoginCode,
     ) -> Result<Approval, EngineError> {
         let who = self.store.credential(id)?;
-        let pending = self.api.look_up(&who, code).await?;
+        let answer = self.api.look_up(&who, code).await;
+        let pending = self.seen(&who, answer).await?;
         Ok(Approval {
             account: id,
             pending,
@@ -547,7 +569,8 @@ impl Engine {
     /// [`Approval`]; the code then expires by itself.
     pub async fn approve_code(&self, approval: Approval) -> Result<(), EngineError> {
         let who = self.store.credential(approval.account)?;
-        Ok(self.api.approve(&who, approval.pending).await?)
+        let answer = self.api.approve(&who, approval.pending).await;
+        self.seen(&who, answer).await
     }
 
     pub async fn create_offer(&self) -> Result<LoginOffer, EngineError> {
@@ -556,7 +579,7 @@ impl Engine {
 
     /// Poll every 3 to 5 seconds.
     pub async fn poll_offer(&self, offer: &LoginOffer) -> Result<OfferStatus, EngineError> {
-        if offer.expires_at <= OffsetDateTime::now_utc() {
+        if offer.expires_at <= self.clock.wall() {
             return Ok(OfferStatus::Expired);
         }
         Ok(self.api.poll_offer(offer).await?)
@@ -568,8 +591,9 @@ impl Engine {
 
     /// After [`OfferStatus::Validated`]: signs in and saves the account.
     pub async fn finish_offer(&self, offer: LoginOffer) -> Result<AccountId, EngineError> {
+        let _signing = self.signing.lock().await;
         let login = self.api.redeem_offer(offer).await?;
-        self.save_login(login).await
+        self.save_login(login, None).await
     }
 
     // ------------------------------------------------------ everything else
@@ -670,6 +694,10 @@ async fn save_rotated_cookies(store: Arc<Store>, engine: Weak<Engine>) {
 
 impl Drop for Engine {
     fn drop(&mut self) {
+        // It holds the engine while it sends or saves, so it is only waiting.
+        if let Some(refresher) = self.refresher.get() {
+            refresher.abort();
+        }
         // Wakes the saver so that it can see the engine is gone.
         self.store.rotated.notify_one();
     }
@@ -699,8 +727,20 @@ fn set_user(account: &mut Account, user: User) {
     account.display_name = Some(user.display_name);
 }
 
-fn renew(record: &mut AccountRecord, login: NewLogin) {
+/// Puts a new sign-in into a record. Returns the state it cleared, if any.
+fn renew(
+    record: &mut AccountRecord,
+    login: NewLogin,
+    password: Option<SecretString>,
+    now: OffsetDateTime,
+) -> Option<AccountState> {
     set_user(&mut record.account, login.user);
     record.cookie = Some(login.cookie);
-    record.account.last_refresh_attempt = Some(OffsetDateTime::now_utc());
+    if password.is_some() {
+        record.password = password;
+    }
+    record.account.last_refresh_attempt = Some(now);
+    let cleared = record.account.state.proved(Proof::SignIn)?;
+    record.account.state = cleared.clone();
+    Some(cleared)
 }

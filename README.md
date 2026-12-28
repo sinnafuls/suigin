@@ -47,7 +47,7 @@ helps you fix what broke. It is a Rust rebuild of
 | **Local API** | Control the app from other programs on your PC, or with the `suigin` command. Off by default. |
 | **Import** | Brings over accounts from Roblox Account Manager and never changes the original file. |
 
-**Not here yet**, compared with the original: automatic cookie refresh, server regions, browser proxies,
+**Not here yet**, compared with the original: server regions, browser proxies,
 adding accounts from `user:password` lists, and minimizing or closing clients on a timer.
 
 ## Your accounts

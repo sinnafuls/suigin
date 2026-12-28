@@ -6,7 +6,7 @@ use std::sync::{Arc, Weak};
 use async_trait::async_trait;
 use ram_core::instance::ConnectionState;
 use ram_core::settings::NotificationSettings;
-use ram_core::{AccountId, Event, SecretString, SessionHealth, Severity};
+use ram_core::{AccountId, Event, SecretString, SessionHealth, Severity, StateKind};
 use tokio::sync::broadcast::Receiver;
 use tokio::sync::broadcast::error::RecvError;
 
@@ -66,7 +66,7 @@ impl Engine {
 struct News {
     account: AccountId,
     text: String,
-    /// Otherwise about an expired session.
+    /// Otherwise about the account's sign-in.
     disconnect: bool,
 }
 
@@ -111,6 +111,17 @@ impl Reporter {
                 news.then(|| News {
                     account,
                     text: "The session has expired. Sign in again.".to_owned(),
+                    disconnect: false,
+                })
+            }
+            // Sent only when the state changes, so this is said once.
+            Event::AccountState { account, state }
+                if state.kind == StateKind::NeedsSecurityCheck =>
+            {
+                Some(News {
+                    account,
+                    text: "Roblox asks for a security check. Open the account's browser."
+                        .to_owned(),
                     disconnect: false,
                 })
             }

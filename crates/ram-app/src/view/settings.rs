@@ -241,9 +241,20 @@ fn general(app: &mut App, ui: &mut Ui) {
         flag(
             ui,
             "Save passwords",
-            "When you change a password here. Encrypted with your accounts.",
+            "When you paste one or change it here. Encrypted with your accounts.",
             &mut general.save_passwords,
         );
+    });
+    let settings = &app.editing.general;
+    let on = settings.auto_refresh_cookies && settings.auto_refresh_risk_accepted;
+    section(ui, "Sign-ins", |ui| {
+        let about = if on {
+            "On. Signs old accounts out everywhere else when it renews them."
+        } else {
+            "Off. A sign-in is renewed only when Roblox does it by itself."
+        };
+        let title = "Renew old sign-ins by itself";
+        risky(app, ui, Risk::AutoRefresh, on, title, about);
     });
 }
 

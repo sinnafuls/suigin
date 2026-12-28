@@ -33,6 +33,7 @@ fn actions(app: &mut App, ui: &mut Ui) {
         }
         app.tools = None;
     }
+    app.checking_button(ui);
     let narrow = app.narrow;
     let width = if narrow { 150.0 } else { 168.0 };
     let search = widgets::field(

@@ -3,6 +3,7 @@
 //! These are the contracts between crates. Only the lead changes them.
 
 pub mod account;
+pub mod clock;
 pub mod error;
 pub mod event;
 pub mod instance;
@@ -12,6 +13,7 @@ pub mod quick_login;
 pub mod roblox;
 pub mod secret;
 pub mod settings;
+pub mod state;
 pub mod traits;
 
 pub use account::{
@@ -23,3 +25,4 @@ pub use error::{
 };
 pub use event::{Event, LaunchStage, SessionHealth, Severity};
 pub use secret::{RedactedBody, Secret, SecretString};
+pub use state::{AccountState, Proof, SessionCheck, StateKind};

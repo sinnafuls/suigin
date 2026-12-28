@@ -6,6 +6,7 @@ use ram_core::instance::{ProcessPriority, WindowRect};
 use ram_core::{Account, AccountId};
 
 use crate::account_list::{gives_away, group_names, last_used_text, profile_link, shown_name};
+use crate::account_state;
 use crate::app::{App, PanelTab, Zone};
 use crate::browser;
 use crate::clipboard::SecretKind;
@@ -138,6 +139,7 @@ impl App {
         if widgets::menu_item(ui, item("Check sign-in", Icon::OkCircle, some)).clicked() {
             self.check_health(ids.clone());
         }
+        self.done_item(ui, &ids);
         let out = item("Sign out other sessions\u{2026}", Icon::Ban, one.is_some());
         if widgets::menu_item(ui, out).clicked()
             && let Some(id) = one
@@ -370,6 +372,7 @@ fn body(app: &mut App, ui: &mut Ui, id: AccountId, account: &Account) {
     let groups = group_names(&app.accounts);
     let monitors = app.monitors.clone();
     let mut check = false;
+    let mut renew = None;
     let Some(draft) = &mut app.draft else {
         return;
     };
@@ -394,6 +397,7 @@ fn body(app: &mut App, ui: &mut Ui, id: AccountId, account: &Account) {
                     check = true;
                 }
             });
+            renew = account_state::facts(ui, account, LABEL);
             if !hide {
                 if let Some(display) = &account.display_name {
                     fact(ui, "Display name", display);
@@ -412,6 +416,9 @@ fn body(app: &mut App, ui: &mut Ui, id: AccountId, account: &Account) {
     }
     if check {
         app.check_health(vec![id]);
+    }
+    if let Some(on) = renew {
+        app.set_auto_refresh(id, on);
     }
 }
 

@@ -38,6 +38,8 @@ pub struct General {
     pub show_images: bool,
     pub save_passwords: bool,
     pub auto_refresh_cookies: bool,
+    /// Set when the user accepted the notice. Required for the above.
+    pub auto_refresh_risk_accepted: bool,
     pub max_recent_games: usize,
     /// Accounts unused for this many days are marked. `None` turns it off.
     pub aging_days: Option<u32>,
@@ -58,6 +60,7 @@ impl Default for General {
             show_images: true,
             save_passwords: false,
             auto_refresh_cookies: false,
+            auto_refresh_risk_accepted: false,
             max_recent_games: 8,
             aging_days: Some(20),
             developer_mode: false,

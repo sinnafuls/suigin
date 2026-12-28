@@ -1,12 +1,14 @@
 //! Whether to start an account's client again, within [`RelaunchPolicy`].
 //!
-//! Every time comes from the caller. Give `now` the local UTC offset: quiet
-//! hours are read from its wall-clock time.
+//! Every time comes from the caller. Cooldowns, attempts and resets are
+//! counted in steady time, so changing the PC's clock cannot cause a burst of
+//! relaunches. Quiet hours are read from the local wall time.
 
 use std::collections::HashMap;
 use std::time::Duration;
 
 use ram_core::account::AccountId;
+use ram_core::clock::Now;
 use ram_core::instance::{ConnectionState, ProcessKey, RelaunchPolicy};
 use time::OffsetDateTime;
 
@@ -38,18 +40,20 @@ struct Tracked {
     client: Option<ProcessKey>,
     /// Closed by a rule or already replaced: what it still does means nothing.
     done: bool,
-    connected_since: Option<OffsetDateTime>,
-    lost_at: Option<OffsetDateTime>,
+    connected_since: Option<Duration>,
+    lost_at: Option<Duration>,
     attempts: u32,
-    last_attempt: Option<OffsetDateTime>,
+    last_attempt: Option<Duration>,
+    /// The end of the cooldown last reported: in steady time, and as shown.
+    shown: Option<(Duration, OffsetDateTime)>,
 }
 
 impl Tracked {
     /// Forgets old attempts once a connection has held long enough.
-    fn settle(&mut self, policy: &RelaunchPolicy, now: OffsetDateTime) {
-        let stable = self.connected_since.is_some_and(|since| {
-            Duration::try_from(now - since).is_ok_and(|held| held >= policy.reset_after)
-        });
+    fn settle(&mut self, policy: &RelaunchPolicy, now: Now) {
+        let stable = self
+            .connected_since
+            .is_some_and(|since| now.steady.saturating_sub(since) >= policy.reset_after);
         if stable {
             self.attempts = 0;
             self.last_attempt = None;
@@ -76,7 +80,7 @@ impl RelaunchTracker {
         client: ProcessKey,
         state: &ConnectionState,
         policy: &RelaunchPolicy,
-        now: OffsetDateTime,
+        now: Now,
     ) {
         let tracked = self.accounts.entry(account).or_default();
         if tracked.client.is_some_and(|c| c.started > client.started) {
@@ -93,7 +97,7 @@ impl RelaunchTracker {
         }
         tracked.settle(policy, now);
         if *state == ConnectionState::InGame {
-            tracked.connected_since.get_or_insert(now);
+            tracked.connected_since.get_or_insert(now.steady);
             tracked.lost_at = None;
             return;
         }
@@ -105,7 +109,7 @@ impl RelaunchTracker {
             _ => false,
         };
         if failed {
-            tracked.lost_at.get_or_insert(now);
+            tracked.lost_at.get_or_insert(now.steady);
         } else {
             tracked.lost_at = None;
         }
@@ -120,7 +124,7 @@ impl RelaunchTracker {
         client: ProcessKey,
         reason: CloseReason,
         policy: &RelaunchPolicy,
-        now: OffsetDateTime,
+        now: Now,
     ) {
         let tracked = self.accounts.entry(account).or_default();
         tracked.settle(policy, now);
@@ -131,13 +135,13 @@ impl RelaunchTracker {
             CloseReason::AtHome | CloseReason::TooMany { .. } => None,
             CloseReason::Disconnected { .. }
             | CloseReason::LowMemory { .. }
-            | CloseReason::WrongTitle => Some(tracked.lost_at.unwrap_or(now)),
+            | CloseReason::WrongTitle => Some(tracked.lost_at.unwrap_or(now.steady)),
         };
     }
 
     /// The relaunch decided on could not start a client.
-    pub fn launch_failed(&mut self, account: AccountId, now: OffsetDateTime) {
-        self.accounts.entry(account).or_default().lost_at = Some(now);
+    pub fn launch_failed(&mut self, account: AccountId, now: Now) {
+        self.accounts.entry(account).or_default().lost_at = Some(now.steady);
     }
 
     /// The user closed, launched or removed the account by hand: start over.
@@ -150,12 +154,7 @@ impl RelaunchTracker {
         self.accounts.get(&account).map_or(0, |t| t.attempts)
     }
 
-    pub fn decide(
-        &mut self,
-        account: AccountId,
-        policy: &RelaunchPolicy,
-        now: OffsetDateTime,
-    ) -> Decision {
+    pub fn decide(&mut self, account: AccountId, policy: &RelaunchPolicy, now: Now) -> Decision {
         let Some(tracked) = self.accounts.get_mut(&account) else {
             return Decision::Idle;
         };
@@ -171,16 +170,33 @@ impl RelaunchTracker {
             };
         }
         let from = tracked.last_attempt.map_or(lost_at, |at| at.max(lost_at));
-        let cooldown = policy.cooldown.try_into().unwrap_or(time::Duration::MAX);
-        let until = from.saturating_add(cooldown);
-        if now < until {
+        let ready = from.saturating_add(policy.cooldown);
+        if now.steady < ready {
+            let left = (ready - now.steady)
+                .try_into()
+                .unwrap_or(time::Duration::MAX);
+            let fresh = now.local.saturating_add(left);
+            // The two clocks are read a moment apart. Keep the time already
+            // shown unless the PC's clock was really changed.
+            let until = match tracked.shown {
+                Some((of, shown))
+                    if of == ready && (fresh - shown).abs() < time::Duration::seconds(2) =>
+                {
+                    shown
+                }
+                _ => fresh,
+            };
+            tracked.shown = Some((ready, until));
             return Decision::Wait { until };
         }
-        if policy.quiet_hours.is_some_and(|q| q.contains(now.time())) {
+        if policy
+            .quiet_hours
+            .is_some_and(|q| q.contains(now.local.time()))
+        {
             return Decision::QuietHours;
         }
         tracked.attempts += 1;
-        tracked.last_attempt = Some(now);
+        tracked.last_attempt = Some(now.steady);
         tracked.lost_at = None;
         tracked.done = true;
         Decision::Relaunch {
@@ -209,8 +225,11 @@ mod tests {
         }
     }
 
-    fn at(seconds: i64) -> OffsetDateTime {
-        START + time::Duration::seconds(seconds)
+    fn at(seconds: i64) -> Now {
+        Now {
+            steady: Duration::from_secs((1_000_000 + seconds).unsigned_abs()),
+            local: START + time::Duration::seconds(seconds),
+        }
     }
 
     fn client(n: u32) -> ProcessKey {
@@ -252,7 +271,9 @@ mod tests {
         tracker.observe(account, client(1), &CRASH, &policy, at(0));
         assert_eq!(
             tracker.decide(account, &policy, at(59)),
-            Decision::Wait { until: at(60) }
+            Decision::Wait {
+                until: at(60).local
+            }
         );
         assert_eq!(tracker.decide(account, &policy, at(60)), attempt(1));
         // The replaced client reported again is not a new failure.
@@ -323,10 +344,31 @@ mod tests {
         let off = RelaunchPolicy::default();
         assert_eq!(tracker.decide(account, &off, at(999)), Decision::Idle);
         for hours in [1, 3, 8] {
-            let now = START + time::Duration::hours(hours);
+            let now = at(hours * 3600);
             assert_eq!(tracker.decide(account, &quiet, now), Decision::QuietHours);
         }
-        let morning = START + time::Duration::hours(9);
+        let morning = at(9 * 3600);
         assert_eq!(tracker.decide(account, &quiet, morning), attempt(1));
+    }
+
+    #[test]
+    fn changing_the_pcs_clock_does_not_cut_a_cooldown_short() {
+        let (mut tracker, account, policy) =
+            (RelaunchTracker::new(), AccountId::random(), policy());
+        tracker.observe(account, client(1), &CRASH, &policy, at(0));
+        // A day later by the PC's clock, a second later in truth.
+        let jumped = Now {
+            local: at(86_400).local,
+            ..at(1)
+        };
+        assert!(matches!(
+            tracker.decide(account, &policy, jumped),
+            Decision::Wait { .. }
+        ));
+        let turned_back = Now {
+            local: at(-86_400).local,
+            ..at(60)
+        };
+        assert_eq!(tracker.decide(account, &policy, turned_back), attempt(1));
     }
 }

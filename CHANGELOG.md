@@ -9,6 +9,12 @@ Nothing has been released, and nothing has been tried against live Roblox.
 
 ### Added
 
+- Account states (expired, restricted, needs a security check, launch failed, done), with their reason and age.
+  Signed-out and restricted accounts are not launched.
+- Session checks of several accounts run a few at a time, show progress, wait out rate limits and can be stopped.
+- Pasting `username:cookie` and `username:password:cookie` lines, besides bare cookies.
+- Automatic renewal of old sign-ins, off by default. It signs out every other device and is not yet confirmed
+  on live Roblox.
 - Encrypted account storage, protected by your Windows sign-in or a password, with atomic saves and backups.
 - Import from Roblox Account Manager's files, which are never changed.
 - A desktop window for accounts: groups, search, notes and custom fields, session health and presence, Quick Log In

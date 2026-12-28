@@ -45,7 +45,8 @@ fn code_rejected(reply: &Reply) -> bool {
 }
 
 /// A timestamp without a timezone is read as UTC (Velora's assumption).
-fn expiry(value: &Value) -> OffsetDateTime {
+/// When the offer ends, by this PC's clock. Roblox states it by its own.
+fn expiry(value: &Value, ahead: time::Duration) -> OffsetDateTime {
     value
         .as_str()
         .and_then(|text| {
@@ -59,6 +60,7 @@ fn expiry(value: &Value) -> OffsetDateTime {
             };
             OffsetDateTime::parse(&text, &Rfc3339).ok()
         })
+        .map(|at| at.saturating_sub(ahead))
         .unwrap_or_else(|| OffsetDateTime::now_utc() + FALLBACK_LIFETIME)
 }
 
@@ -125,7 +127,7 @@ impl QuickLoginApi for RobloxClient {
         Ok(LoginOffer {
             code,
             private_key,
-            expires_at: expiry(&created.expiration_time),
+            expires_at: expiry(&created.expiration_time, self.server_ahead()),
         })
     }
 
@@ -194,5 +196,27 @@ impl QuickLoginApi for RobloxClient {
         let user = self.authenticated(&mut actor).await?;
         let cookie = actor.cookie.ok_or(missing)?;
         Ok(NewLogin { user, cookie })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_offers_end_is_moved_to_this_pcs_clock() {
+        let stated = Value::from("Sun, 1970 is not this");
+        let now = OffsetDateTime::now_utc();
+        assert!(expiry(&stated, time::Duration::hours(1)) >= now + FALLBACK_LIFETIME);
+        let stated = Value::from("2026-12-27T13:05:00Z");
+        let local = expiry(&stated, time::Duration::hours(1));
+        assert_eq!(local, time::macros::datetime!(2026-12-27 12:05 UTC));
+    }
+
+    #[test]
+    fn the_date_of_an_http_reply_can_be_read() {
+        use time::format_description::well_known::Rfc2822;
+        let read = OffsetDateTime::parse("Sun, 27 Dec 2026 12:00:05 GMT", &Rfc2822);
+        assert_eq!(read, Ok(time::macros::datetime!(2026-12-27 12:00:05 UTC)));
     }
 }

@@ -162,6 +162,8 @@ impl From<EngineError> for Refusal {
                 ApiError::RateLimited { .. } => (S::TOO_MANY_REQUESTS, "rate_limited"),
                 _ => (S::BAD_GATEWAY, "roblox_error"),
             },
+            EngineError::Launch(LaunchError::AccountExpired) => (S::CONFLICT, "session_expired"),
+            EngineError::Launch(LaunchError::AccountModerated) => (S::CONFLICT, "moderated"),
             EngineError::Launch(LaunchError::Unsupported(_)) => (S::CONFLICT, "unsupported"),
             EngineError::Launch(LaunchError::NeedsMultiInstance) => {
                 (S::CONFLICT, "needs_multi_instance")

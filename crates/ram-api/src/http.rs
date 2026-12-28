@@ -1,6 +1,7 @@
 //! The one path every request takes.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -12,6 +13,8 @@ use reqwest::header::{self, HeaderMap, HeaderValue};
 use reqwest::{Method, StatusCode, Url};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc2822;
 
 use crate::endpoints::{Endpoints, Host, Route};
 
@@ -32,6 +35,8 @@ pub struct RobloxClient {
     endpoints: Endpoints,
     sink: Arc<dyn CookieSink>,
     csrf: Mutex<HashMap<(Option<AccountId>, Host), SecretString>>,
+    /// Seconds Roblox's clock is ahead of this PC's, from the last reply.
+    ahead: AtomicI64,
 }
 
 /// Who a request is made as. A rotated cookie replaces `cookie`, so that later
@@ -213,7 +218,26 @@ impl RobloxClient {
             endpoints,
             sink,
             csrf: Mutex::default(),
+            ahead: AtomicI64::new(0),
         })
+    }
+
+    /// How far Roblox's clock is ahead of this PC's, for comparing with times
+    /// Roblox states. Zero until a reply says.
+    pub(crate) fn server_ahead(&self) -> time::Duration {
+        time::Duration::seconds(self.ahead.load(Ordering::Relaxed))
+    }
+
+    /// Reads the `Date` of a reply. No request is made for it.
+    fn note_server_time(&self, headers: &HeaderMap) {
+        let stated = headers
+            .get(header::DATE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|text| OffsetDateTime::parse(text, &Rfc2822).ok());
+        if let Some(stated) = stated {
+            let ahead = (stated - OffsetDateTime::now_utc()).whole_seconds();
+            self.ahead.store(ahead, Ordering::Relaxed);
+        }
     }
 
     /// Whether a cookie may be sent to this URL.
@@ -356,6 +380,7 @@ impl RobloxClient {
         tracing::debug!(%method, path, status = status.as_u16(), "roblox");
         // Before reading the body: the old cookie may already be dead.
         self.rotate(actor, &headers);
+        self.note_server_time(&headers);
         let mut body = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(failed)? {
             if body.len() + chunk.len() > LARGEST_REPLY {

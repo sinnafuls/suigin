@@ -49,6 +49,10 @@ Constructors the engine and front ends rely on. Errors are the `ram-core` types.
 - No `unwrap`, `expect` or `panic!` outside tests. Clippy enforces it.
 - Time, randomness and OS access are passed in wherever a test needs to control
   them. Tests do not sleep for real delays.
+- Waits and limits are counted in steady time (`ram_core::clock`), so changing
+  the PC's clock cannot cause a burst. Quiet hours use local wall time. Times
+  compared with Roblox's are corrected by the `Date` of replies already
+  received.
 - Dependencies used by one crate go in that crate's `Cargo.toml`. The root
   manifest and `ram-core` are changed only by the lead.
 - Quick Log In approval takes `PendingApproval` by value, so it cannot be stored
@@ -68,6 +72,19 @@ Constructors the engine and front ends rely on. Errors are the `ram-core` types.
   closes.
 - Old account dates without an offset are imported as UTC, though the original
   wrote local time. `AccountControlData.json` is not imported.
+
+## Account states and renewal
+
+- A state is saved with the account. Only what Roblox says about the account sets
+  `expired`, `moderated` or `needs_security_check`; a network fault, a rate limit
+  or an unknown answer never does. A security check is only ever answered by the
+  user.
+- Renewing a sign-in means signing out every other session, so it needs the
+  setting and its accepted notice. The attempt is written to disk before the
+  request is sent. When the answer is lost or holds no cookie, the old cookie is
+  kept and checked once.
+- Suigin has no proxy settings of its own; all its Roblox requests use the
+  Windows system proxy if one is set.
 
 ## Data
 

@@ -136,6 +136,19 @@ impl Store {
             .ok_or(EngineError::Locked)
     }
 
+    /// Changes the data in memory only, for the next save. `change` returns
+    /// `None` when it changed nothing.
+    pub(crate) fn stage<T>(
+        &self,
+        change: impl FnOnce(&mut VaultData) -> Option<T>,
+    ) -> Result<Option<T>, EngineError> {
+        let mut state = self.state();
+        let open = state.as_mut().ok_or(EngineError::Locked)?;
+        let result = change(&mut open.data);
+        open.dirty |= result.is_some();
+        Ok(result)
+    }
+
     /// Changes the data in memory and saves it. When saving fails the change
     /// stays in memory and the next save retries it.
     pub(crate) async fn update<T>(

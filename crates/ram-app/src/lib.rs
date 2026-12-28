@@ -1,6 +1,7 @@
 //! The desktop window. [`run`] is the only entry point front ends need.
 
 mod account_list;
+mod account_state;
 mod app;
 mod background;
 mod browser;

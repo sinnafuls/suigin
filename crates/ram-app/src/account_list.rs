@@ -298,9 +298,12 @@ pub(crate) fn aged(account: &Account, limit: Option<u32>, now: OffsetDateTime) -
 }
 
 pub(crate) fn last_used_text(account: &Account, now: OffsetDateTime) -> String {
-    let Some(at) = account.last_used else {
-        return "never".to_owned();
-    };
+    account
+        .last_used
+        .map_or_else(|| "never".to_owned(), |at| ago_text(at, now))
+}
+
+pub(crate) fn ago_text(at: OffsetDateTime, now: OffsetDateTime) -> String {
     let ago = now - at;
     match (ago.whole_minutes(), ago.whole_hours(), ago.whole_days()) {
         (..2, ..) => "just now".to_owned(),
