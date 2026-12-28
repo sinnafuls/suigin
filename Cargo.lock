@@ -3517,7 +3517,6 @@ dependencies = [
  "base64 0.22.1",
  "num-bigint",
  "ram-core",
- "serde",
  "serde_json",
 ]
 
