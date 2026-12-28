@@ -390,6 +390,7 @@ pub(super) fn notices(app: &mut App, ui: &mut Ui) {
                         Some(NoticeAction::SignIn(_)) => "Sign in again",
                         Some(NoticeAction::OpenBrowser(_)) => "Open browser",
                         Some(NoticeAction::Update) => "See update",
+                        Some(NoticeAction::CancelPower) => "Cancel it",
                         None => return,
                     };
                     if ui.add(Button::new(words)).clicked() {
@@ -413,6 +414,7 @@ pub(super) fn notices(app: &mut App, ui: &mut Ui) {
                         app.open_browser(id, crate::browser::HOME);
                     }
                     NoticeAction::Update => app.open_settings(Tab::About),
+                    NoticeAction::CancelPower => app.cancel_power(),
                 }
             }
             if let Some(at) = dismissed {

@@ -363,3 +363,11 @@ None of this is confirmed on a current host. The folder names and programs are w
 - Assumed: a host offers `writefile`, relative to its workspace. Nothing shows that it can rename a file, so the
   scripts write in place and Suigin skips a half-written file.
 - The original warns that Potassium on Windows 11 wants its tool on `C:\`. Untested.
+
+## 9. The Windows service
+
+Assumed from Microsoft's documentation and not tried on a real install: a LocalSystem service gets the console user's
+token with `WTSQueryUserToken` for `WTSGetActiveConsoleSessionId`, and `CreateProcessAsUser` with `winsta0\default` and
+that user's environment block shows the program on the user's desktop. For an administrator with UAC on, that token is
+the filtered one. A window message from a process started this way reaches the running app.
+

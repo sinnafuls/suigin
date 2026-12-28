@@ -133,6 +133,10 @@ pub(crate) enum Risk {
     Solver,
     MemoryScan,
     Proxies,
+    Remote,
+    RemoteScripts,
+    RemoteCookies,
+    RemotePower,
 }
 
 impl Risk {
@@ -151,6 +155,10 @@ impl Risk {
             Self::Solver => "Send cookies to your solver?",
             Self::MemoryScan => "Read the memory of clients?",
             Self::Proxies => "Check sessions through proxies?",
+            Self::Remote => "Let a server send commands to this app?",
+            Self::RemoteScripts => "Let the server write scripts?",
+            Self::RemoteCookies => "Let the server read cookies?",
+            Self::RemotePower => "Let the server restart this PC?",
         }
     }
 
@@ -229,6 +237,38 @@ impl Risk {
                     "It has not been confirmed to work on live Roblox. A message can be missed, \
                      and a game or a chat message that shows the same words would close its client.",
                 ],
+            ),
+            Self::Remote => (
+                "While the app is open, it connects to the server below, which sees the list \
+                 of your accounts and does what you allow on this page.",
+                &[
+                    "Whoever controls the server, or gets hold of its token, can use every \
+                     permission you give. With the wrong ones that is full access to your \
+                     accounts.",
+                    "Only use a server you run yourself or trust completely.",
+                ],
+            ),
+            Self::RemoteScripts => (
+                "Lets the server put scripts into your approved script hosts, and remove them.",
+                &[
+                    "A script runs signed in as your account. Whoever writes it can act as you \
+                     in the game, and the script host may let it reach further.",
+                    "Running scripts is against Roblox's rules and can get accounts banned.",
+                ],
+            ),
+            Self::RemoteCookies => (
+                "Lets the server read the cookie of the accounts it names. Every use is \
+                 recorded in the log.",
+                &[
+                    "A cookie is a full sign-in. The server, and anyone with its token, could \
+                     take over your accounts, and no password or two-step code would stop it.",
+                    "Leave this off unless you are certain.",
+                ],
+            ),
+            Self::RemotePower => (
+                "Lets the server restart or shut down this PC. Windows gives 60 seconds of \
+                 notice, in which you can cancel.",
+                &["Programs are closed by force. Unsaved work in any of them is lost."],
             ),
             Self::Proxies => (
                 "Session checks are sent through the proxies you list instead of directly.",

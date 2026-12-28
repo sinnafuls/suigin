@@ -25,6 +25,9 @@ const NAMES: [&str; 4] = [
     "suigin-tracker.lua",
     "suigin-game-change.lua",
 ];
+/// Scripts a remote command wrote start with this, so that only they can be
+/// replaced or removed by one.
+const REMOTE: &str = "suigin-remote-";
 const BOM: &[u8] = b"\xEF\xBB\xBF";
 const REPARSE_POINT: u32 = 0x400;
 /// How far below a root folders are looked for, and how many are looked at.
@@ -249,6 +252,49 @@ fn remove(path: &Path) -> io::Result<()> {
     }
 }
 
+/// Writes, or with `text` as `None` removes, one script a remote command named.
+/// `name` is letters, digits, `-` and `_` only.
+pub fn remote_script(
+    root: &Path,
+    folder: &Path,
+    name: &str,
+    text: Option<&str>,
+) -> Result<(), &'static str> {
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
+    if name.is_empty() || name.len() > 64 || !name.chars().all(plain) {
+        return Err("A script name is up to 64 letters, digits, - and _.");
+    }
+    if text.is_some_and(|text| text.len() as u64 > MOST_BYTES) {
+        return Err("The script is too large.");
+    }
+    if !inside(root, folder) {
+        return Err("The script folder is gone, or a link leads out of it.");
+    }
+    let path = folder.join(format!("{REMOTE}{name}.lua"));
+    match text {
+        Some(text) => put(&path, text),
+        None => remove(&path),
+    }
+    .map_err(|_| "Windows refused to change the script.")
+}
+
+/// Removes every script remote commands left in `folder`.
+fn remove_remote(folder: &Path) -> Vec<SyncedFile> {
+    let Ok(found) = fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let ours = |name: &str| name.starts_with(REMOTE) && name.ends_with(".lua");
+    found
+        .flatten()
+        .filter(|entry| entry.file_name().to_str().is_some_and(ours))
+        .filter_map(|entry| {
+            let path = entry.path();
+            let problem = Some(said(&remove(&path).err()?));
+            Some(SyncedFile { path, problem })
+        })
+        .collect()
+}
+
 /// Brings Suigin's scripts in one approved folder in line with the settings.
 /// With `settings` as `None`, all of them are removed.
 pub fn sync(root: &Path, folder: &Path, settings: Option<&ScriptSettings>) -> Vec<SyncedFile> {
@@ -258,8 +304,11 @@ pub fn sync(root: &Path, folder: &Path, settings: Option<&ScriptSettings>) -> Ve
             problem: Some("It is gone, or a link now leads out of the approved folder.".to_owned()),
         }];
     }
+    let mut files = match settings {
+        Some(_) => Vec::new(),
+        None => remove_remote(folder),
+    };
     let wanted = settings.map(wanted).unwrap_or_default();
-    let mut files = Vec::new();
     for (name, wanted) in NAMES.into_iter().zip(wanted) {
         let path = folder.join(name);
         let (kept, problem) = match wanted {
@@ -310,6 +359,9 @@ pub fn read(
     })
 }
 
+#[cfg(test)]
+#[path = "remote_script_tests.rs"]
+mod remote_tests;
 #[cfg(test)]
 #[path = "workspace_tests.rs"]
 mod tests;

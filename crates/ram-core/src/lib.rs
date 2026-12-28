@@ -15,6 +15,7 @@ pub mod mock;
 pub mod place_file;
 pub mod proxy;
 pub mod quick_login;
+pub mod remote;
 pub mod roblox;
 pub mod schedule;
 pub mod scripts;

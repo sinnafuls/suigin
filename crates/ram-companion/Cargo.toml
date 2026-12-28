@@ -1,0 +1,34 @@
+[package]
+name = "ram-companion"
+description = "Remote command channel: three transports to one server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait.workspace = true
+ram-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+zeroize.workspace = true
+
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+# The same features as `ram-api`.
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "system-proxy"] }
+# The crypto provider is named: the workspace builds rustls with more than one.
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
+rustls-platform-verifier = "0.7"
+# TLS with rustls; the roots Windows trusts, as `reqwest` checks them.
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+wiremock.workspace = true

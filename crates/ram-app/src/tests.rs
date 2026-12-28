@@ -29,6 +29,7 @@ mod access;
 mod browser_links;
 mod chaos;
 mod finished;
+mod remote;
 mod safety;
 mod screens_games;
 mod signin_list;

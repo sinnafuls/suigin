@@ -109,6 +109,7 @@ pub enum Scene {
     Notifications,
     Captcha,
     Proxies,
+    Remote,
     About,
     WindowSettings,
     ErrorReport,
@@ -138,6 +139,12 @@ pub enum Exit {
     Quit,
     /// An update replaced the program: start it again.
     Restart,
+}
+
+/// Asks a running copy to save and close, as its tray menu does. `false` when
+/// none was found.
+pub fn quit_running() -> bool {
+    services::shell::quit_running()
 }
 
 /// Opens the window, with the tray, notifications, local API and updates of the

@@ -48,7 +48,9 @@ These will not be merged, in any form:
 - reading or writing the client's memory;
 - patching the client;
 - a script executor, or anything that runs code in the client itself. Suigin may keep its own heartbeat and stats
-  scripts, and a loader the user opted into, in the folders of a script host the user approved.
+  scripts, a loader the user opted into, and scripts sent over the remote channel with the user's permission, in the
+  folders of a script host the user approved;
+- anything that turns on remote control, the Windows service or a UAC change without the user doing it.
 
 ## Security problems
 

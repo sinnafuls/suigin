@@ -1,0 +1,526 @@
+//! What each command of the remote channel does. See `docs/remote.md`.
+//!
+//! Settings are read for every command, so turning something off counts at
+//! once. A command id is written to disk before its command runs, so that no
+//! restart of the app or the PC runs it twice.
+
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use ram_companion::Handler;
+use ram_core::remote::{Command, Reply, Seen, Status, usable_id};
+use ram_core::settings::{RemoteScope, Settings};
+use ram_core::{Account, Explain, SecretString, StateKind};
+use ram_engine::{Engine, EngineError};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+use uuid::Uuid;
+use zeroize::Zeroizing;
+
+use crate::view::AccountView;
+
+/// Cookies taken or given by one command.
+const MOST_COOKIES: usize = 25;
+/// At this size a log becomes `.old`, replacing the one before.
+const LARGEST_LOG: u64 = 5 * 1024 * 1024;
+/// The notice Windows gives before the PC restarts or shuts down.
+pub const POWER_DELAY_SECONDS: u32 = 60;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PowerAction {
+    Restart,
+    ShutDown,
+    Cancel,
+}
+
+pub trait Power: Send + Sync {
+    fn run(&self, action: PowerAction) -> io::Result<()>;
+}
+
+/// The arguments of `shutdown.exe`.
+fn arguments(action: PowerAction) -> Vec<String> {
+    let delayed = |switch: &str| {
+        vec![
+            switch.to_owned(),
+            "/t".to_owned(),
+            POWER_DELAY_SECONDS.to_string(),
+            "/f".to_owned(),
+            "/c".to_owned(),
+            "A remote command to Suigin asked for this. To stop it, cancel it in Suigin or run \
+             shutdown /a."
+                .to_owned(),
+        ]
+    };
+    match action {
+        PowerAction::Restart => delayed("/r"),
+        PowerAction::ShutDown => delayed("/s"),
+        PowerAction::Cancel => vec!["/a".to_owned()],
+    }
+}
+
+/// `shutdown.exe` of this Windows.
+pub struct WindowsPower;
+
+impl Power for WindowsPower {
+    fn run(&self, action: PowerAction) -> io::Result<()> {
+        let root = std::env::var_os("SystemRoot").ok_or(io::ErrorKind::NotFound)?;
+        let exe = Path::new(&root).join("System32").join("shutdown.exe");
+        let status = std::process::Command::new(exe)
+            .args(arguments(action))
+            .status()?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(io::Error::other("shutdown.exe refused"))
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Action {
+    Accounts,
+    Settings,
+    Status,
+    Instances,
+    Cookies,
+    AddCookies,
+    ChangeSettings,
+    WriteScript,
+    DeleteScript,
+    RemoveAccounts,
+    RefreshSessions,
+    CloseClients,
+    RemoveRestricted,
+    Switch,
+    Power(PowerAction),
+}
+
+/// What an action needs beyond the channel being on.
+#[derive(Clone, Copy)]
+enum Needs {
+    Nothing,
+    Scope(RemoteScope),
+    Power,
+}
+
+const ACTIONS: [(&str, Action, Needs); 17] = {
+    use Action as A;
+    use Needs::{Nothing, Scope};
+    use RemoteScope as S;
+    [
+        ("get_accounts", A::Accounts, Nothing),
+        ("get_settings", A::Settings, Nothing),
+        ("get_status", A::Status, Nothing),
+        ("get_instances", A::Instances, Nothing),
+        ("get_cookies", A::Cookies, Scope(S::ReadCookies)),
+        ("post_cookies", A::AddCookies, Scope(S::Manage)),
+        ("post_settings", A::ChangeSettings, Scope(S::Settings)),
+        ("post_scripts", A::WriteScript, Scope(S::Scripts)),
+        ("delete_script", A::DeleteScript, Scope(S::Scripts)),
+        ("delete_cookie", A::RemoveAccounts, Scope(S::Manage)),
+        ("refresh_sessions", A::RefreshSessions, Scope(S::Manage)),
+        ("quit_roblox", A::CloseClients, Scope(S::Manage)),
+        (
+            "clear_restricted_cookies",
+            A::RemoveRestricted,
+            Scope(S::Manage),
+        ),
+        ("switch_account", A::Switch, Scope(S::Manage)),
+        ("restart_pc", A::Power(PowerAction::Restart), Needs::Power),
+        ("shutdown_pc", A::Power(PowerAction::ShutDown), Needs::Power),
+        // Stopping one is always allowed.
+        ("cancel_power", A::Power(PowerAction::Cancel), Nothing),
+    ]
+};
+
+/// The settings a command may change. Nothing that has a notice, starts a
+/// program, sends data anywhere or removes anything belongs here.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Patch {
+    launch_delay_seconds: Option<u64>,
+    shuffle_server: Option<bool>,
+    hide_usernames: Option<bool>,
+    toast: Option<bool>,
+    notify_on_disconnect: Option<bool>,
+    notify_on_session_expired: Option<bool>,
+}
+
+impl Patch {
+    fn apply(self, settings: &mut Settings) {
+        fn set<T>(to: &mut T, from: Option<T>) {
+            if let Some(from) = from {
+                *to = from;
+            }
+        }
+        let delay = self.launch_delay_seconds;
+        let delay = delay.map(|s| Duration::from_secs(s.min(3600)));
+        set(&mut settings.launch.delay, delay);
+        set(&mut settings.launch.shuffle_server, self.shuffle_server);
+        set(&mut settings.general.hide_usernames, self.hide_usernames);
+        set(&mut settings.notifications.toast, self.toast);
+        set(
+            &mut settings.notifications.on_disconnect,
+            self.notify_on_disconnect,
+        );
+        set(
+            &mut settings.notifications.on_session_expired,
+            self.notify_on_session_expired,
+        );
+    }
+}
+
+/// The settings as they may be told: addresses that can hold a key are left out.
+fn redacted(mut settings: Settings) -> Result<Value, Failure> {
+    settings.regions.lookup_address.clear();
+    for loader in [
+        &mut settings.scripts.tracker,
+        &mut settings.scripts.game_change,
+    ] {
+        loader.url.clear();
+        loader.accepted_url = None;
+    }
+    settings.scripts.tracker_id.clear();
+    serde_json::to_value(settings).map_err(|_| "The settings could not be written.".into())
+}
+
+#[derive(Debug)]
+struct Failure(String);
+
+impl From<&str> for Failure {
+    fn from(why: &str) -> Self {
+        Self(why.to_owned())
+    }
+}
+
+impl From<EngineError> for Failure {
+    fn from(error: EngineError) -> Self {
+        Self(error.explain().message)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Cookies {
+    cookies: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Script {
+    name: String,
+    content: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Switch {
+    group: Option<String>,
+    session: Option<Uuid>,
+}
+
+fn payload<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, Failure> {
+    // The serde message is left out: it can quote what was sent.
+    serde_json::from_value(value).map_err(|_| "The payload is not right for this action.".into())
+}
+
+/// Done, and what it was told to report.
+pub type Told = Box<dyn Fn(PowerAction) + Send + Sync>;
+
+pub struct RemoteHandler {
+    engine: Arc<Engine>,
+    power: Arc<dyn Power>,
+    /// Where `remote-seen.json` and the two logs are.
+    folder: PathBuf,
+    seen: Mutex<Option<Seen>>,
+    told: Told,
+}
+
+/// One line of JSON, at the end of a log that is kept to two files.
+fn record(path: &Path, line: &Value) -> io::Result<()> {
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    if fs::metadata(path).is_ok_and(|found| found.len() >= LARGEST_LOG) {
+        fs::rename(path, path.with_extension("old"))?;
+    }
+    let mut file = fs::File::options().append(true).create(true).open(path)?;
+    let mut line = line.to_string();
+    line.push('\n');
+    file.write_all(line.as_bytes())
+}
+
+fn now() -> String {
+    OffsetDateTime::now_utc()
+        .format(&Rfc3339)
+        .unwrap_or_default()
+}
+
+impl RemoteHandler {
+    /// `folder` is where the logs go. `told` hears of power commands.
+    pub fn new(engine: Arc<Engine>, power: Arc<dyn Power>, folder: PathBuf, told: Told) -> Self {
+        Self {
+            engine,
+            power,
+            folder,
+            seen: Mutex::new(None),
+            told,
+        }
+    }
+
+    /// Remembers `id` on disk. `Ok(false)` when it is there already.
+    fn first_time(&self, id: &str) -> io::Result<bool> {
+        let file = self.folder.join("remote-seen.json");
+        let mut held = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut seen = match held.clone() {
+            Some(seen) => seen,
+            None => match fs::read(&file) {
+                // A file that cannot be understood stops every command rather
+                // than letting an old one run again.
+                Ok(bytes) => serde_json::from_slice(&bytes)?,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Seen::default(),
+                Err(error) => return Err(error),
+            },
+        };
+        if !seen.first_time(id) {
+            return Ok(false);
+        }
+        fs::create_dir_all(&self.folder)?;
+        let aside = file.with_extension("tmp");
+        let mut out = fs::File::create(&aside)?;
+        out.write_all(&serde_json::to_vec(&seen)?)?;
+        out.sync_all()?;
+        drop(out);
+        fs::rename(&aside, &file)?;
+        *held = Some(seen);
+        Ok(true)
+    }
+
+    fn chosen(&self, user_ids: &[u64]) -> Result<Vec<Account>, Failure> {
+        if user_ids.is_empty() {
+            return Err("Name the accounts in user_ids.".into());
+        }
+        let accounts = self.engine.accounts()?;
+        let chosen: Vec<Account> = accounts
+            .into_iter()
+            .filter(|a| user_ids.contains(&a.user_id.0))
+            .collect();
+        if chosen.is_empty() {
+            return Err("No such account.".into());
+        }
+        Ok(chosen)
+    }
+
+    async fn run(&self, action: Action, command: Command) -> Result<Value, Failure> {
+        let engine = &self.engine;
+        Ok(match action {
+            Action::Accounts => {
+                let accounts = engine.accounts()?;
+                let views = accounts.iter().map(|a| {
+                    let mut view = AccountView::from(a);
+                    // People keep passwords in these.
+                    view.description.clear();
+                    view.fields.clear();
+                    let mut view = serde_json::to_value(view)?;
+                    view["state"] = serde_json::to_value(a.state.kind)?;
+                    Ok(view)
+                });
+                let views: Result<Vec<Value>, serde_json::Error> = views.collect();
+                Value::from(views.map_err(|_| "The accounts could not be written.")?)
+            }
+            Action::Settings => redacted(engine.settings()?)?,
+            Action::Status => serde_json::to_value(engine.status()?)
+                .map_err(|_| "The status could not be written.")?,
+            Action::Instances => serde_json::to_value(engine.instances()?)
+                .map_err(|_| "The clients could not be written.")?,
+            Action::Cookies => self.cookies(&command)?,
+            Action::AddCookies => {
+                let Cookies { cookies } = payload(command.payload)?;
+                if cookies.is_empty() || cookies.len() > MOST_COOKIES {
+                    return Err("Send 1 to 25 cookies.".into());
+                }
+                let total = cookies.len();
+                let mut added = 0;
+                for cookie in cookies.into_iter().map(SecretString::new) {
+                    added += usize::from(engine.add_by_cookie(cookie).await.is_ok());
+                }
+                if added < total {
+                    return Err(Failure(format!("{added} of {total} cookies were taken.")));
+                }
+                json!({ "added_or_renewed": added })
+            }
+            Action::ChangeSettings => {
+                let patch: Patch = payload(command.payload)?;
+                engine
+                    .change_settings(|settings| patch.apply(settings))
+                    .await?;
+                Value::Null
+            }
+            Action::WriteScript | Action::DeleteScript => {
+                let Script { name, content } = payload(command.payload)?;
+                let write = matches!(action, Action::WriteScript);
+                if write != content.is_some() {
+                    return Err("The payload is not right for this action.".into());
+                }
+                json!({ "folders": engine.remote_script(name, content).await? })
+            }
+            Action::RemoveAccounts => {
+                let ids: Vec<_> = self
+                    .chosen(&command.user_ids)?
+                    .iter()
+                    .map(|a| a.id)
+                    .collect();
+                json!({ "removed": engine.remove_after_backup(&ids).await? })
+            }
+            Action::RemoveRestricted => {
+                let ids: Vec<_> = engine
+                    .accounts()?
+                    .iter()
+                    .filter(|a| a.state.kind == StateKind::Moderated)
+                    .map(|a| a.id)
+                    .collect();
+                json!({ "removed": engine.remove_after_backup(&ids).await? })
+            }
+            Action::RefreshSessions => {
+                let ids: Vec<_> = if command.user_ids.is_empty() {
+                    engine.accounts()?.iter().map(|a| a.id).collect()
+                } else {
+                    self.chosen(&command.user_ids)?
+                        .iter()
+                        .map(|a| a.id)
+                        .collect()
+                };
+                engine.check_health(&ids).await?;
+                json!({ "checked": ids.len() })
+            }
+            Action::CloseClients => {
+                engine.cancel_all_launches()?;
+                let clients = engine.instances()?;
+                let mut failed = None;
+                // One that stays open does not stop the others.
+                for client in &clients {
+                    if let Err(error) = engine.close_client(client.process).await {
+                        failed = Some(error);
+                    }
+                }
+                if let Some(error) = failed {
+                    return Err(error.into());
+                }
+                json!({ "closed": clients.len() })
+            }
+            Action::Switch => match payload(command.payload)? {
+                Switch {
+                    group: Some(group),
+                    session: None,
+                } => {
+                    engine.switch_now(&group).await?;
+                    Value::Null
+                }
+                Switch {
+                    group: None,
+                    session: Some(session),
+                } => json!({ "queued": engine.start_session(session)? }),
+                _ => return Err("Name a group or a session.".into()),
+            },
+            Action::Power(action) => {
+                self.power
+                    .run(action)
+                    .map_err(|_| "Windows did not take the power command.")?;
+                (self.told)(action);
+                json!({ "delay_seconds": POWER_DELAY_SECONDS })
+            }
+        })
+    }
+
+    /// Each account is recorded before its cookie is given; no record, no
+    /// cookie.
+    fn cookies(&self, command: &Command) -> Result<Value, Failure> {
+        let chosen = self.chosen(&command.user_ids)?;
+        if chosen.len() > MOST_COOKIES {
+            return Err("Ask for at most 25 accounts at once.".into());
+        }
+        let log = self.folder.join("remote-cookie-audit.log");
+        let mut given = Vec::new();
+        for account in chosen {
+            let line = json!({
+                "time": now(),
+                "command_id": command.command_id,
+                "account": account.id,
+                "outcome": "requested",
+            });
+            record(&log, &line).map_err(|_| "The cookie log cannot be written.")?;
+            let cookie: Zeroizing<String> =
+                Zeroizing::new(self.engine.reveal_cookie(account.id)?.expose().clone());
+            given.push(json!({ "user_id": account.user_id.0, "cookie": *cookie }));
+        }
+        Ok(Value::from(given))
+    }
+
+    async fn judge(&self, command: Command) -> (&'static str, Status, Value) {
+        let failed = |name, why: &str| (name, Status::Failed, Value::from(why));
+        let found = ACTIONS.iter().find(|(name, ..)| *name == command.action);
+        let name = found.map_or("unknown", |(name, ..)| name);
+        if !usable_id(&command.command_id) {
+            return failed(name, "The command id is not usable.");
+        }
+        let settings = match self.engine.settings() {
+            Ok(settings) => settings.remote,
+            Err(error) => return failed(name, &error.explain().message),
+        };
+        if !settings.on() {
+            return failed(name, "The remote channel is off.");
+        }
+        match self.first_time(&command.command_id) {
+            Ok(true) => {}
+            Ok(false) => return (name, Status::Ignored, "Already received.".into()),
+            Err(_) => return failed(name, "The command could not be recorded."),
+        }
+        let Some(&(_, action, needs)) = found else {
+            return (name, Status::Ignored, "Unknown action.".into());
+        };
+        let allowed = match needs {
+            Needs::Nothing => true,
+            Needs::Scope(scope) => settings.allows(scope),
+            Needs::Power => settings.allow_power,
+        };
+        if !allowed {
+            return failed(name, "This PC does not allow that action.");
+        }
+        match self.run(action, command).await {
+            Ok(detail) => (name, Status::Ok, detail),
+            Err(Failure(why)) => failed(name, &why),
+        }
+    }
+}
+
+#[async_trait]
+impl Handler for RemoteHandler {
+    async fn handle(&self, command: Command) -> Reply {
+        let command_id = command.command_id.clone();
+        let (action, status, detail) = self.judge(command).await;
+        let line = json!({
+            "time": now(),
+            "command_id": usable_id(&command_id).then_some(&command_id),
+            "action": action,
+            "outcome": status,
+        });
+        if let Err(error) = record(&self.folder.join("remote-audit.log"), &line) {
+            tracing::warn!(%error, "a remote command could not be recorded");
+        }
+        Reply {
+            command_id,
+            status,
+            detail,
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "remote_tests.rs"]
+mod tests;

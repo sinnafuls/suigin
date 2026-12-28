@@ -36,6 +36,14 @@ fn main() -> ExitCode {
 fn start() -> Result<(), String> {
     let exe = std::env::current_exe()
         .map_err(|error| format!("Windows did not say where the app is: {error}"))?;
+    // What the Windows service runs to stop the app.
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--quit")
+    {
+        ram_app::quit_running();
+        return Ok(());
+    }
     // A second start shows the window that is already open.
     let Some(instance) = ram_app::claim() else {
         return Ok(());
