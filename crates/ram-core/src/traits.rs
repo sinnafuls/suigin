@@ -94,6 +94,15 @@ pub trait GamesApi: Send + Sync {
         place: PlaceId,
         cursor: Option<&str>,
     ) -> ApiResult<Page<PrivateServer>>;
+    /// Asks for one private server of the game at a price of 0 Robux. Nothing
+    /// else is ever offered, so a game that charges refuses. Never repeated: an
+    /// error other than a refusal may still have made the server.
+    async fn create_private_server(
+        &self,
+        who: &Credential,
+        universe: UniverseId,
+        name: &str,
+    ) -> ApiResult<()>;
     /// Makes a new join code for a private server of the account, so that old
     /// links stop working. Returns the new link or code when the reply has one.
     async fn renew_join_code(
@@ -107,6 +116,9 @@ pub trait GamesApi: Send + Sync {
         place: PlaceId,
         job: JobId,
     ) -> ApiResult<JoinProbe>;
+    /// Whether the experience of this place banned the account: the reason it
+    /// gave, maybe empty. `None` when nothing in the reply says so.
+    async fn experience_ban(&self, who: &Credential, place: PlaceId) -> ApiResult<Option<String>>;
     /// Fills in the access code of a private server target, or resolves a
     /// share link. Other targets come back unchanged.
     async fn resolve_target(&self, who: &Credential, target: JoinTarget) -> ApiResult<JoinTarget>;
@@ -301,6 +313,13 @@ pub trait ProcessControl: Send + Sync {
     fn list(&self) -> Result<Vec<ProcessSample>, WatchError>;
     /// Asks the window to close, then ends the process if it stays open.
     fn close(&self, process: ProcessKey) -> Result<(), WatchError>;
+    /// Stops every thread of the process until [`Self::resume`].
+    fn suspend(&self, process: ProcessKey) -> Result<(), WatchError>;
+    fn resume(&self, process: ProcessKey) -> Result<(), WatchError>;
+    /// Whether a program started from exactly this file is running.
+    fn runs(&self, program: &Path) -> Result<bool, WatchError>;
+    /// Starts a program the user chose, and leaves it on its own.
+    fn start(&self, program: &Path) -> Result<(), WatchError>;
     fn set_priority(
         &self,
         process: ProcessKey,

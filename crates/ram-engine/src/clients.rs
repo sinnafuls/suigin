@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
@@ -25,7 +26,11 @@ use time::OffsetDateTime;
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
+mod ban;
+mod finished;
+pub(crate) mod helper;
 pub(crate) mod schedules;
+mod suspend;
 
 use crate::health::Verdict;
 use crate::watch::{Goal, Scan, Watch, Watched};
@@ -54,6 +59,11 @@ pub(crate) struct Clients {
     /// The settings last handed to the parts above.
     applied: Mutex<Option<LaunchSettings>>,
     system: Arc<Mutex<system::State>>,
+    finished: Mutex<finished::State>,
+    said_no_server: AtomicBool,
+    bans: Mutex<ban::State>,
+    frozen: suspend::Frozen,
+    helper: Mutex<helper::State>,
     /// Titles, CPU sets and sound. Without it those settings do nothing.
     tuning: OnceLock<Arc<dyn ClientTuning>>,
 }
@@ -124,6 +134,11 @@ impl Clients {
             watch: Mutex::new(Watch::new(OffsetDateTime::now_utc())),
             applied: Mutex::new(None),
             system: Arc::default(),
+            finished: Mutex::default(),
+            said_no_server: AtomicBool::new(false),
+            bans: Mutex::default(),
+            frozen: Arc::default(),
+            helper: Mutex::default(),
             tuning: OnceLock::new(),
         }
     }
@@ -162,6 +177,7 @@ impl Clients {
 
     async fn close(&self, process: ProcessKey) -> Result<(), EngineError> {
         lock(&self.watch).expect_exit(process);
+        self.thaw(process);
         let processes = Arc::clone(&self.processes);
         match blocking(move || processes.close(process)).await? {
             Ok(()) | Err(WatchError::Gone) => Ok(()),
@@ -419,6 +435,10 @@ impl Engine {
             }
             _ => self.api.resolve_target(&who, goal.target.clone()).await?,
         };
+        // Before the running client is closed for the new one.
+        if settings.check_experience_ban {
+            self.check_ban(clients, id, &who, &resolved).await?;
+        }
         if start.automatic || settings.close_previous_instance {
             let old = lock(&clients.watch).replaceable(id);
             for process in old {
@@ -452,6 +472,9 @@ impl Engine {
         let process = clients.launcher.launch(request).await?;
         // No await from here on: a cancelled launch must not lose its client.
         lock(&clients.watch).started(id, tracker, process, !multi);
+        if let (Some(process), Some(time)) = (process, settings.suspend_after_launch) {
+            clients.hold_frozen(process, time);
+        }
         let engine = Arc::clone(self);
         tokio::spawn(async move { engine.record_launch(id, tracker, &goal.target).await });
         Ok(process)
@@ -473,13 +496,22 @@ impl Engine {
         };
         let mut found = Vec::new();
         let mut cursor = None;
-        for _ in 0..pages {
+        for page in 0..pages {
+            // Pages are asked for no faster than accounts are launched.
+            if page > 0 {
+                tokio::time::sleep(settings.delay).await;
+            }
             let order = ServerOrder::FewestPlayersFirst;
             let page = self.api.servers(Some(who), place, order, cursor.as_deref());
             let page = match page.await {
                 Ok(page) => page,
                 Err(error) => {
                     tracing::warn!(%error, "the server list could not be read");
+                    // What follows is a request too, so the wait comes first.
+                    if let ApiError::RateLimited { retry_after } = error {
+                        let wait = retry_after.unwrap_or(settings.delay);
+                        tokio::time::sleep(wait.min(settings.max_delay)).await;
+                    }
                     break;
                 }
             };
@@ -496,10 +528,27 @@ impl Engine {
             let count = (found.len() as u128).max(1);
             found.get((Uuid::new_v4().as_u128() % count) as usize)
         };
+        self.say_if_no_server(choice.is_none());
         choice.map_or(JoinTarget::Place { place }, |server| JoinTarget::Server {
             place,
             job: server.job,
         })
+    }
+
+    /// Says once that no server could be picked, until one is picked again.
+    fn say_if_no_server(&self, none: bool) {
+        let Some(clients) = &self.clients else {
+            return;
+        };
+        if clients.said_no_server.swap(none, Ordering::SeqCst) || !none {
+            return;
+        }
+        self.emit(Event::Notice {
+            severity: Severity::Info,
+            message: "No server could be picked, so the game is joined the ordinary way."
+                .to_owned(),
+            next_step: Some("Roblox chooses the server. This is said once.".to_owned()),
+        });
     }
 
     /// Starts every account of a saved session. Entries whose account is gone
@@ -824,6 +873,7 @@ impl Engine {
         let want_load = rules.enabled && rules.close_above_memory_load.is_some();
         let (mut samples, logs, memory_load) =
             blocking(move || look(&*processes, &logs, &asked, want_load)).await??;
+        clients.excuse_frozen(&mut samples);
         // Before anything judges a title.
         let titles = system::own_titles(&mut samples);
         let alive = samples.iter().map(|s| s.key).collect();
@@ -883,7 +933,11 @@ impl Engine {
             .await?;
         self.remember_windows(clients, settings.watch, now.local)
             .await?;
+        let launch = self.settings()?.launch;
+        self.tend_helper(clients, &launch).await;
         self.run_schedules(clients, awake).await;
+        // After the switches: a finished account's turn passes on first.
+        self.remove_done(clients).await;
         Ok(())
     }
 }

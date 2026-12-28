@@ -7,7 +7,8 @@ use ram_core::roblox::{
     WearResult,
 };
 use ram_core::{
-    AccountId, ApiError, Credential, Event, JobId, PlaceId, SecretString, SessionHealth, UserId,
+    AccountId, ApiError, Credential, Event, JobId, PlaceId, SecretString, SessionHealth,
+    UniverseId, UserId,
 };
 
 use crate::{Engine, EngineError, store};
@@ -69,6 +70,19 @@ impl Engine {
         let who = self.store.credential(id)?;
         self.seen(&who, self.api.private_servers(&who, place, cursor).await)
             .await
+    }
+
+    /// A free private server of a game, for the account. Only for a person who
+    /// just confirmed it: no schedule, session or caller of the API may.
+    pub async fn create_private_server(
+        &self,
+        id: AccountId,
+        universe: UniverseId,
+        name: &str,
+    ) -> Answer<()> {
+        let who = self.store.credential(id)?;
+        let answer = self.api.create_private_server(&who, universe, name).await;
+        self.seen(&who, answer).await
     }
 
     /// A new join code for one of the account's private servers, so old links

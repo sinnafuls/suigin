@@ -14,9 +14,15 @@ use time::macros::datetime;
 
 use super::*;
 
+mod ban;
 mod chaos;
+mod finished;
+mod helper;
+mod place_files;
 mod schedules;
+mod servers;
 mod states;
+mod suspend;
 mod watching;
 
 const NOW: OffsetDateTime = datetime!(2026-12-27 12:00 UTC);

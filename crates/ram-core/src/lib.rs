@@ -9,6 +9,7 @@ pub mod event;
 pub mod instance;
 #[cfg(any(test, feature = "mock"))]
 pub mod mock;
+pub mod place_file;
 pub mod quick_login;
 pub mod roblox;
 pub mod schedule;

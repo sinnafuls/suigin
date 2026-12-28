@@ -10,11 +10,18 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - **Call a sign-in old** in General settings: after how many days a session check says so (30, as before), or never.
 - `suigin done` and `suigin undone`, and `POST /v1/accounts/{id}/done`, so that other programs can mark an account
   as finished.
+- **Create free server** for a game's private servers, asked about every time. Suigin never pays for one.
+- Removing finished accounts by itself, after their clients are closed and a backup is made. Off by default.
+- A place list for all accounts, and place lists as JSON files.
+- **Suspend a client after launch**, for up to 30 seconds. Off by default.
+- A multi-instance helper program of your choice: told when it is not running, started when you press.
+- A beta check for an experience's ban before a launch. Off by default.
 
 ### Changed
 
 - A bulk session check waits as long as Roblox asks after a rate limit, up to 24 hours, instead of at most five
   minutes. It can be cancelled during the wait.
+- Server list pages are read no faster than the queue delay, and you are told once when no server could be picked.
 - The timed switch keeps a turn's progress when Suigin is restarted. Time while Suigin is closed is not counted.
 
 ### Fixed

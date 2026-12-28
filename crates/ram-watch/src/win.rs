@@ -26,8 +26,8 @@ use windows_sys::Win32::System::Threading::{
     ABOVE_NORMAL_PRIORITY_CLASS, ALL_PROCESSOR_GROUPS, BELOW_NORMAL_PRIORITY_CLASS,
     GetActiveProcessorCount, GetExitCodeProcess, GetProcessTimes, IDLE_PRIORITY_CLASS,
     NORMAL_PRIORITY_CLASS, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION,
-    PROCESS_SET_LIMITED_INFORMATION, PROCESS_TERMINATE, QueryFullProcessImageNameW,
-    SetPriorityClass, TerminateProcess,
+    PROCESS_SET_LIMITED_INFORMATION, PROCESS_SUSPEND_RESUME, PROCESS_TERMINATE,
+    QueryFullProcessImageNameW, SetPriorityClass, TerminateProcess,
 };
 use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
@@ -40,6 +40,23 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 use windows_sys::core::BOOL;
 use zeroize::Zeroizing;
+
+// Exported by ntdll on every supported Windows, but in no SDK header.
+#[link(name = "ntdll")]
+unsafe extern "system" {
+    fn NtSuspendProcess(process: HANDLE) -> i32;
+    fn NtResumeProcess(process: HANDLE) -> i32;
+}
+
+fn status(status: i32) -> io::Result<()> {
+    if status < 0 {
+        Err(io::Error::other(format!(
+            "Windows refused (status {status:#x})"
+        )))
+    } else {
+        Ok(())
+    }
+}
 
 /// `ProcessCommandLineInformation`: the kernel copies the command line out for
 /// a caller holding only limited query rights (Windows 8.1 and later).
@@ -108,6 +125,7 @@ pub enum Access {
     SetInformation,
     /// For CPU sets, which need no more than this.
     SetLimited,
+    SuspendResume,
 }
 
 /// An open process handle, closed on drop.
@@ -131,6 +149,7 @@ impl Process {
                 Access::Terminate => PROCESS_TERMINATE,
                 Access::SetInformation => PROCESS_SET_INFORMATION,
                 Access::SetLimited => PROCESS_SET_LIMITED_INFORMATION,
+                Access::SuspendResume => PROCESS_SUSPEND_RESUME,
             };
         // SAFETY: no pointers are passed; the result is checked below.
         let raw = unsafe { OpenProcess(rights, 0, pid) };
@@ -173,15 +192,20 @@ impl Process {
         ok != 0 && code == STILL_ACTIVE as u32
     }
 
-    /// File name of the executable.
-    pub fn image_name(&self) -> io::Result<String> {
+    /// Full path of the executable.
+    pub fn image_path(&self) -> io::Result<String> {
         let mut buffer = vec![0u16; 32_768];
         let mut length = buffer.len() as u32;
         // SAFETY: `length` holds the capacity of `buffer`.
         check(unsafe {
             QueryFullProcessImageNameW(self.raw(), 0, buffer.as_mut_ptr(), &mut length)
         })?;
-        let path = wide_text(&buffer);
+        Ok(wide_text(&buffer))
+    }
+
+    /// File name of the executable.
+    pub fn image_name(&self) -> io::Result<String> {
+        let path = self.image_path()?;
         Ok(path.rsplit('\\').next().unwrap_or_default().to_owned())
     }
 
@@ -232,6 +256,17 @@ impl Process {
     pub fn terminate(&self) -> io::Result<()> {
         // SAFETY: the handle is open; a missing right is reported as an error.
         check(unsafe { TerminateProcess(self.raw(), 1) })
+    }
+
+    /// Stops all of the process's threads. Each call needs one [`Self::resume`].
+    pub fn suspend(&self) -> io::Result<()> {
+        // SAFETY: the handle is open; a missing right is reported as a status.
+        status(unsafe { NtSuspendProcess(self.raw()) })
+    }
+
+    pub fn resume(&self) -> io::Result<()> {
+        // SAFETY: as above.
+        status(unsafe { NtResumeProcess(self.raw()) })
     }
 
     pub fn set_priority(&self, priority: ProcessPriority) -> io::Result<()> {

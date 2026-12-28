@@ -202,6 +202,10 @@ Recommendation: start `RobloxPlayerBeta.exe` directly with the URI. Offer
 - confirmed: RoALT uses short-lived, limited handles because, it says,
   long-held full handles have been flagged by anti-cheat. [R process.rs]
   Use PROCESS_QUERY_LIMITED_INFORMATION; never request VM rights.
+- Suspend after launch calls `NtSuspendProcess` and `NtResumeProcess` (ntdll, not
+  in the SDK headers) on a handle with `PROCESS_SUSPEND_RESUME`; a stub process
+  stops and resumes. unconfirmed: that a live client survives it, and that the
+  right is granted on it. Nothing reads or writes its memory.
 - unconfirmed: window class and title. Pick the visible, unowned, captioned,
   largest top-level window of the PID, as RoALT does. [R process.rs]
 - Titles are set with `WM_SETTEXT` through `SendMessageTimeoutW` and

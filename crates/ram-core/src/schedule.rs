@@ -18,6 +18,8 @@ pub enum ListOwner {
     Account(AccountId),
     /// The group string, as accounts carry it.
     Group(String),
+    /// The fallback for accounts whose own and group lists are empty.
+    Global,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -188,7 +190,7 @@ impl Schedules {
     pub fn forget(&mut self, accounts: &[AccountId]) {
         self.lists.retain(|l| match l.owner {
             ListOwner::Account(id) => !accounts.contains(&id),
-            ListOwner::Group(_) => true,
+            ListOwner::Group(_) | ListOwner::Global => true,
         });
     }
 }

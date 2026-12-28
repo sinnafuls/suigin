@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use eframe::egui::{self, Ui};
-use ram_core::settings::LaunchSettings;
+use ram_core::settings::{LONGEST_SUSPEND, LaunchSettings};
 
 use super::{flag, number, optional, seconds};
 use crate::app::App;
@@ -50,6 +50,20 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
         );
         optional(ui, words, &mut minutes, 10, 1..=1440, " minutes");
         launch.min_launch_gap = minutes.map(|m| Duration::from_secs(m * 60));
+        let mut held = launch.suspend_after_launch.map(|time| time.as_secs());
+        let words = (
+            "Suspend a client after launch",
+            "Freezes it from outside, then resumes it.",
+        );
+        let longest = LONGEST_SUSPEND.as_secs();
+        optional(ui, words, &mut held, 5, 1..=longest, " seconds");
+        launch.suspend_after_launch = held.map(Duration::from_secs);
+        flag(
+            ui,
+            "Check for experience bans (beta)",
+            "Asks Roblox before a launch, at most every ten minutes an account.",
+            &mut launch.check_experience_ban,
+        );
     });
     let mut choose = false;
     section(ui, "Client", |ui| {

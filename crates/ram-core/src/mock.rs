@@ -41,6 +41,12 @@ pub struct MockApi {
     /// Users by cookie. A cookie that is not here counts as expired.
     pub users: Mutex<HashMap<String, User>>,
     pub games: Mutex<Vec<Game>>,
+    /// How many times `servers` still says there is another page.
+    pub more_pages: Mutex<u32>,
+    /// What `experience_ban` answers.
+    pub banned: Mutex<Option<String>>,
+    /// The next `experience_ban` is rate limited for this long.
+    pub ban_limit: Mutex<Option<std::time::Duration>>,
     pub private: Mutex<Vec<PrivateServer>>,
     pub servers: Mutex<Vec<GameServer>>,
     pub presences: Mutex<Vec<Presence>>,
@@ -285,7 +291,10 @@ impl GamesApi for MockApi {
         if order == ServerOrder::MostPlayersFirst {
             items.reverse();
         }
-        Ok(Page { items, next: None })
+        let mut more = lock(&self.more_pages);
+        let next = (*more > 0).then(|| "more".to_owned());
+        *more = more.saturating_sub(1);
+        Ok(Page { items, next })
     }
     async fn private_servers(
         &self,
@@ -299,6 +308,15 @@ impl GamesApi for MockApi {
             next: None,
         })
     }
+    async fn create_private_server(
+        &self,
+        who: &Credential,
+        _universe: UniverseId,
+        _name: &str,
+    ) -> ApiResult<()> {
+        self.call_as("create_private_server", &who.cookie)?;
+        Ok(())
+    }
     async fn renew_join_code(
         &self,
         who: &Credential,
@@ -306,6 +324,15 @@ impl GamesApi for MockApi {
     ) -> ApiResult<Option<SecretString>> {
         self.call_as("renew_join_code", &who.cookie)?;
         Ok(Some("FAKE-NEW-LINK".into()))
+    }
+    async fn experience_ban(&self, who: &Credential, _: PlaceId) -> ApiResult<Option<String>> {
+        self.call_as("experience_ban", &who.cookie)?;
+        if let Some(wait) = lock(&self.ban_limit).take() {
+            return Err(ApiError::RateLimited {
+                retry_after: Some(wait),
+            });
+        }
+        Ok(lock(&self.banned).clone())
     }
     async fn probe_server(
         &self,
@@ -564,6 +591,10 @@ pub struct MockProcesses {
     pub windows: Mutex<HashMap<ProcessKey, WindowRect>>,
     pub closed: Mutex<Vec<ProcessKey>>,
     pub minimised: Mutex<Vec<ProcessKey>>,
+    /// Every `suspend` (true) and `resume` (false), in order.
+    pub frozen: Mutex<Vec<(ProcessKey, bool)>>,
+    /// Programs that `runs` finds.
+    pub programs: Mutex<Vec<std::path::PathBuf>>,
     pub memory_load: Mutex<u8>,
 }
 
@@ -585,6 +616,23 @@ impl ProcessControl for MockProcesses {
         self.require(process)?;
         lock(&self.running).retain(|p| p.key != process);
         lock(&self.closed).push(process);
+        Ok(())
+    }
+    fn suspend(&self, process: ProcessKey) -> Result<(), WatchError> {
+        self.require(process)?;
+        lock(&self.frozen).push((process, true));
+        Ok(())
+    }
+    fn resume(&self, process: ProcessKey) -> Result<(), WatchError> {
+        self.require(process)?;
+        lock(&self.frozen).push((process, false));
+        Ok(())
+    }
+    fn runs(&self, program: &std::path::Path) -> Result<bool, WatchError> {
+        Ok(lock(&self.programs).iter().any(|p| p == program))
+    }
+    fn start(&self, program: &std::path::Path) -> Result<(), WatchError> {
+        lock(&self.programs).push(program.to_owned());
         Ok(())
     }
     fn set_priority(&self, process: ProcessKey, _: ProcessPriority) -> Result<(), WatchError> {

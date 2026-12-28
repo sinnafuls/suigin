@@ -464,7 +464,13 @@ impl App {
     fn on_event(&mut self, event: Event) {
         self.running.on_event(&event);
         match event {
-            Event::DataChanged => self.refetch(),
+            Event::DataChanged => {
+                let removed = self.engine.take_removed_finished();
+                if !removed.is_empty() {
+                    self.discard_browsers(&removed);
+                }
+                self.refetch();
+            }
             Event::Health { account, health } => {
                 self.health.insert(account, health);
             }
@@ -1569,6 +1575,7 @@ fn set_risky(settings: &mut Settings, risk: Risk, on: bool) {
             settings.general.auto_refresh_risk_accepted |= on;
         }
         Risk::LocalApi => settings.api.enabled = on,
+        Risk::RemoveFinished => settings.general.remove_finished = on,
         Risk::Regions => {
             settings.regions.enabled = on;
             settings.regions.notice_accepted |= on;

@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 use std::io;
+use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -196,6 +197,48 @@ impl ProcessControl for WindowsProcesses {
         }
     }
 
+    fn suspend(&self, key: ProcessKey) -> Result<(), WatchError> {
+        open(key, Access::SuspendResume)?
+            .suspend()
+            .map_err(watch_error)
+    }
+
+    fn resume(&self, key: ProcessKey) -> Result<(), WatchError> {
+        open(key, Access::SuspendResume)?
+            .resume()
+            .map_err(watch_error)
+    }
+
+    fn runs(&self, program: &Path) -> Result<bool, WatchError> {
+        // Both spellings are resolved, so that a short or relative one matches.
+        let Ok(wanted) = std::fs::canonicalize(program) else {
+            return Ok(false);
+        };
+        let Some(name) = wanted.file_name().and_then(|n| n.to_str()) else {
+            return Ok(false);
+        };
+        let processes = win::processes().map_err(watch_error)?;
+        let named = processes
+            .iter()
+            .filter(|(_, other)| other.eq_ignore_ascii_case(name));
+        Ok(named.into_iter().any(|&(pid, _)| {
+            let path = Process::open(pid, Access::Query).and_then(|p| p.image_path());
+            let path = path.and_then(std::fs::canonicalize);
+            path.is_ok_and(|path| {
+                path.to_string_lossy().to_lowercase() == wanted.to_string_lossy().to_lowercase()
+            })
+        }))
+    }
+
+    fn start(&self, program: &Path) -> Result<(), WatchError> {
+        let mut command = std::process::Command::new(program);
+        if let Some(folder) = program.parent() {
+            command.current_dir(folder);
+        }
+        // The handle is dropped: the program is never waited for or closed.
+        command.spawn().map(drop).map_err(WatchError::Os)
+    }
+
     fn set_priority(&self, key: ProcessKey, priority: ProcessPriority) -> Result<(), WatchError> {
         open(key, Access::SetInformation)?
             .set_priority(priority)
@@ -362,6 +405,32 @@ mod tests {
             Ok(()) | Err(WatchError::Os(_))
         ));
         wait_for(|| (stub.control.window_rect(key).unwrap() == target).then_some(()));
+    }
+
+    #[test]
+    fn a_suspended_client_takes_no_messages_until_it_is_resumed() {
+        let mut stub = Stub::new("RamStubSuspend.exe");
+        let key = stub.start(&[]);
+        let window = wait_for(|| main_window(key).ok());
+        let take = |title| win::tuning::set_title(window.hwnd(), title);
+        take("before").unwrap();
+        stub.control.suspend(key).unwrap();
+        assert!(take("while frozen").is_err());
+        stub.control.resume(key).unwrap();
+        wait_for(|| take("after").ok());
+    }
+
+    #[test]
+    fn a_program_is_found_by_its_whole_path() {
+        let mut stub = Stub::new("RamStubRuns.exe");
+        stub.start(&[]);
+        let processes = WindowsProcesses::new();
+        let own = std::env::current_exe().unwrap();
+        assert!(processes.runs(&own).unwrap());
+        let folder = tempfile::tempdir().unwrap();
+        let same_name = folder.path().join(own.file_name().unwrap());
+        std::fs::write(&same_name, b"not it").unwrap();
+        assert!(!processes.runs(&same_name).unwrap());
     }
 
     #[test]

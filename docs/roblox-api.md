@@ -106,9 +106,11 @@ Password and email failures can carry challenge headers (MA auth.rs:818-888).
 | `GET games.roblox.com/v1/games/{placeId}/servers/Public` | see below | confirmed (RAF) | ServerList.cs:235, 352 |
 | `GET games.roblox.com/v2/games/{placeId}/servers/Public` | what RA uses now | confirmed (RA, RAF) | replacement |
 | `GET …/v1/games/{placeId}/servers/VIP` (cookie) | `name`, `accessCode`, `vipServerId` | assumed. RA uses `/v1/games/{id}/private-servers`; unauthenticated gives 401 code 9002 | ServerList.cs:257-275; Server.cs:15 |
+| `GET games.roblox.com/v1/games/{placeId}/private-servers?limit=10&sortOrder=Asc` | the list route of the Recon notes and of RA. Not used: static evidence is no better than for `/servers/VIP`, so the route stays until one of the two is seen live | assumed | none |
+| `POST games.roblox.com/v1/games/vip-servers/{universeId}` (cookie, CSRF) | `{name, expectedPrice:0}`. Free servers only; the reply is not read; never repeated except once for a new CSRF token. The 50-character name limit is assumed too | assumed (project owner) | none |
 | `PATCH games.roblox.com/v1/vip-servers/{vipId}` (cookie, CSRF) | `{newJoinCode:true}`; reply `link` or `joinCode`. Old links stop working | assumed (project owner) | none |
 | `POST gamejoin.roblox.com/v1/join-game-instance` | cookie; `{gameId,placeId,isTeleport?}` | confirmed (MA server_regions.rs:7-14) | Account.cs:719-739; ServerList.cs:698-758 |
-| `POST gamejoin.roblox.com/v1/join-game` | cookie; `{placeId}` | confirmed (RA) | ServerList.cs:662 |
+| `POST gamejoin.roblox.com/v1/join-game` | cookie; `{placeId}`. Used by the beta ban check: `statusData.creatorExperienceBan` (object or `true`) and its `displayReason` | route confirmed (RA), ban fields assumed; the C# calls it for challenges only | ServerList.cs:662 |
 
 **Server list**
 - Fields: `previousPageCursor`, `nextPageCursor`, `data[{id,maxPlayers,playing,playerTokens,players,fps,friendCount}]`.

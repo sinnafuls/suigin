@@ -236,7 +236,8 @@ impl Store {
     }
 
     /// Saves unsaved changes, then saves once more: every save keeps the
-    /// version before it, so the newest backup holds what is there now.
+    /// version before it, so the newest backup holds what is there now. That
+    /// backup is read back before this succeeds.
     pub(crate) async fn back_up(self: &Arc<Self>) -> Result<(), EngineError> {
         self.save().await?;
         self.write(|store| {
@@ -245,7 +246,19 @@ impl Store {
                 let open = state.as_ref().ok_or(EngineError::Locked)?;
                 (open.data.clone(), open.key.clone())
             };
-            Ok(store.vault.save(&data, &key)?)
+            store.vault.save(&data, &key)?;
+            let newest = store.vault.backups()?.into_iter().next();
+            let newest = newest.ok_or(VaultError::VerifyFailed)?;
+            let kept = store.vault.open_backup(&newest.name, &key)?;
+            let held = data.accounts.iter().all(|record| {
+                let id = record.account.id;
+                kept.accounts.iter().any(|k| k.account.id == id)
+            });
+            if held {
+                Ok(())
+            } else {
+                Err(VaultError::VerifyFailed.into())
+            }
         })
         .await
     }
