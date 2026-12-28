@@ -34,6 +34,7 @@ enum Act {
     Skip,
     AddOther,
     PasteCookie,
+    CookieFile,
     OpenImport,
     Browse,
     Preview,
@@ -294,6 +295,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) -> Option<Rect> {
         Act::Skip => app.skip_login(),
         Act::AddOther => app.add_other_login(),
         Act::PasteCookie => app.open_cookie(None),
+        Act::CookieFile => app.browse_cookie_file(),
         Act::OpenImport => app.open_import(),
         Act::Browse => app.browse(),
         Act::Preview => app.preview_import(),
@@ -984,9 +986,10 @@ fn cookie(ui: &mut Ui, d: &mut CookieEntry, hide: bool, act: &mut Option<Act>) {
     widgets::text(
         ui,
         "Paste the .ROBLOSECURITY value of your own account, or several on separate lines, \
-         alone or after username: or username:password:. A username:password line (20 at most) \
-         opens Roblox's sign-in page, where you press Log in. Each cookie is a full sign-in: \
-         never share one, and never paste one somebody sent you.",
+         alone or after username: or username:password:, or choose a text file with one cookie \
+         per line. A username:password line (20 at most) opens Roblox's sign-in page, where \
+         you press Log in. Each cookie is a full sign-in: never share one, and never paste one \
+         somebody sent you.",
     );
     crate::paste::keep_line_breaks(ui);
     ui.add_enabled_ui(!d.busy, |ui| {
@@ -1000,10 +1003,15 @@ fn cookie(ui: &mut Ui, d: &mut CookieEntry, hide: bool, act: &mut Option<Act>) {
         .primary()
         .enabled(ready || d.busy)
         .busy(d.busy);
+    let from_file = Button::new("From a file\u{2026}").enabled(!d.busy);
     choices(
         ui,
         act,
-        vec![(Button::new("Cancel"), Act::Close), (sign_in, Act::Cookie)],
+        vec![
+            (Button::new("Cancel"), Act::Close),
+            (from_file, Act::CookieFile),
+            (sign_in, Act::Cookie),
+        ],
     );
 }
 

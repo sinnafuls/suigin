@@ -54,6 +54,7 @@ fn rig() -> (Rig, Arc<MockLauncher>) {
     let platform = Platform {
         clipboard: Box::new(|| None),
         pick_file: Arc::new(|| None),
+        pick_cookie_file: Arc::new(|| None),
         browser: None,
         copy_secret: Arc::new(|_: &str| true),
         clear_secret: Arc::new(|_: &str| true),

@@ -7,6 +7,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **From a file…** in the cookie dialog: choose a text file of cookies to read into the field, as if pasted.
 - **Call a sign-in old** in General settings: after how many days a session check says so (30, as before), or never.
 - `suigin done` and `suigin undone`, and `POST /v1/accounts/{id}/done`, so that other programs can mark an account
   as finished.

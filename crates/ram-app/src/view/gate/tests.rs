@@ -41,6 +41,7 @@ impl Rig {
         let platform = Platform {
             clipboard: Box::new(move || Some(clipboard.lock().unwrap().as_str().into())),
             pick_file: Arc::new(|| None),
+            pick_cookie_file: Arc::new(|| None),
             browser: None,
             copy_secret: Arc::new(|_: &str| true),
             clear_secret: Arc::new(|_: &str| true),

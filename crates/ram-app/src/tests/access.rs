@@ -200,3 +200,28 @@ fn the_copy_menu_only_asks_before_a_secret_is_copied() {
     ));
     assert_eq!(*rig.clipboard.lock().unwrap(), "");
 }
+
+#[test]
+fn cookies_from_a_chosen_file_wait_for_sign_in_then_are_added() {
+    let mut rig = Rig::new();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cookies.txt");
+    std::fs::write(
+        &path,
+        format!("{}\r\n{}\r\n", cookie_of(1003), cookie_of(1004)),
+    )
+    .unwrap();
+    let chosen = path.clone();
+    rig.app().platform.pick_cookie_file = Arc::new(move || Some(chosen.clone()));
+    rig.app().open_cookie(None);
+    rig.turn();
+    rig.turn();
+    rig.click("From a file\u{2026}");
+    rig.wait(|app| matches!(&app.dialog, Some(Dialog::Cookie(d)) if !d.cookie.0.is_empty()));
+    assert_eq!(rig.count("validate"), 0);
+    assert!(!rig.painted().contains("FAKE"));
+    rig.click("Sign in");
+    rig.settle();
+    assert_eq!(outcomes(rig.app()), ["added", "added"]);
+    assert_eq!(rig.count("validate"), 2);
+}

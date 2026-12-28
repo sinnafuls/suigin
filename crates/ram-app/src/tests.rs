@@ -179,6 +179,7 @@ impl Rig {
         let platform = Platform {
             clipboard: Box::new(move || Some(text.lock().unwrap().as_str().into())),
             pick_file: Arc::new(|| None),
+            pick_cookie_file: Arc::new(|| None),
             browser: None,
             copy_secret: Arc::new({
                 let clipboard = Arc::clone(&clipboard);

@@ -47,6 +47,8 @@ pub(crate) struct Platform {
     pub clipboard: Box<dyn FnMut() -> Option<SecretString>>,
     /// Blocks until the user chose a file or gave up.
     pub pick_file: Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>,
+    /// The same for a text file of cookies. It is only read.
+    pub pick_cookie_file: Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>,
     /// `None` when browser windows are not available.
     pub browser: Option<BrowserHost>,
     pub copy_secret: CopySecret,
@@ -71,6 +73,13 @@ impl Platform {
                 rfd::FileDialog::new()
                     .set_title("Choose AccountData.json of the original app")
                     .add_filter("Account file or backup", &["json", "backup", "bak"])
+                    .add_filter("All files", &["*"])
+                    .pick_file()
+            }),
+            pick_cookie_file: Arc::new(|| {
+                rfd::FileDialog::new()
+                    .set_title("Choose a cookie file")
+                    .add_filter("Text files", &["txt"])
                     .add_filter("All files", &["*"])
                     .pick_file()
             }),

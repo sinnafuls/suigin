@@ -85,6 +85,60 @@ fn entry(text: &str) -> Option<(Option<&str>, &str)> {
 /// is signed in to by hand.
 pub(crate) const MOST_LOGINS: usize = 20;
 
+/// The most a cookie file may hold. Real lists are a few lines; this stops a
+/// mistaken pick, such as a video or a database, from being read whole.
+pub(crate) const MOST_FILE_BYTES: u64 = 1024 * 1024;
+
+/// Reads a cookie file chosen by the user. The file is only opened for reading,
+/// and every buffer that held its text is wiped when dropped. Line breaks are
+/// turned into the one-line field's own mark, so each cookie stays a line.
+pub(crate) fn read_cookie_file(path: &std::path::Path) -> Result<SecretString, Explanation> {
+    use std::io::Read;
+    use zeroize::Zeroizing;
+    let file = std::fs::File::open(path).map_err(|_| Explanation {
+        message: "That file could not be opened.".to_owned(),
+        next_step: "Choose a text file you can read.".to_owned(),
+    })?;
+    let mut bytes = Zeroizing::new(Vec::new());
+    file.take(MOST_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Explanation {
+            message: "That file could not be read.".to_owned(),
+            next_step: "Choose a text file you can read.".to_owned(),
+        })?;
+    if bytes.len() as u64 > MOST_FILE_BYTES {
+        return Err(Explanation {
+            message: "That file is too large to be a cookie list.".to_owned(),
+            next_step: "Choose a smaller text file.".to_owned(),
+        });
+    }
+    let text = std::str::from_utf8(&bytes).map_err(|_| Explanation {
+        message: "That file could not be read as text.".to_owned(),
+        next_step: "Save the cookies as a UTF-8 text file, one per line.".to_owned(),
+    })?;
+    if text.trim().is_empty() {
+        return Err(Explanation {
+            message: "That file has no cookies in it.".to_owned(),
+            next_step: "Choose a file with one cookie per line.".to_owned(),
+        });
+    }
+    let mut marked = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                marked.push(LINE_BREAK);
+            }
+            '\n' => marked.push(LINE_BREAK),
+            other => marked.push(other),
+        }
+    }
+    Ok(SecretString::new(marked))
+}
+
 /// `username:password`, where the password may hold colons and spaces. Refused
 /// when what follows the name could be a damaged cookie, so that one is never
 /// typed into the sign-in page as a password.
@@ -195,6 +249,34 @@ impl App {
             Some(Dialog::Cookie(dialog)) if dialog.serial == serial => Some(dialog),
             _ => None,
         }
+    }
+
+    /// "From a file…": reads the chosen file into the cookie field. Nothing is
+    /// sent until the user presses Sign in.
+    pub(crate) fn browse_cookie_file(&mut self) {
+        let Some(Dialog::Cookie(dialog)) = &self.dialog else {
+            return;
+        };
+        if dialog.busy {
+            return;
+        }
+        let serial = dialog.serial;
+        let pick = Arc::clone(&self.platform.pick_cookie_file);
+        self.background.read(async move {
+            let picked = tokio::task::spawn_blocking(move || pick()).await;
+            let read = picked.ok().flatten().map(|path| read_cookie_file(&path));
+            update(move |app| {
+                let Some(dialog) = app.cookie_entry(serial) else {
+                    return;
+                };
+                dialog.error = None;
+                match read {
+                    Some(Ok(text)) => dialog.cookie.0 = text.expose().clone(),
+                    Some(Err(why)) => dialog.error = Some(why),
+                    None => {}
+                }
+            })
+        });
     }
 
     /// The Sign in button, and "Try the rest".
@@ -471,5 +553,28 @@ mod tests {
                 assert!(!why.contains("nonsense") && !why.contains("FAKE"), "{why}");
             }
         }
+    }
+
+    #[test]
+    fn a_cookie_file_is_read_as_lines_and_refused_when_unusable() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, bytes: &[u8]| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        let path = write(
+            "cookies.txt",
+            format!("\u{feff}  {COOKIE}  \r\n\r\nzz_b:pw:{OTHER}\n").as_bytes(),
+        );
+        let text = read_cookie_file(&path).unwrap();
+        assert_eq!(read(text.expose()), [cookie(COOKIE), with("pw", OTHER)]);
+        assert!(read_cookie_file(&dir.path().join("missing.txt")).is_err());
+        assert!(read_cookie_file(&write("empty.txt", b"  \r\n")).is_err());
+        assert!(read_cookie_file(&write("binary.bin", &[0xff, 0xfe, 0x00])).is_err());
+        let big = vec![b'a'; (MOST_FILE_BYTES + 1) as usize];
+        let why = read_cookie_file(&write("big.txt", &big)).unwrap_err();
+        assert!(why.message.contains("too large"), "{}", why.message);
+        assert!(!why.message.contains("aaaa"));
     }
 }
