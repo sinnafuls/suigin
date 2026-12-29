@@ -228,6 +228,20 @@ Constructors the engine and front ends rely on. Errors are the `ram-core` types.
   batch that fails is dropped, and sending is never logged. The address and token
   are vault secrets, posted to under the completion webhook's rules.
 
+## Privacy cleanup
+
+- Off until its notice is accepted (`ram_core::privacy`). It empties `RobloxCookies.dat` without reading it and removes
+  account entries from `appStorage.json` (`ram-launch/src/privacy.rs`). A file that is not understood is left as it is.
+  Neither content is logged or returned.
+- It runs before a launch, after the last client closed, once after unlock and on "Clean now"
+  (`ram-engine/src/clients/privacy.rs`). `ClientLauncher::clean_traces` holds the lock every launch takes and asks what
+  runs inside it, so no client of ours starts in the middle. A process that cannot be identified counts as a client.
+- With a client or Roblox's tray process open it stays due. The tray process is ended only with its own accepted notice
+  and when nothing else of Roblox runs. A failed cleanup is tried again after a minute and never stops a launch.
+- The hold on `RobloxCookies.dat` is let go for the cleanup only and taken again at once.
+- Browser profiles: a temporary one, or an account's with "clear" on, is deleted when its helper has ended. What is left
+  after a crash goes before the next window. Only folders named like ours, and in use by no window, are ever deleted.
+
 ## Script hosts and goals
 
 - Approved hosts and script switches are `ram_core::scripts`, in the settings. Goals are `ram_core::goals`, beside the

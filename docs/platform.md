@@ -374,3 +374,15 @@ token with `WTSQueryUserToken` for `WTSGetActiveConsoleSessionId`, and `CreatePr
 that user's environment block shows the program on the user's desktop. For an administrator with UAC on, that token is
 the filtered one. A window message from a process started this way reaches the running app.
 
+## 10. Account data in the client's local files
+
+Both files are in `%LOCALAPPDATA%\Roblox\LocalStorage`. Roblox does not document them.
+
+- assumed: `RobloxCookies.dat` holds the client's sign-in, and a client that finds it empty makes a new one.
+- assumed: `appStorage.json` is one JSON object. Entries such as `Username`, `UserId` and `PreviousAccountsList`, and keys
+  that contain a user ID, are about accounts; some values are JSON documents kept as text.
+- assumed: the client makes new values for `AppInstallationId`, `BrowserTrackerId`, `WinInstallerDiceRoll` and
+  `WinPreExpDiceRoll` when they are missing. The `BrowserTrackerId` in a launch address is Suigin's own and separate.
+- assumed: the tray process can write these files when it ends, so they are not cleaned beside it.
+
+None of this has been tried live. Tests 89 to 93 in [manual tests](manual-tests.md) settle it.

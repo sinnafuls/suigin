@@ -19,6 +19,11 @@ extra groups of accounts.
   seconds; warnings and errors stay until dismissed.
 - **Config** in Settings: the ordinary settings and those of every group as text, in an editor with colours, find and
   replace, a minimap and marks on what is wrong. Secrets and settings with a notice are not in it.
+- **Privacy** in Settings, off by default: takes account traces out of `RobloxCookies.dat` and `appStorage.json` before
+  a launch, after the last client closes and at unlock, never while a client is open. Resetting Roblox's install IDs and
+  closing its idle tray process are separate switches with their own notices. Not yet confirmed on live Roblox.
+- Browser sign-ins can use an empty profile each time, an account's browser can be cleared when its window closes or from
+  its menu, and profiles of accounts that are gone can be deleted. **Open a temporary browser** leaves nothing behind.
 - **Fit to screen** for a group: its windows are square and fill the screen from left to right, then down, with a choice
   of windows per row and monitor.
 - Groups can be made, renamed and deleted, also from the clients running now.

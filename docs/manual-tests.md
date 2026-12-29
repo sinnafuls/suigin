@@ -620,6 +620,49 @@ their windows are square, go from left to right and then down, and do not overla
 a monitor scaled above 100 %. Note the smallest window Roblox accepts: below it the windows overlap. With **Automatic**,
 close one: the others grow. Drag one: it stays.
 
+### 89. Privacy cleanup before a launch
+
+UNVERIFIED LIVE, as are 90 to 94. Use a spare Windows user or PC and a throwaway account. Do not share either file: they
+can hold a sign-in.
+
+1. Close Roblox and its tray icon. Note the size of `RobloxCookies.dat` in `%LOCALAPPDATA%\Roblox\LocalStorage`, and which
+   key names `appStorage.json` has.
+2. In Settings, Privacy, turn on **Clean accounts out of Roblox's files** and press **Clean now**. Pass: the cookie file
+   is 0 bytes, `Username`, `UserId` and keys with a user ID are gone, and the other keys are still there.
+3. Launch an account. Pass: it signs in and plays, and the client's own settings (volume, graphics) are unchanged.
+
+### 90. Privacy cleanup after the last client
+
+1. With the cleanup on, run two accounts and close one. Pass: Privacy says it is pending, and neither file changes.
+2. Close the other. Pass: within a few scans both files are clean.
+3. Repeat with Roblox's tray icon running. Pass: Suigin asks you to quit it, once, and cleans after you did.
+4. Turn on **Close Roblox's tray process for it** and repeat. Pass: the icon goes and the files are clean. With a client
+   open, the tray icon stays.
+
+### 91. Resetting the install IDs
+
+Turn on **Also reset Roblox's install IDs** and launch twice, closing the client in between. Pass: the four IDs differ
+each time and the account still signs in. Note any extra security check.
+
+### 92. Privacy cleanup with the cookie file held
+
+Turn on **Hold the client cookie file open** as well and repeat test 89. Pass: the file is emptied, and a client started
+afterwards still cannot write to it.
+
+### 93. A cleanup that cannot finish
+
+Open `appStorage.json` in a program that locks it and press **Clean now**. Pass: the page says it was not cleaned, the
+file is unchanged, and a launch still goes ahead.
+
+### 94. Browser profiles
+
+1. Sign in to account A, then to B, with a browser. Pass: B's window does not start signed in as A.
+2. Turn on **Empty browser for each sign-in** and repeat. Pass: the same, and no `temporary-` folder stays in
+   `%LOCALAPPDATA%\suigin\browser`. Note whether Roblox shows its security check more often.
+3. Turn on **Clear an account's browser when its window closes**, open the browser of A and close it. Pass: A's folder is
+   gone and B's is untouched.
+4. Choose **Open a temporary browser** for an account. Pass: it is signed in, and nothing stays after closing it.
+
 ### 60. WebShare residential session checks
 
 In Settings, Proxies, choose **WebShare residential**, enter your API key and accept the notice. Run **Check** on

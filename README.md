@@ -59,6 +59,7 @@ or 11 (x64). The programs have no code-signing certificate, so Windows may warn 
 | **Adding accounts** | Sign in on Roblox's page, use Quick Log In, paste cookies or `username:password` lines, or read them from a text file. You press Log in. |
 | **Remote** | Optional commands from your own server, and a Windows service that starts and stops the app. A leaked server token can give access to your accounts. Unverified outside tests. Off by default. |
 | **Proxies** | Send session checks through your own proxy list or a WebShare residential exit per account. Off by default. |
+| **Privacy** | Clean accounts out of two of Roblox's local files when no client is open, and choose whether browser profiles are kept. Unverified on live Roblox. Off by default. |
 | **Local API** | Control the app from other programs on your PC, or with the `suigin` command. Off by default. |
 | **Import** | Brings over accounts from Roblox Account Manager and never changes the original file. |
 
@@ -81,7 +82,8 @@ is in [platform notes](docs/platform.md).
 
 ### What it will not do
 
-Create accounts in bulk, inject code, or change the Roblox client. It connects to no command server and installs no
+Create accounts in bulk, inject code, or change the Roblox client. With the privacy cleanup on, it edits two files where
+the client keeps account data, and nothing else of Roblox's beyond the frame rate cap you set. It connects to no command server and installs no
 service unless you set that up yourself. Suigin ships no script host; it only keeps files
 in the folders of one you approve. It solves no captcha itself: if you turn that on, it asks a third-party service
 you choose, **which receives the account's full cookie**. Answering Roblox's checks can get accounts restricted, and
