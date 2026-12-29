@@ -47,9 +47,8 @@ or 11 (x64). The programs have no code-signing certificate, so Windows may warn 
 | **Quick Log In** | Approve another device, or add an account with a code. You always see the device and location first. |
 | **Launching** | A queue that spaces out launches, backs off when Roblox limits you, and retries only what failed. |
 | **Watching** | Reads process state and Roblox's own logs to tell joining from in game, disconnected or crashed, relaunches within limits you set, and can close or restart clients that hang, never join, fill the PC's memory or run out of time. An account can be left out. |
-| **Sessions** | Start several accounts together, each in its own game, and arrange their windows. |
 | **Schedules** | Work through lists of places, saved as JSON if you like, and hand over from one account of a group to the next after some hours. Off by default. |
-| **Groups** | Launch a whole group, spread it or a session over a named pool of places and private servers, and replace an account that a script reports as done with the next one. Off by default. |
+| **Groups** | Launch a set of accounts together, each in its own game or on a shared pool of servers, with saved window positions and a hotkey, and replace one that a script reports as done. An account can be in several. |
 | **Windows** | A grid with a fixed size or gaps, usernames in window titles, no minimise or maximise buttons, global hotkeys, and per-account CPU limits and mute. Off by default. |
 | **Games** | Search games, browse servers, create a free private server, find a player and keep favourites. |
 | **Script hosts** | For a script host you already use: Suigin's heartbeat and stats scripts in folders you approve, and goals that mark an account as finished. Running one is against Roblox's rules. Off by default. |

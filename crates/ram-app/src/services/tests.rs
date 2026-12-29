@@ -11,18 +11,17 @@ use async_trait::async_trait;
 use eframe::egui;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
+use ram_core::groups::GroupConfig;
 use ram_core::mock::{MemoryVault, MockApi};
-use ram_core::settings::Session;
 use ram_core::traits::{ImportPreview, LegacyImporter, Vault, VaultData, VaultKey};
 use ram_core::{Explanation, SecretString, VaultError};
 use ram_engine::{Engine, Store};
 use ram_update::Installed;
 use tokio::runtime::Runtime;
-use uuid::Uuid;
 
 use super::autostart::Autostart;
 use super::shell::tests::FakeDesktop;
-use super::shell::{DesktopEvent, Tray};
+use super::shell::{Action, DesktopEvent, Tray};
 use super::{ApiServer, ApiStatus, Found, Source, UpdateState};
 use crate::app::{App, NoticeAction, Phase, Platform, Tab};
 use crate::theme;
@@ -161,22 +160,30 @@ impl Rig {
 
 #[test]
 fn switching_the_settings_starts_and_stops_what_they_name() {
-    let session = Uuid::from_u128(5);
     let mut rig = Rig::new(|data| {
-        data.sessions.push(Session {
-            id: session,
-            name: "Farm".to_owned(),
-            entries: Vec::new(),
+        data.grouping.configs.push(GroupConfig {
+            group: "Farm".to_owned(),
             hotkey: Some("Ctrl+Alt+1".to_owned()),
-            pool: None,
-            mode: Default::default(),
-            rotation: Default::default(),
+            ..GroupConfig::default()
+        });
+        // Nobody is in this one, so the tray does not offer it.
+        data.grouping.config_mut("Empty");
+        data.accounts.push(ram_core::AccountRecord {
+            account: ram_core::Account {
+                group: "Farm".to_owned(),
+                ..ram_core::Account::default()
+            },
+            cookie: None,
+            password: None,
         });
     });
     rig.settle();
     assert_eq!(
         *rig.desktop.keys.lock().unwrap().last().unwrap(),
-        [(session, super::hotkeys::parse("Ctrl+Alt+1").unwrap())]
+        [(
+            Action::Launch("Farm".to_owned()),
+            super::hotkeys::parse("Ctrl+Alt+1").unwrap()
+        )]
     );
     assert_eq!(*rig.run_key.0.lock().unwrap(), None);
     assert_eq!(rig.app.services.api_status, ApiStatus::Off);
@@ -199,9 +206,9 @@ fn switching_the_settings_starts_and_stops_what_they_name() {
     assert!(rig.run_key.0.lock().unwrap().is_some());
     rig.app.tick_services(&ctx);
     let expected = Tray {
-        sessions: vec![(session, "Farm".to_owned())],
+        groups: vec!["Farm".to_owned()],
         running: 0,
-        status: "0 running, 0/0 ok".to_owned(),
+        status: "0 running, 1/1 ok".to_owned(),
     };
     assert_eq!(
         *rig.desktop.trays.lock().unwrap().last().unwrap(),

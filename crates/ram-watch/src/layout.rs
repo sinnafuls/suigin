@@ -2,6 +2,7 @@
 //! areas, primary first.
 
 use ram_core::account::AccountId;
+use ram_core::groups::FitScreen;
 use ram_core::instance::{ProcessKey, WatchRules, WindowRect};
 use ram_core::system::{SystemSettings, WindowSize};
 use time::OffsetDateTime;
@@ -22,6 +23,8 @@ const MAX_GAP: u32 = 500;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Grid {
     pub per_row: Option<u32>,
+    /// Rows on a monitor. Wins over `per_row`.
+    pub rows: Option<u32>,
     pub gap: u32,
     /// Windows keep this size instead of filling their cell.
     pub size: Option<WindowSize>,
@@ -31,6 +34,7 @@ impl From<&SystemSettings> for Grid {
     fn from(settings: &SystemSettings) -> Self {
         Self {
             per_row: settings.per_row,
+            rows: None,
             gap: settings.gap,
             size: settings.window_size,
         }
@@ -53,7 +57,11 @@ fn tile(area: WindowRect, count: usize, how: Grid) -> Vec<WindowRect> {
     if let Some(size) = how.size {
         return fixed(area, count, how, size);
     }
-    let columns = match how.per_row.filter(|&n| n > 0) {
+    let per_row = match how.rows.filter(|&n| n > 0) {
+        Some(rows) => u32::try_from(count.div_ceil(rows as usize)).ok(),
+        None => how.per_row,
+    };
+    let columns = match per_row.filter(|&n| n > 0) {
         Some(n) => (n as usize).min(count),
         None => {
             let root = count.isqrt();
@@ -140,12 +148,28 @@ pub fn arrange_as(
     }
 }
 
+/// The tiles of a group that fits its windows to the screen.
+pub fn fit(monitors: &[WindowRect], count: usize, how: FitScreen, gap: u32) -> Vec<WindowRect> {
+    let spread = how.monitor.map_or(Spread::All, Spread::Monitor);
+    let grid = Grid {
+        rows: how.rows,
+        gap,
+        ..Grid::default()
+    };
+    arrange_as(monitors, count, spread, grid)
+}
+
 fn overlap(a: WindowRect, b: WindowRect) -> u64 {
     let side = |a: i32, a_size: u32, b: i32, b_size: u32| {
         let end = (i64::from(a) + i64::from(a_size)).min(i64::from(b) + i64::from(b_size));
         u64::try_from(end - i64::from(a.max(b))).unwrap_or(0)
     };
     side(a.x, a.width, b.x, b.width) * side(a.y, a.height, b.y, b.height)
+}
+
+/// False for a minimised window, which sits far off every monitor.
+pub fn on_screen(window: WindowRect, monitors: &[WindowRect]) -> bool {
+    monitors.iter().any(|&m| overlap(window, m) > 0)
 }
 
 /// Squared distance between centres, doubled to stay in integers.
@@ -186,7 +210,7 @@ pub fn resized(
     size: WindowSize,
     monitors: &[WindowRect],
 ) -> Option<WindowRect> {
-    if !monitors.iter().any(|&m| overlap(current, m) > 0) {
+    if !on_screen(current, monitors) {
         return None;
     }
     let wanted = WindowRect {

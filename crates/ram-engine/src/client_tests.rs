@@ -1,11 +1,11 @@
 use std::path::Path;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use ram_core::instance::{ConnectionState, ProcessKey, RelaunchPolicy, RelaunchStatus, WindowRect};
 use ram_core::mock::{MemoryVault, MockApi, MockGuard, MockProcesses};
 use ram_core::roblox::{Game, GameServer};
-use ram_core::settings::SessionEntry;
 use ram_core::traits::{ClientLauncher, LaunchRequest, ProcessSample, SingletonGuard};
 use ram_core::{
     BrowserTrackerId, Explain, JobId, JoinTarget, LaunchError, LaunchStage, PlaceId, VaultError,
@@ -18,6 +18,7 @@ mod ban;
 mod challenges;
 mod chaos;
 mod finished;
+mod fit;
 mod group_rejoin;
 mod helper;
 mod memory;
@@ -49,6 +50,8 @@ struct FakeLauncher {
     processes: Arc<MockProcesses>,
     launched: Mutex<Vec<(AccountId, BrowserTrackerId)>>,
     targets: Mutex<Vec<JoinTarget>>,
+    /// Hands the launch to Windows, and no client ever shows up.
+    lost: AtomicBool,
 }
 
 #[async_trait]
@@ -57,6 +60,9 @@ impl ClientLauncher for FakeLauncher {
         let mut launched = self.launched.lock().unwrap();
         launched.push((request.account, request.tracker));
         self.targets.lock().unwrap().push(request.target);
+        if self.lost.load(Ordering::SeqCst) {
+            return Ok(None);
+        }
         let number = launched.len() as u32;
         let key = ProcessKey {
             pid: number,
@@ -117,6 +123,7 @@ impl Rig {
             processes: processes.clone(),
             launched: Mutex::default(),
             targets: Mutex::default(),
+            lost: AtomicBool::new(false),
         });
         let guard = Arc::new(MockGuard::default());
         let logs = tempfile::tempdir().unwrap();
@@ -422,30 +429,16 @@ const CORNER: WindowRect = WindowRect {
 };
 
 #[tokio::test]
-async fn a_session_starts_everyone_and_places_their_windows() {
+async fn a_group_starts_everyone_and_places_their_windows() {
     let mut rig = Rig::new(true).await;
-    let entry = |account, id, window| SessionEntry {
-        account,
-        target: place(id),
-        window,
-        server: None,
-    };
-    let session = Session {
-        id: Uuid::new_v4(),
-        name: "Evening".into(),
-        entries: vec![
-            entry(rig.first, 1, Some(CORNER)),
-            entry(rig.second, 2, None),
-            entry(AccountId::random(), 3, None),
-        ],
-        hotkey: None,
-        pool: None,
-        mode: Default::default(),
-        rotation: Default::default(),
-    };
-    let id = session.id;
-    rig.engine.save_session(session).await.unwrap();
-    assert_eq!(rig.engine.start_session(id).unwrap(), 2);
+    rig.engine.create_group("Evening").await.unwrap();
+    let ids = [rig.first, rig.second];
+    rig.engine.set_members("Evening", &ids, true).await.unwrap();
+    let mut config = rig.engine.grouping().unwrap().config_or_default("Evening");
+    config.places = [(rig.first, place(1)), (rig.second, place(2))].into();
+    config.windows = [(rig.first, CORNER)].into();
+    rig.engine.save_group_config(config).await.unwrap();
+    assert_eq!(rig.engine.launch_group("Evening").unwrap(), 2);
     let LaunchStage::Started {
         process: Some(process),
     } = rig.outcome(rig.first).await
@@ -464,22 +457,48 @@ async fn a_session_starts_everyone_and_places_their_windows() {
     rig.engine.scan(minutes(1)).await.unwrap();
     assert_eq!(moved(&rig)[&process], elsewhere);
 
-    let copy = rig
-        .engine
-        .session_from_running("Copy".into())
-        .await
-        .unwrap();
-    assert_eq!(copy.entries.len(), 2);
-    assert_eq!(copy.entries[0].target, place(1));
-    assert_eq!(copy.entries[0].window, Some(elsewhere));
+    let copy = rig.engine.group_from_running(" Copy ").await.unwrap();
+    assert_eq!(copy, "Copy");
+    let config = |name| rig.engine.grouping().unwrap().config_or_default(name);
+    assert_eq!(config("Copy").places.len(), 2);
+    assert_eq!(config("Copy").places[&rig.first], place(1));
+    assert_eq!(config("Copy").windows, [(rig.first, elsewhere)].into());
+    assert_eq!(rig.engine.save_group_windows("Evening").await.unwrap(), 1);
+    assert_eq!(config("Evening").windows[&rig.first], elsewhere);
 
     rig.engine.remove_accounts(&[rig.first]).await.unwrap();
-    assert_eq!(rig.engine.sessions().unwrap()[0].entries.len(), 2);
-    rig.engine.remove_session(id).await.unwrap();
+    assert_eq!(config("Copy").places.len(), 1);
+}
+
+#[tokio::test]
+async fn groups_are_made_renamed_and_removed_without_losing_accounts() {
+    let rig = Rig::new(true).await;
+    let engine = &rig.engine;
+    engine.create_group("Farm").await.unwrap();
+    assert!(engine.create_group(" farm ").await.is_err());
+    assert!(engine.create_group(" ").await.is_err());
+    engine
+        .set_members("Farm", &[rig.first], true)
+        .await
+        .unwrap();
+    engine.set_group_switch("Farm", true, 5).await.unwrap();
+    engine.rename_group("Farm", "Alts").await.unwrap();
+    assert_eq!(engine.groups().unwrap(), ["Alts", "Default"]);
+    assert!(engine.schedules().unwrap().switch("Alts").is_some());
+    let groups = |at: usize| {
+        let all = engine.accounts().unwrap();
+        all[at].groups().map(str::to_owned).collect::<Vec<_>>()
+    };
+    assert_eq!(groups(0), ["Default", "Alts"]);
     assert!(matches!(
-        rig.engine.start_session(id),
-        Err(EngineError::NoSuchSession)
+        engine.set_members("Farm", &[rig.first], true).await,
+        Err(EngineError::NoSuchGroup)
     ));
+    engine.remove_group("Alts").await.unwrap();
+    assert!(engine.remove_group("Default").await.is_err());
+    assert_eq!(engine.groups().unwrap(), ["Default"]);
+    assert_eq!(engine.accounts().unwrap().len(), 2);
+    assert_eq!(groups(0), ["Default"]);
 }
 
 #[tokio::test]

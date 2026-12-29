@@ -10,7 +10,7 @@
 //!     --damaged          start with an account file that cannot be read
 //!     --no-checks        leave the sign-in column unknown, for measuring
 //!     --light            start with the white theme
-//!     --clients          fake running clients and sessions; --shots takes those pages
+//!     --clients          fake running clients and groups; --shots takes those pages
 //!     --size <w>x<h>     the window size for --shots
 //!     --zoom <factor>    scale the interface for --shots
 //! ```
@@ -29,7 +29,7 @@ use ram_core::mock::{MemoryVault, MockApi, MockGuard, MockProcesses};
 use ram_core::roblox::{Game, GameServer, Presence, PresenceKind, PrivateServer, User};
 use ram_core::schedule::{ListOwner, PlaceEntry};
 use ram_core::scripts::HostControl;
-use ram_core::settings::{Colour, FavouriteGame, Session, SessionEntry, Theme};
+use ram_core::settings::{Colour, FavouriteGame, Theme};
 use ram_core::traits::{
     Backup, ClientLauncher, ImportPreview, LaunchRequest, LegacyImporter, ProcessSample, Vault,
     VaultData, VaultKey,
@@ -190,6 +190,7 @@ fn grouping(data: &mut VaultData) {
         rotation: GroupRotation {
             enabled: true,
             done_group: Some("Done".to_owned()),
+            source_group: None,
         },
         ..GroupConfig::default()
     }];
@@ -204,9 +205,6 @@ fn fakes(count: usize, light: bool, clients: bool) -> Result<(MemoryVault, MockA
     data.settings.general.show_presence = true;
     if light {
         data.settings.theme = white();
-    }
-    if clients {
-        client_data(&mut data);
     }
     let games: Vec<Game> = ["Example Harbour", "Sample Tycoon", "Made-up Obby"]
         .iter()
@@ -230,6 +228,9 @@ fn fakes(count: usize, light: bool, clients: bool) -> Result<(MemoryVault, MockA
         record.account.state.kind = StateKind::Done;
     }
     grouping(&mut data);
+    if clients {
+        client_data(&mut data);
+    }
     let switch = data.schedules.switch_mut("1 Main");
     switch.enabled = true;
     let switch = data.schedules.switch_mut("2 Trading");
@@ -400,7 +401,8 @@ impl ClientLauncher for FakeClients {
     }
 }
 
-/// Two sessions and settings that allow several clients.
+/// Two groups with games, windows and a hotkey, and settings that allow several
+/// clients.
 fn client_data(data: &mut VaultData) {
     let launch = &mut data.settings.launch;
     launch.multi_instance = true;
@@ -417,51 +419,39 @@ fn client_data(data: &mut VaultData) {
             ..RelaunchPolicy::default()
         };
     }
-    let entries = |from: usize, count: usize| {
-        let accounts = data.accounts.iter().skip(from).take(count);
-        accounts
-            .enumerate()
-            .map(|(at, record)| SessionEntry {
-                account: record.account.id,
-                target: JoinTarget::Place { place: PLACE },
-                window: Some(WindowRect {
-                    x: (at % 3) as i32 * 640,
-                    y: (at / 3) as i32 * 520,
-                    width: 640,
-                    height: 520,
-                }),
-                server: None,
-            })
-            .collect()
+    group(data, "Sample evening", 0, 4, Some("Ctrl+Alt+1"));
+    group(data, "Sample second batch", 6, 5, None);
+}
+
+/// Puts some accounts in a new group, each with a game and a window.
+fn group(data: &mut VaultData, name: &str, from: usize, count: usize, hotkey: Option<&str>) {
+    let mut config = GroupConfig {
+        group: name.to_owned(),
+        hotkey: hotkey.map(str::to_owned),
+        ..GroupConfig::default()
     };
-    data.sessions = vec![
-        Session {
-            id: uuid::Uuid::from_u128(1),
-            name: "Sample evening".to_owned(),
-            entries: entries(0, 4),
-            hotkey: Some("Ctrl+Alt+1".to_owned()),
-            pool: Some(uuid::Uuid::from_u128(100)),
-            mode: JoinMode::RoundRobin,
-            rotation: Default::default(),
-        },
-        Session {
-            id: uuid::Uuid::from_u128(2),
-            name: "Sample second batch".to_owned(),
-            entries: entries(6, 5),
-            hotkey: None,
-            pool: None,
-            mode: Default::default(),
-            rotation: Default::default(),
-        },
-    ];
+    let accounts = data.accounts.iter_mut().skip(from).take(count);
+    for (at, record) in accounts.enumerate() {
+        record.account.join(name);
+        let id = record.account.id;
+        config.places.insert(id, JoinTarget::Place { place: PLACE });
+        let window = WindowRect {
+            x: (at % 3) as i32 * 640,
+            y: (at / 3) as i32 * 520,
+            width: 640,
+            height: 520,
+        };
+        config.windows.insert(id, window);
+    }
+    data.grouping.configs.push(config);
 }
 
 const CLIENT_SCENES: [(Scene, &str); 5] = [
     (Scene::Accounts, "accounts-running"),
     (Scene::Running, "running"),
     (Scene::CloseAll, "close-all"),
-    (Scene::Sessions, "sessions"),
-    (Scene::SessionStarting, "session-starting"),
+    (Scene::Groups, "groups"),
+    (Scene::GroupStarting, "group-starting"),
 ];
 
 enum Task {
@@ -492,7 +482,7 @@ struct Demo {
     zoom: Option<f32>,
 }
 
-const SCENES: [(Scene, &str); 50] = [
+const SCENES: [(Scene, &str); 51] = [
     (Scene::Accounts, "accounts"),
     (Scene::Details, "details"),
     (Scene::Menu, "menu"),
@@ -500,6 +490,7 @@ const SCENES: [(Scene, &str); 50] = [
     (Scene::HideNames, "hide-names"),
     (Scene::Faces, "faces"),
     (Scene::Refused, "refused"),
+    (Scene::Notices, "notices"),
     (Scene::Cookie, "add-cookie"),
     (Scene::QuickLogin, "quick-login"),
     (Scene::QuickLoginConfirm, "quick-login-confirm"),
@@ -516,11 +507,10 @@ const SCENES: [(Scene, &str); 50] = [
     (Scene::Password, "password"),
     (Scene::Running, "running"),
     (Scene::CloseAll, "close-all"),
-    (Scene::Sessions, "sessions"),
     (Scene::Groups, "groups"),
     (Scene::ServerPools, "server-pools"),
     (Scene::AddServer, "server-add"),
-    (Scene::SessionStarting, "session-starting"),
+    (Scene::GroupStarting, "group-starting"),
     (Scene::Games, "games"),
     (Scene::GameServers, "games-servers"),
     (Scene::GameFind, "games-find"),
@@ -534,6 +524,7 @@ const SCENES: [(Scene, &str); 50] = [
     (Scene::Remote, "settings-remote"),
     (Scene::About, "settings-about"),
     (Scene::WindowSettings, "settings-windows"),
+    (Scene::Config, "settings-config"),
     (Scene::ErrorReport, "error-report"),
     (Scene::Palette, "palette"),
     (Scene::Browser, "add-browser"),

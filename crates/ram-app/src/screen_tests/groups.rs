@@ -1,10 +1,9 @@
-//! The Groups page and the pool controls of a session.
+//! The pool controls of the Groups page.
 
 use ram_core::groups::{Grouping, JoinMode, PoolServer, ServerPool};
 
 use super::*;
-use crate::dialog::Dialog;
-use crate::view::{GroupDialog, GroupTab};
+use crate::view::GroupTab;
 
 const LINK: &str = "https://www.roblox.com/games/77/x?privateServerLinkCode=FAKE-LINK-9";
 
@@ -43,7 +42,7 @@ fn pool(rig: &mut Rig) -> ServerPool {
 fn looking_at_a_group_saves_nothing_and_its_choices_are_saved_at_once() {
     let mut rig = Rig::new(true);
     pool(&mut rig);
-    rig.app().open_page(Page::Groups);
+    rig.open_group("Default");
     rig.settle();
     assert!(saved(&rig).configs.is_empty());
 
@@ -121,24 +120,22 @@ fn a_private_server_is_added_masked_and_a_pool_goes_only_after_asking() {
 }
 
 #[test]
-fn a_session_uses_the_pool_that_is_chosen_for_it() {
+fn a_group_uses_the_pool_that_is_chosen_for_it() {
     let mut rig = Rig::new(true);
     pool(&mut rig);
-    let id = rig.save_session("Evening", &[0, 1], None);
-    rig.app().open_page(Page::Sessions);
-    rig.turn();
-    rig.app().select_session(id);
+    rig.save_group("Evening", &[0, 1], None);
+    rig.open_group("Evening");
     rig.settle();
     pick(&mut rig, "Server pool");
     rig.click("Farm");
     pick(&mut rig, "Server joining");
     rig.click("Round-robin");
     rig.settle();
-    let session = rig.saved_sessions()[0].clone();
-    assert_eq!(session.mode, JoinMode::RoundRobin);
-    assert!(session.pool.is_some());
-    assert!(rig.shows("Second"));
+    let config = rig.saved_group("Evening");
+    assert_eq!(config.mode, JoinMode::RoundRobin);
+    assert!(config.pool.is_some());
+    assert!(rig.shows("Pool: Second"));
 
-    rig.click("Start session");
+    rig.click("Launch group");
     rig.scan(|app| app.instances.len() == 2);
 }

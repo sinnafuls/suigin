@@ -1,4 +1,4 @@
-//! The text of a session's hotkey, such as `Ctrl+Alt+1`.
+//! The text of a group's hotkey, such as `Ctrl+Alt+1`.
 
 /// The values of `RegisterHotKey`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

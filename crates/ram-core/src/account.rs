@@ -5,7 +5,7 @@
 //! vault and the engine handle.
 
 use crate::state::{AccountState, SessionCheck};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -123,7 +123,14 @@ pub struct Account {
     pub description: String,
     /// Raw group string, which may start with a numeric sort prefix. See
     /// [`GroupKey`].
+    ///
+    /// The heading it is listed under. It can be in `other_groups` as well.
     pub group: String,
+    pub other_groups: BTreeSet<String>,
+    /// The group it was last launched from. `None` when launched on its own.
+    pub playing_in: Option<String>,
+    /// Where it was last sent, so that it can rejoin after the app restarts.
+    pub last_target: Option<JoinTarget>,
     pub fields: BTreeMap<String, String>,
     pub saved_target: Option<JoinTarget>,
     pub window: Option<WindowRect>,
@@ -159,6 +166,9 @@ impl Default for Account {
             alias: String::new(),
             description: String::new(),
             group: DEFAULT_GROUP.to_owned(),
+            other_groups: BTreeSet::new(),
+            playing_in: None,
+            last_target: None,
             fields: BTreeMap::new(),
             saved_target: None,
             window: None,
@@ -186,6 +196,59 @@ impl Account {
             &self.username
         } else {
             &self.alias
+        }
+    }
+
+    pub fn is_in(&self, group: &str) -> bool {
+        self.group == group || self.other_groups.contains(group)
+    }
+
+    /// Every group it is in, the one it is listed under first.
+    pub fn groups(&self) -> impl Iterator<Item = &str> {
+        let others = self.other_groups.iter().filter(|g| **g != self.group);
+        std::iter::once(self.group.as_str()).chain(others.map(String::as_str))
+    }
+
+    /// The groups whose rules can apply to it now, the first that has a rule
+    /// deciding: only the one it was launched from, or all of them when it was
+    /// launched on its own.
+    pub fn rule_groups(&self) -> impl Iterator<Item = &str> {
+        let from = self.playing_in.as_deref().filter(|g| self.is_in(g));
+        self.groups().filter(move |g| from.is_none_or(|f| f == *g))
+    }
+
+    /// Adds it to `group` without taking it out of another.
+    pub fn join(&mut self, group: &str) {
+        if self.group != group {
+            self.other_groups.insert(group.to_owned());
+        }
+    }
+
+    /// Lists it under `group`, in place of the group it was listed under.
+    pub fn list_under(&mut self, group: String) {
+        self.other_groups.remove(&group);
+        self.group = group;
+    }
+
+    /// Moves it from one group to another and leaves its other groups alone.
+    pub fn move_to(&mut self, from: &str, to: &str) {
+        if self.group == from {
+            self.list_under(to.to_owned());
+        } else {
+            self.other_groups.remove(from);
+            self.join(to);
+        }
+    }
+
+    /// Takes it out of `group`. One that is left in no group goes to
+    /// [`DEFAULT_GROUP`].
+    pub fn leave(&mut self, group: &str) {
+        self.other_groups.remove(group);
+        if self.group == group {
+            self.group = self
+                .other_groups
+                .pop_first()
+                .unwrap_or_else(|| DEFAULT_GROUP.to_owned());
         }
     }
 }

@@ -22,10 +22,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
-use uuid::Uuid;
 use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
 use zeroize::Zeroizing;
 
+use crate::v1::launch_group;
 use crate::view::AccountView;
 
 /// Cookies taken or given by one command.
@@ -250,7 +250,7 @@ struct Script {
 #[serde(deny_unknown_fields)]
 struct Switch {
     group: Option<String>,
-    session: Option<Uuid>,
+    launch: Option<String>,
 }
 
 fn payload<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, Failure> {
@@ -460,16 +460,16 @@ impl RemoteHandler {
             Action::Switch => match payload(command.payload)? {
                 Switch {
                     group: Some(group),
-                    session: None,
+                    launch: None,
                 } => {
                     engine.switch_now(&group).await?;
                     Value::Null
                 }
                 Switch {
                     group: None,
-                    session: Some(session),
-                } => json!({ "queued": engine.start_session(session)? }),
-                _ => return Err("Name a group or a session.".into()),
+                    launch: Some(name),
+                } => json!({ "queued": launch_group(engine, &name)? }),
+                _ => return Err("Give `group` or `launch`.".into()),
             },
             Action::Power(action) => {
                 self.power

@@ -5,6 +5,47 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 
 ## [Unreleased]
 
+Saved sessions are now part of Groups. Old sessions become groups of the same name when the account file opens
+(`Name 2` if a group of that name holds other accounts).
+
+**Warning:** version 1.1.0 can still open the account file, but saving there loses the new group settings and the
+extra groups of accounts.
+
+### Added
+
+- An account can be in several groups.
+- A group can hold a game per account, window positions, a hotkey and the group its replacements come from.
+- Notices are cards in the bottom right corner that stack and open under the pointer. Plain news goes away after five
+  seconds; warnings and errors stay until dismissed.
+- **Config** in Settings: the ordinary settings and those of every group as text, in an editor with colours, find and
+  replace, a minimap and marks on what is wrong. Secrets and settings with a notice are not in it.
+- **Fit to screen** for a group: its windows are sized so that all of them fit, with a choice of rows and monitor.
+- Groups can be made, renamed and deleted, also from the clients running now.
+- `suigin group list` and `suigin group launch <name>`.
+- `GET /v1/groups`, `POST /v1/groups/launch`, and `groups` on every account of the local API.
+
+### Changed
+
+- **Breaking:** the remote `switch_account` payload `{"session": "uuid"}` is now `{"launch": "group name"}`.
+  `{"group": "name"}` still switches a group.
+- The `Group` filter of the old-style API routes finds every member of a group, not only those listed under it.
+
+### Removed
+
+- The Sessions page.
+- **Breaking:** `GET /v1/sessions` (use `GET /v1/groups`) and `POST /v1/sessions/{id}/start` (use
+  `POST /v1/groups/launch` with `{"group": "name"}`).
+- **Breaking:** `suigin session list` (use `suigin group list`) and `suigin session start` (use
+  `suigin group launch`).
+
+### Fixed
+
+- A client whose sign-in Roblox refused for too many sign-ins was taken for one you closed and never rejoined. It is
+  now rejoined, and launches are a minute apart for at least ten minutes. Such a refusal does not use up a rejoin
+  attempt; the wait grows instead, up to 15 minutes. Unverified live.
+- A rejoin that never showed a client was not tried again.
+- Rejoin knows where an account was after Suigin itself restarts.
+
 ## [1.1.0] - 2026-12-29
 
 ### Added

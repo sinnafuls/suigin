@@ -4,13 +4,12 @@ use std::time::Duration;
 
 use ram_core::instance::ProcessKey;
 use ram_core::mock::{MemoryVault, MockApi, MockGuard, MockLauncher, MockProcesses};
-use ram_core::settings::{ApiScope, Session, SessionEntry};
+use ram_core::settings::ApiScope;
 use ram_core::traits::{
     Backup, ImportPreview, LegacyImporter, ProcessSample, Vault, VaultData, VaultKey,
 };
 use ram_core::{AccountId, JoinTarget, PlaceId, PrivateCode, SecretString, VaultError};
 use ram_engine::{ClientParts, Engine, Store};
-use uuid::Uuid;
 
 use super::*;
 
@@ -109,7 +108,7 @@ struct With {
 }
 
 impl World {
-    /// Two accounts, a saved session with both, and `password` on the file.
+    /// Two accounts, a group with both, and `password` on the file.
     async fn new(password: Option<&str>) -> Self {
         let vault = Arc::new(MemoryVault::default());
         let api = Arc::new(mock_api());
@@ -131,32 +130,21 @@ impl World {
             .edit_account(first, |a| a.alias = "Main".into())
             .await
             .unwrap();
-        let entry = |account, target| SessionEntry {
-            account,
-            target,
-            window: None,
-            server: None,
-        };
         let private = JoinTarget::PrivateServer {
             place: PlaceId(5),
             link_code: PrivateCode("FAKE-LINK".into()),
             access_code: None,
         };
+        engine.create_group("Farm").await.unwrap();
         engine
-            .save_session(Session {
-                id: Uuid::new_v4(),
-                name: "Farm".into(),
-                entries: vec![
-                    entry(first, private),
-                    entry(second, JoinTarget::Place { place: PlaceId(5) }),
-                ],
-                hotkey: None,
-                pool: None,
-                mode: Default::default(),
-                rotation: Default::default(),
-            })
+            .set_members("Farm", &[first, second], true)
             .await
             .unwrap();
+        let mut config = engine.grouping().unwrap().config_or_default("Farm");
+        config.places.insert(first, private);
+        let place = JoinTarget::Place { place: PlaceId(5) };
+        config.places.insert(second, place);
+        engine.save_group_config(config).await.unwrap();
         let mut settings = engine.settings().unwrap();
         settings.launch.delay = Duration::ZERO;
         settings.launch.max_delay = Duration::ZERO;
@@ -267,7 +255,7 @@ impl App {
 }
 
 #[tokio::test(start_paused = true)]
-async fn lists_accounts_and_sessions_without_secrets() {
+async fn lists_accounts_and_groups_without_secrets() {
     let world = World::new(None).await;
     let text = world.run(&["list"], With::default()).await;
     assert_eq!(text.code, 0, "{}", text.err);
@@ -279,14 +267,18 @@ async fn lists_accounts_and_sessions_without_secrets() {
     let json = world.run(&["list", "--json"], With::default()).await.json();
     assert_eq!(json["accounts"][1]["username"], "fake_two");
     assert_eq!(json["accounts"][0]["id"], world.first.to_string());
-    let sessions = world
-        .run(&["--json", "session", "list"], With::default())
+    let groups = world
+        .run(&["--json", "group", "list"], With::default())
         .await
         .json();
-    assert_eq!(sessions["sessions"][0]["name"], "Farm");
+    // Both accounts are in the default group and in the one made.
+    let both = serde_json::json!([world.first, world.second]);
     assert_eq!(
-        sessions["sessions"][0]["entries"][0]["target"]["kind"],
-        "private_server"
+        groups["groups"],
+        serde_json::json!([
+            { "name": "Default", "accounts": both },
+            { "name": "Farm", "accounts": both },
+        ])
     );
 }
 
@@ -383,11 +375,11 @@ async fn a_failed_launch_is_reported_with_exit_code_one() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_session_stays_open_until_its_clients_close_or_ctrl_c() {
+async fn a_group_stays_open_until_its_clients_close_or_ctrl_c() {
     let world = World::new(None).await;
     // The mock processes are never listed, so the first scan finds them gone.
     let closed = world
-        .run(&["session", "start", "farm"], With::default())
+        .run(&["group", "launch", "farm"], With::default())
         .await;
     assert_eq!(closed.code, 0, "{}", closed.err);
     assert!(closed.err.contains("Staying open"), "{}", closed.err);
@@ -397,7 +389,7 @@ async fn a_session_stays_open_until_its_clients_close_or_ctrl_c() {
         interrupt: Some(Duration::ZERO),
         ..With::default()
     };
-    let interrupted = world.run(&["session", "start", "Farm"], with).await;
+    let interrupted = world.run(&["group", "launch", "Farm"], with).await;
     assert_eq!(interrupted.code, 1, "{}", interrupted.err);
 
     // Clients that stay open hold the command until Ctrl+C.
@@ -417,15 +409,16 @@ async fn a_session_stays_open_until_its_clients_close_or_ctrl_c() {
         ..With::default()
     };
     let started = tokio::time::Instant::now();
-    let held = world.run(&["session", "start", "Farm"], with).await;
+    let held = world.run(&["group", "launch", "Farm"], with).await;
     assert_eq!(held.code, 0, "{}", held.err);
     assert!(started.elapsed() >= Duration::from_secs(600));
     assert!(world.processes.closed.lock().unwrap().is_empty());
 
     let missing = world
-        .run(&["session", "start", "none"], With::default())
+        .run(&["group", "launch", "none"], With::default())
         .await;
     assert_eq!(missing.code, 3);
+    assert!(missing.err.contains("no group called"), "{}", missing.err);
 }
 
 #[tokio::test(start_paused = true)]
@@ -462,7 +455,7 @@ async fn usage_errors_exit_two_and_never_repeat_a_secret() {
     }
     let help = world.run(&["--help"], With::default()).await;
     assert_eq!(help.code, 0);
-    assert!(help.out.contains("session"));
+    assert!(help.out.contains("group"));
 }
 
 #[tokio::test]
@@ -479,9 +472,20 @@ async fn goes_through_the_app_while_it_holds_the_vault() {
     let list = world.run(&["list", "--json"], app.with()).await;
     assert_eq!(list.code, 0, "{}", list.err);
     assert_eq!(list.json()["accounts"][0]["alias"], "Main");
-    let sessions = world.run(&["session", "list"], app.with()).await;
-    assert_eq!(sessions.out, "Farm\t2 account(s)\n");
+    let groups = world.run(&["group", "list"], app.with()).await;
+    assert_eq!(groups.out, "Default\t2 account(s)\nFarm\t2 account(s)\n");
 
+    let group = world
+        .run(&["group", "launch", "farm", "--json"], app.with())
+        .await;
+    assert_eq!(group.code, 0, "{}", group.err);
+    assert!(group.err.is_empty(), "the app holds the lock, not us");
+    assert_eq!(group.json()["group"], "Farm");
+    assert_eq!(group.json()["queued"], 2);
+    assert_eq!(group.json()["launches"][1]["status"], "queued");
+    // Asked again, with the accounts on their way or running.
+    let again = world.run(&["group", "launch", "Farm"], app.with()).await;
+    assert_eq!(again.code, 0, "{}", again.err);
     let launch = world
         .run(&["launch", "Main", "--place", "9", "--json"], app.with())
         .await;
@@ -491,9 +495,8 @@ async fn goes_through_the_app_while_it_holds_the_vault() {
         .run(&["launch", "2", "--follow", "fake_one"], app.with())
         .await;
     assert_eq!(follow.code, 0, "{}", follow.err);
-    let session = world.run(&["session", "start", "farm"], app.with()).await;
-    assert_eq!(session.code, 0, "{}", session.err);
-    assert!(session.err.is_empty(), "the app holds the lock, not us");
+    let unknown = world.run(&["group", "launch", "none"], app.with()).await;
+    assert_eq!(unknown.code, 3, "{}", unknown.err);
 }
 
 #[tokio::test]
@@ -529,16 +532,84 @@ async fn says_how_to_turn_the_api_on() {
 }
 
 #[test]
-fn a_session_name_that_fits_two_is_ambiguous() {
-    let session = |name: &str| SessionView {
-        id: Uuid::new_v4(),
+fn a_group_name_that_fits_two_is_ambiguous() {
+    let group = |name: &str| GroupView {
         name: name.into(),
-        entries: Vec::new(),
+        accounts: Vec::new(),
     };
-    let sessions = [session("a"), session("A")];
-    let failure = names::session(&sessions, "a").unwrap_err();
+    let groups = [group("a"), group("A")];
+    let failure = names::group(&groups, "a").unwrap_err();
     assert_eq!(failure.exit, Exit::Usage);
     assert!(failure.message.contains("a (0 accounts); A (0 accounts)"));
+}
+
+/// Changes the file between two runs, as the app would have.
+async fn change(world: &World, what: impl AsyncFnOnce(&Arc<Engine>)) {
+    let engine = build(
+        world.vault.clone(),
+        world.api.clone(),
+        world.launcher.clone(),
+        world.processes.clone(),
+        world.folder.path(),
+    );
+    engine.unlock(VaultKey::WindowsUser).await.unwrap();
+    what(&engine).await;
+    engine.flush().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_group_with_nothing_to_start_says_why() {
+    let world = World::new(None).await;
+    change(&world, async |engine| {
+        engine.create_group("Empty").await.unwrap();
+    })
+    .await;
+    let empty = world
+        .run(&["group", "launch", "empty", "--json"], With::default())
+        .await;
+    assert_eq!(empty.code, 3, "{}", empty.err);
+    assert!(empty.err.contains("empty_group"), "{}", empty.err);
+
+    change(&world, async |engine| {
+        let both = [world.first, world.second];
+        engine.set_done(&both, true).await.unwrap();
+    })
+    .await;
+    let finished = world
+        .run(&["group", "launch", "Farm", "--json"], With::default())
+        .await;
+    assert_eq!(finished.code, 1, "{}", finished.err);
+    assert!(
+        finished.err.contains("nothing_to_start"),
+        "{}",
+        finished.err
+    );
+    assert!(world.launched().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_account_in_two_groups_is_launched_from_either() {
+    let world = World::new(None).await;
+    change(&world, async |engine| {
+        engine.create_group("Solo").await.unwrap();
+        engine
+            .set_members("Solo", &[world.second], true)
+            .await
+            .unwrap();
+        let mut config = engine.grouping().unwrap().config_or_default("Solo");
+        let target = JoinTarget::Place { place: PlaceId(77) };
+        config.places.insert(world.second, target);
+        engine.save_group_config(config).await.unwrap();
+    })
+    .await;
+    let ran = world
+        .run(&["group", "launch", "solo"], With::default())
+        .await;
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.out, "fake_two: started\n");
+    // Its game in the other group is not the one used.
+    let target = JoinTarget::Place { place: PlaceId(77) };
+    assert_eq!(world.launched(), [(world.second, target)]);
 }
 
 mod done;

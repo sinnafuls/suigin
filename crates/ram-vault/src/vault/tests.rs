@@ -3,7 +3,7 @@ use std::process::{Command, Stdio};
 use std::time::Instant;
 
 use proptest::prelude::*;
-use ram_core::settings::{FavouriteGame, RecentGame, Session, SessionEntry};
+use ram_core::settings::{FavouriteGame, RecentGame};
 use ram_core::{Account, AccountRecord, JoinTarget, PlaceId, PrivateCode};
 use sha2::Digest;
 
@@ -44,20 +44,6 @@ fn sample(tag: &str) -> VaultData {
         ..Account::default()
     };
     let mut data = VaultData {
-        sessions: vec![Session {
-            id: uuid::Uuid::new_v4(),
-            name: "evening".into(),
-            entries: vec![SessionEntry {
-                account: account.id,
-                target: target.clone(),
-                window: None,
-                server: None,
-            }],
-            hotkey: None,
-            pool: None,
-            mode: Default::default(),
-            rotation: Default::default(),
-        }],
         favourites: vec![FavouriteGame {
             name: "fav".into(),
             target,

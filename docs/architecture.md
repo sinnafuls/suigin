@@ -92,7 +92,9 @@ Constructors the engine and front ends rely on. Errors are the `ram-core` types.
   which the app hands the engine with `Engine::tune_with`. The engine applies
   them after each scan. Title rules judge the title without Suigin's addition.
 - A fixed window size is applied once to a client this run started. A saved
-  position wins over it; "Arrange windows" moves every window.
+  position wins over it; "Arrange windows" moves every window. A group with
+  "Fit to screen" wins over both: its windows are moved when their place
+  changes, never because the user moved one.
 - The error report holds only fields known to be safe: of a log entry its time,
   level, place in the code and, if listed in `report.rs`, its sentence. A new
   warning appears by place alone until its sentence is listed.
@@ -157,28 +159,36 @@ Constructors the engine and front ends rely on. Errors are the `ram-core` types.
   `ListOwner::Global`. A list file (`ram_core::place_file`) only ever adds to a
   list and never holds private server codes.
 
-## Server pools and rotation
+## Groups, server pools and rotation
 
-- Pools and group settings are in the vault (`ram_core::groups`), keyed by the raw
-  group string; a session holds its own pool, joining mode and rotation. Private
-  server codes stay inside `JoinTarget`, whose `Debug` hides them, and no API
-  reply or event carries a pool. Share links are resolved at launch like any other.
-- A pooled server wins over the account's saved game, which wins over the group's
-  default place. In a session it wins over the entry's game. Round-robin counts
-  the accounts that could be started, running ones included.
-- Only the done mark rotates (`ram-engine/src/clients/rotation.rs`); no state set
-  by Roblox does, and a client that shows a kick or ban is left where it is. A
-  started session with rotation on comes before the group. The group's timed
-  switch, when on, picks the next account itself.
-- The next account is the next in list order that is signed in, not running or
-  queued and in the source group. It gets the finished one's target and window,
-  except for a server assigned to it. It waits while the queue is paused, and
-  without multi-instance while another client is open.
-- Pending marks and which sessions were started are kept in memory only: after a
-  restart nothing is replaced until an account is marked again, and a session
-  counts from its next start.
-- Automatic removal waits until the replacement is queued. Restoring, recovering
-  and importing turn rotation off; unlocking does not.
+- An account is listed under one group (`Account::group`) and can be in more (`other_groups`). Pools and group
+  settings are in the vault (`ram_core::groups`), keyed by the raw group string. Private server codes stay inside
+  `JoinTarget`, whose `Debug` hides them, and no API reply or event carries a pool or a group's games. Share links
+  are resolved at launch like any other.
+- A group launch sends an account to its server of the group's pool, else its game in that group, else its saved
+  game, else the group's default place. Round-robin counts the accounts that could be started, running ones included.
+- Rejoin and rotation follow the group the account was launched from (`Account::playing_in`). Launched on its own,
+  they follow the first of its groups that has that rule on, the listed group first (`Account::rule_groups`).
+- Sessions of 1.1.0 and older become groups when the vault is read (`ram-vault/src/sessions.rs`): a group of the
+  same name, or `Name 2` when that group holds other accounts. The file still carries an empty `sessions` list,
+  which 1.1.0 needs to open it. 1.1.0 drops what it does not know, so saving there loses the newer group settings.
+- Only the done mark rotates (`ram-engine/src/clients/rotation.rs`); no state set by Roblox does, and a client that
+  shows a kick or ban is left where it is. The group's timed switch, when on, picks the next account itself.
+- The next account is the next in list order that is signed in, not running or queued and in the source group. It
+  joins the group and gets the finished one's target and window, except for a server assigned to it. It waits while
+  the queue is paused, and without multi-instance while another client is open.
+- Pending marks are kept in memory only: after a restart nothing is replaced until an account is marked again.
+- Automatic removal waits until the replacement is queued. Restoring, recovering and importing turn rotation off;
+  unlocking does not.
+
+## Rejoin
+
+- Each account saves where it was last sent, so it can be rejoined after Suigin restarts.
+- Roblox can refuse a client's sign-in because too many accounts started (HTTP 429). That client quits with the same
+  line as one the user closed, so the sign-in failure in its log is what counts it as a failure and rejoins it. The
+  launch queue then keeps launches a minute apart for at least ten minutes, and for as long as launches wait.
+- A refused sign-in does not use up an attempt. Each one in a row doubles the wait instead, up to 15 minutes.
+- A launch through the `roblox-player:` handler that shows no client within five minutes counts as failed.
 
 ## Launch challenges
 

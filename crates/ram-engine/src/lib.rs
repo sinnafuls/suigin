@@ -34,7 +34,7 @@ use std::sync::{Arc, OnceLock, Weak};
 use ram_core::clock::{Clock, SystemClock};
 use ram_core::quick_login::{DeviceInfo, LoginOffer, OfferStatus, PendingApproval, QuickLoginCode};
 use ram_core::roblox::{NewLogin, User};
-use ram_core::settings::{FavouriteGame, RecentGame, RemoteScope, Session, Settings};
+use ram_core::settings::{FavouriteGame, RecentGame, RemoteScope, Settings};
 use ram_core::traits::{Backup, ImportPreview, LegacyImporter, RobloxApi, VaultData, VaultKey};
 use ram_core::{
     Account, AccountId, AccountRecord, AccountState, ApiError, Event, Explain, Proof, RedactedBody,
@@ -395,7 +395,7 @@ impl Engine {
             // A schedule never starts by itself on accounts that just arrived,
             // and none of them is removed by itself.
             data.schedules.switch_off();
-            stop_rotation(data);
+            data.grouping.switch_off();
             data.settings.general.remove_finished = false;
             summary
         })
@@ -415,13 +415,7 @@ impl Engine {
         id: AccountId,
         edit: impl FnOnce(&mut Account),
     ) -> Result<(), EngineError> {
-        self.change(|data| {
-            let record = find_mut(data, id).ok_or(EngineError::NoSuchAccount)?;
-            edit(&mut record.account);
-            record.account.id = id;
-            Ok(())
-        })
-        .await?
+        self.change(|data| groups::edit(data, id, edit)).await?
     }
 
     /// Edits several accounts with one save. Missing ones are skipped.
@@ -432,22 +426,19 @@ impl Engine {
     ) -> Result<(), EngineError> {
         self.change(|data| {
             for &id in ids {
-                if let Some(record) = find_mut(data, id) {
-                    edit(&mut record.account);
-                    record.account.id = id;
+                match groups::edit(data, id, &mut edit) {
+                    Ok(()) | Err(EngineError::NoSuchAccount) => {}
+                    Err(error) => return Err(error),
                 }
             }
+            Ok(())
         })
-        .await
+        .await?
     }
 
-    /// Also takes the accounts out of saved sessions.
     pub async fn remove_accounts(&self, ids: &[AccountId]) -> Result<(), EngineError> {
         self.change(|data| {
             data.accounts.retain(|r| !ids.contains(&r.account.id));
-            for session in &mut data.sessions {
-                session.entries.retain(|e| !ids.contains(&e.account));
-            }
             data.schedules.forget(ids);
             data.grouping.forget(ids);
         })
@@ -467,8 +458,9 @@ impl Engine {
     ) -> Result<(), EngineError> {
         self.change(|data| {
             for (id, group) in groups {
-                if let Some(record) = find_mut(data, id) {
-                    record.account.group = group;
+                match groups::edit(data, id, |account| account.list_under(group)) {
+                    Ok(()) | Err(EngineError::NoSuchAccount) => {}
+                    Err(error) => return Err(error),
                 }
             }
             data.accounts.sort_by_key(|record| {
@@ -477,8 +469,9 @@ impl Engine {
                     .position(|id| *id == record.account.id)
                     .unwrap_or(usize::MAX)
             });
+            Ok(())
         })
-        .await
+        .await?
     }
 
     /// Checks the cookie with Roblox, then adds the account, or renews the
@@ -733,26 +726,6 @@ impl Engine {
         saved
     }
 
-    pub fn sessions(&self) -> Result<Vec<Session>, EngineError> {
-        self.store.read(|data| data.sessions.clone())
-    }
-
-    /// Adds the session, or replaces the one with the same ID.
-    pub async fn save_session(&self, session: Session) -> Result<(), EngineError> {
-        self.change(
-            |data| match data.sessions.iter_mut().find(|s| s.id == session.id) {
-                Some(existing) => *existing = session,
-                None => data.sessions.push(session),
-            },
-        )
-        .await
-    }
-
-    pub async fn remove_session(&self, id: Uuid) -> Result<(), EngineError> {
-        self.change(|data| data.sessions.retain(|s| s.id != id))
-            .await
-    }
-
     /// The bearer token of the local API. `None` until one is made.
     pub fn api_token(&self) -> Result<Option<SecretString>, EngineError> {
         self.store.read(|data| data.secrets.api_token.clone())
@@ -803,15 +776,8 @@ impl Engine {
 /// Nothing in an older file starts, or needs its notice accepted, by itself.
 fn make_quiet(data: &mut VaultData) {
     data.schedules.switch_off();
-    stop_rotation(data);
-    data.settings.leave_risky_off();
-}
-
-fn stop_rotation(data: &mut VaultData) {
     data.grouping.switch_off();
-    for session in &mut data.sessions {
-        session.rotation.enabled = false;
-    }
+    data.settings.leave_risky_off();
 }
 
 /// Runs until the engine is dropped.

@@ -7,8 +7,8 @@ pub enum EngineError {
     Locked,
     #[error("that account no longer exists")]
     NoSuchAccount,
-    #[error("that session no longer exists")]
-    NoSuchSession,
+    #[error("that group no longer exists")]
+    NoSuchGroup,
     /// The cookie works, but for someone else.
     #[error("the sign-in belongs to a different Roblox user")]
     WrongUser,
@@ -36,7 +36,7 @@ impl Explain for EngineError {
                 "Unlock the account file first.",
             ),
             Self::NoSuchAccount => ("That account no longer exists.", "Refresh the list."),
-            Self::NoSuchSession => ("That session no longer exists.", "Refresh the list."),
+            Self::NoSuchGroup => ("That group no longer exists.", "Refresh the list."),
             Self::WrongUser => (
                 "That sign-in belongs to a different Roblox user.",
                 "Sign in with the account you selected.",

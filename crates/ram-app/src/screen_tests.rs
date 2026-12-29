@@ -1,4 +1,4 @@
-//! The Running and Sessions pages, on fake clients.
+//! The Running and Groups pages, on fake clients.
 
 use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
@@ -10,9 +10,9 @@ use eframe::egui::{self, Key, Modifiers};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use ram_core::account::JoinTarget;
+use ram_core::groups::GroupConfig;
 use ram_core::instance::{ProcessKey, RelaunchPolicy, WindowRect};
 use ram_core::mock::{MemoryVault, MockApi, MockGuard, MockProcesses};
-use ram_core::settings::{Session, SessionEntry};
 use ram_core::traits::{
     ClientLauncher, ImportPreview, LaunchRequest, LegacyImporter, ProcessSample, Vault, VaultData,
     VaultKey,
@@ -25,8 +25,9 @@ use tokio::runtime::Runtime;
 use uuid::Uuid;
 
 use crate::app::{App, Page, Phase, Platform};
+use crate::dialog::Dialog;
 use crate::theme;
-use crate::view::{Layout, hotkey_text, place_words};
+use crate::view::{GroupDialog, Layout, hotkey_text, place_words};
 
 struct NoImporter;
 
@@ -265,36 +266,74 @@ impl Rig {
         self.settle();
     }
 
-    fn saved_sessions(&self) -> Vec<Session> {
-        self.vault.open(&VaultKey::WindowsUser).unwrap().sessions
+    fn data(&self) -> VaultData {
+        self.vault.open(&VaultKey::WindowsUser).unwrap()
     }
 
-    fn save_session(&mut self, name: &str, accounts: &[usize], hotkey: Option<&str>) -> Uuid {
-        let session = Session {
-            id: Uuid::new_v4(),
-            name: name.to_owned(),
-            entries: accounts
-                .iter()
-                .map(|&at| SessionEntry {
-                    account: self.id(at),
-                    target: JoinTarget::Place {
-                        place: PlaceId(1234),
-                    },
-                    window: None,
-                    server: None,
-                })
-                .collect(),
-            hotkey: hotkey.map(str::to_owned),
-            pool: None,
-            mode: Default::default(),
-            rotation: Default::default(),
+    fn saved_group(&self, group: &str) -> GroupConfig {
+        self.data().grouping.config_or_default(group)
+    }
+
+    /// The accounts saved as members of a group.
+    fn saved_members(&self, group: &str) -> Vec<AccountId> {
+        let data = self.data();
+        let members = data.accounts.iter().filter(|r| r.account.is_in(group));
+        members.map(|r| r.account.id).collect()
+    }
+
+    /// A group of these accounts, each with a game of its own.
+    fn save_group(&mut self, name: &str, accounts: &[usize], hotkey: Option<&str>) {
+        let ids: Vec<AccountId> = accounts.iter().map(|&at| self.id(at)).collect();
+        let target = JoinTarget::Place {
+            place: PlaceId(1234),
         };
-        let id = session.id;
-        self.runtime
-            .block_on(self.engine.save_session(session))
-            .unwrap();
-        self.wait(|app| app.sessions.list.iter().any(|s| s.id == id));
-        id
+        let config = GroupConfig {
+            group: name.to_owned(),
+            places: ids.iter().map(|&id| (id, target.clone())).collect(),
+            hotkey: hotkey.map(str::to_owned),
+            ..GroupConfig::default()
+        };
+        self.runtime.block_on(async {
+            self.engine.create_group(name).await.unwrap();
+            self.engine.set_members(name, &ids, true).await.unwrap();
+            self.engine.save_group_config(config).await.unwrap();
+        });
+        self.wait(|app| {
+            let saved = app.groups.data.config(name);
+            saved.is_some_and(|c| c.places.len() == ids.len())
+                && app.members_of(name).len() == ids.len()
+        });
+    }
+
+    /// The page of a group, in a window tall enough to reach all of it.
+    fn open_group(&mut self, group: &str) {
+        self.harness.set_size(egui::vec2(1180.0, 2000.0));
+        self.app().open_page(Page::Groups);
+        self.app().select_group(group.to_owned());
+        self.turn();
+        self.turn();
+    }
+
+    /// The last control of that name, such as the one in a dialog.
+    fn click_last(&mut self, label: &str) {
+        self.harness
+            .query_all_by_label(label)
+            .last()
+            .unwrap()
+            .click();
+        self.harness.step();
+        self.harness.step();
+    }
+
+    /// Types into the dialog that names a group, and saves it.
+    fn name_dialog(&mut self, text: &str) {
+        let Some(Dialog::Groups(GroupDialog::Name { name, .. })) = &mut self.app().dialog else {
+            panic!("no dialog");
+        };
+        text.clone_into(name);
+        self.turn();
+        self.click("Save");
+        self.settle();
     }
 }
 
@@ -394,91 +433,86 @@ fn the_queue_shows_failures_retries_them_and_cancels() {
 }
 
 #[test]
-fn a_session_is_made_named_given_accounts_and_deleted_after_asking() {
+fn a_group_is_made_named_given_accounts_and_deleted_after_asking() {
     let mut rig = Rig::new(true);
-    rig.app().open_page(Page::Sessions);
-    rig.turn();
-    rig.click("Create a session");
-    rig.settle();
-    assert_eq!(rig.saved_sessions()[0].name, "Session 1");
+    rig.open_group("Default");
+    rig.click("New group");
+    rig.name_dialog("Group 1");
+    assert!(rig.data().grouping.config("Group 1").is_some());
 
-    rig.app().sessions.draft.as_mut().unwrap().name = "  Evening  ".to_owned();
+    rig.click("Rename");
+    rig.name_dialog("  Evening  ");
+    assert!(rig.data().grouping.config("Evening").is_some());
+    assert!(rig.data().grouping.config("Group 1").is_none());
+    assert_eq!(rig.app().groups.group.as_deref(), Some("Evening"));
+    // An empty name cannot be saved.
+    rig.click("Rename");
+    rig.name_dialog("");
+    rig.press(Modifiers::NONE, Key::Escape);
     rig.settle();
-    assert_eq!(rig.saved_sessions()[0].name, "Evening");
-    rig.app().sessions.draft.as_mut().unwrap().name = String::new();
-    rig.settle();
-    assert_eq!(rig.saved_sessions()[0].name, "Evening");
+    assert!(rig.data().grouping.config("Evening").is_some());
 
     rig.click("Add accounts");
     rig.click("zz_two");
     rig.click("Add 1 selected");
     rig.settle();
-    let saved = rig.saved_sessions();
-    assert_eq!(saved[0].entries.len(), 1);
-    assert_eq!(saved[0].entries[0].account, rig.id(1));
+    assert_eq!(rig.saved_members("Evening"), [rig.id(1)]);
 
     rig.click("Delete");
     assert!(rig.shows("Delete Evening?"));
+    assert!(rig.shows("The accounts are kept."));
     rig.press(Modifiers::NONE, Key::Escape);
     rig.settle();
-    assert_eq!(rig.saved_sessions().len(), 1);
+    assert!(rig.data().grouping.config("Evening").is_some());
     rig.click("Delete");
-    rig.harness
-        .query_all_by_label("Delete")
-        .last()
-        .unwrap()
-        .click();
-    rig.harness.step();
+    rig.click_last("Delete");
     rig.settle();
-    assert!(rig.saved_sessions().is_empty());
+    assert!(rig.data().grouping.config("Evening").is_none());
+    assert_eq!(rig.data().accounts.len(), 3);
     assert!(rig.app().dialog.is_none());
-    assert!(rig.shows("There are no sessions yet."));
+    assert!(!rig.shows("Evening"));
 }
 
 #[test]
 fn the_hotkey_field_records_keys_and_refuses_a_duplicate() {
     let mut rig = Rig::new(true);
-    rig.save_session("First", &[0], Some("Ctrl+Alt+1"));
-    let second = rig.save_session("Second", &[1], None);
-    rig.app().open_page(Page::Sessions);
-    rig.app().select_session(second);
-    rig.turn();
+    rig.save_group("First", &[0], Some("Ctrl+Alt+1"));
+    rig.save_group("Second", &[1], None);
+    rig.open_group("Second");
     let field = "Hotkey: None. Press to record a new one";
     let held = Modifiers::CTRL | Modifiers::COMMAND | Modifiers::ALT;
 
     rig.click(field);
-    assert!(rig.app().sessions.recording);
+    assert!(rig.app().groups.recording);
     rig.press(held, Key::Num1);
     rig.settle();
-    assert!(rig.shows("Ctrl+Alt+1 already starts First."));
-    assert_eq!(rig.app().sessions.draft.as_ref().unwrap().hotkey, None);
+    assert!(rig.shows("Ctrl+Alt+1 already launches First."));
+    assert_eq!(rig.saved_group("Second").hotkey, None);
 
     rig.click(field);
     // Ctrl+2 would otherwise switch pages.
     rig.press(Modifiers::CTRL | Modifiers::COMMAND, Key::Num2);
     rig.settle();
-    assert_eq!(rig.app().page, Page::Sessions);
-    assert_eq!(rig.saved_sessions()[1].hotkey.as_deref(), Some("Ctrl+2"));
+    assert_eq!(rig.app().page, Page::Groups);
+    assert_eq!(rig.saved_group("Second").hotkey.as_deref(), Some("Ctrl+2"));
 
     rig.click("Hotkey: Ctrl 2. Press to record a new one");
     rig.press(Modifiers::NONE, Key::Delete);
     rig.settle();
-    assert_eq!(rig.saved_sessions()[1].hotkey, None);
+    assert_eq!(rig.saved_group("Second").hotkey, None);
 }
 
 #[test]
-fn starting_a_session_shows_each_account_and_what_failed() {
+fn launching_a_group_shows_each_account_and_what_failed() {
     let mut rig = Rig::new(true);
-    let id = rig.save_session("Farm", &[0, 1], None);
+    rig.save_group("Farm", &[0, 1], None);
     rig.launcher
         .failures
         .lock()
         .unwrap()
         .push_back(LaunchError::ClientNotFound);
-    rig.app().open_page(Page::Sessions);
-    rig.app().select_session(id);
-    rig.turn();
-    rig.click("Start Farm");
+    rig.open_group("Farm");
+    rig.click("Launch Farm");
     rig.settle();
     rig.scan(|app| app.running.len() == 1);
     assert!(rig.shows("Started 1 of 2, 1 failed"));
@@ -488,13 +522,11 @@ fn starting_a_session_shows_each_account_and_what_failed() {
 }
 
 #[test]
-fn starting_without_multi_instance_points_to_the_setting() {
+fn launching_without_multi_instance_points_to_the_setting() {
     let mut rig = Rig::new(false);
-    let id = rig.save_session("Both", &[0, 1], None);
-    rig.app().open_page(Page::Sessions);
-    rig.app().select_session(id);
-    rig.turn();
-    rig.click("Start session");
+    rig.save_group("Both", &[0, 1], None);
+    rig.open_group("Both");
+    rig.click("Launch group");
     rig.settle();
     assert!(rig.shows("Only one client can run at a time"));
     assert!(rig.shows("Open settings"));
@@ -504,24 +536,72 @@ fn starting_without_multi_instance_points_to_the_setting() {
 #[test]
 fn saved_and_grid_positions_appear_in_the_preview() {
     let mut rig = Rig::new(true);
-    let id = rig.save_session("Tiles", &[0, 1], None);
-    rig.app().open_page(Page::Sessions);
-    rig.app().select_session(id);
+    rig.save_group("Tiles", &[0, 1], None);
+    rig.open_group("Tiles");
     rig.wait(|app| !app.monitors.is_empty());
     assert!(rig.shows("2 without a saved position"));
-    rig.app().sessions.layout = Layout::Grid;
+    rig.app().groups.layout = Layout::Grid;
     rig.turn();
     assert!(rig.shows("Window of zz_one"));
     assert!(rig.shows("moves the windows of all running clients"));
-    rig.click("Save to this session");
+    rig.click("Save to this group");
     rig.settle();
-    let windows: Vec<_> = rig.saved_sessions()[0]
-        .entries
+    let windows = rig.saved_group("Tiles").windows;
+    assert_eq!(windows[&rig.id(0)].x, 0);
+    assert_eq!(windows[&rig.id(1)].x, 960);
+}
+
+#[test]
+fn notices_stack_and_open_under_the_pointer() {
+    let mut rig = Rig::new(true);
+    rig.app().warn("First thing", "Do this.");
+    rig.app().warn("Second thing", "");
+    rig.app().warn("Third thing", "");
+    rig.turn();
+    rig.turn();
+    assert!(rig.shows("Third thing") && rig.shows("2 more"));
+    assert!(!rig.shows("First thing"));
+    let at = rig.harness.get_by_label("Third thing").rect().center();
+    rig.harness.hover_at(at);
+    rig.turn();
+    rig.turn();
+    assert!(rig.shows("First thing") && rig.shows("Second thing"));
+    let screen = rig.harness.ctx.content_rect();
+    let first = rig.harness.get_by_label("First thing").rect();
+    assert!(first.left() > screen.center().x && first.bottom() < at.y);
+    // The oldest is at the top.
+    let close = rig.harness.get_all_by_label("Dismiss").next().unwrap();
+    close.click();
+    rig.turn();
+    rig.turn();
+    let left: Vec<_> = rig
+        .app()
+        .notices
         .iter()
-        .map(|e| e.window.unwrap())
+        .map(|n| n.text.message.clone())
         .collect();
-    assert_eq!(windows[0].x, 0);
-    assert_eq!(windows[1].x, 960);
+    assert_eq!(left, ["Second thing", "Third thing"]);
+}
+
+#[test]
+fn fit_to_screen_is_saved_with_the_group_and_replaces_the_presets() {
+    let mut rig = Rig::new(true);
+    rig.save_group("Tiles", &[0, 1], None);
+    rig.open_group("Tiles");
+    rig.wait(|app| !app.monitors.is_empty());
+    assert!(rig.shows("Saved positions") && !rig.shows("Rows per screen"));
+    // The row's text has the same name.
+    let switch = egui::accesskit::Role::CheckBox;
+    let harness = &mut rig.harness;
+    harness
+        .get_by_role_and_label(switch, "Fit to screen")
+        .click();
+    harness.step();
+    rig.settle();
+    assert_eq!(rig.saved_group("Tiles").fit, Some(Default::default()));
+    rig.turn();
+    assert!(rig.shows("Rows per screen") && rig.shows("Window of zz_one"));
+    assert!(!rig.shows("Saved positions"));
 }
 
 #[test]
@@ -570,5 +650,7 @@ fn positions_are_put_in_words() {
     assert_eq!(place_words(area(1920), &monitors), "2, full");
 }
 
+mod config;
 mod groups;
 mod lag;
+mod members;

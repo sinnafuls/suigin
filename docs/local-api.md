@@ -32,7 +32,7 @@ need, and make a token. The port is 7963 unless you change it.
 | 400 | `invalid_request` |
 | 401 | `unauthorized` |
 | 403 | `missing_scope`, `bad_host`, `browser_refused`, `api_off` |
-| 404 | `not_found`, `no_such_account`, `no_such_session`, `client_gone` |
+| 404 | `not_found`, `no_such_account`, `no_such_group`, `client_gone` |
 | 405 | `method_not_allowed` |
 | 408 | `timed_out` |
 | 409 | `session_expired`, `moderated`, `pin_locked`, `challenge_required`, `wrong_user`, `unsupported`, `needs_multi_instance`, `experience_ban` |
@@ -42,7 +42,7 @@ need, and make a token. The port is 7963 unless you change it.
 
 ## Routes
 
-`{id}` is an account ID and `{session}` a session ID, both UUIDs.
+`{id}` is an account ID, a UUID.
 
 | Method and path | Permission | Body | Reply |
 |---|---|---|---|
@@ -57,8 +57,8 @@ need, and make a token. The port is 7963 unless you change it.
 | `GET /v1/status` | `read_accounts` | | `Status` |
 | `GET /v1/clients` | `read_accounts` | | `{"clients": [Client]}` |
 | `POST /v1/clients/close` | `launch` | `{"pid", "started"}` from the client's `process` | `{}` |
-| `GET /v1/sessions` | `read_accounts` | | `{"sessions": [{"id", "name", "entries": [{"account", "target"}]}]}` |
-| `POST /v1/sessions/{session}/start` | `launch` | | `{"queued"}` |
+| `GET /v1/groups` | `read_accounts` | | `{"groups": [{"name", "accounts": [account ID]}]}` |
+| `POST /v1/groups/launch` | `launch` | `{"group": "name"}` | `{"queued"}` |
 | `GET /v1/accounts/{id}/blocked` | `account_actions` | | `{"users": [{"id", "name", "display_name"}]}` |
 | `POST /v1/accounts/{id}/block` | `account_actions` | `{"user_id"}` | `{}` |
 | `POST /v1/accounts/{id}/unblock` | `account_actions` | `{"user_id"}` | `{}` |
@@ -73,8 +73,8 @@ account succeeds and changes nothing.
 
 A mark can make Suigin close a client, start the next account or remove the
 account. So both `done` routes also need `launch` while the timed switch of the
-account's group is on, removing finished accounts by itself is on, or replacing
-finished accounts is on for its group or for a saved session that holds it.
+any of the account's groups is on, removing finished accounts by itself is on,
+or replacing finished accounts is on for any of its groups.
 Without it the answer is 403 `missing_scope` and nothing changes, for
 `"done": false` too.
 
@@ -110,15 +110,19 @@ request({
 executors. This has not been tried with one.
 
 An account known to be signed out or restricted is not launched: alone it gets
-409 `session_expired` or `moderated`, and among several (a saved session) only it
-is left out.
+409 `session_expired` or `moderated`, and among several (a group) only it is left
+out.
 
-A `queued` of 0 means the account was already waiting. Starting several accounts
-at once needs multi-instance. A client can be closed once it shows in
+A `queued` of 0 means the account was already waiting; for a group, that none of
+its accounts is left to start. Group names are matched exactly as listed, and go
+in the body because they can hold any character. The group list holds no games or
+servers. Starting several accounts at once needs multi-instance. A client can be closed once it shows in
 `/v1/clients`.
 
 `Account` is `{"id", "user_id", "username", "display_name", "alias",
-"description", "group", "fields", "saved_target", "last_used"}`. A target is
+"description", "group", "groups", "fields", "saved_target", "last_used"}`.
+`group` is the one the account is listed under and `groups` holds all of them,
+that one first. Changing `group` with `PATCH` leaves its other groups. A target is
 `{"kind": "place" | "server" | "private_server" | "follow_user", ...}`; private
 server codes are never included. Cookies appear only on the cookie route.
 

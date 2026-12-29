@@ -7,7 +7,7 @@ mod api;
 mod autostart;
 mod completion;
 pub(crate) mod hardware;
-mod hotkeys;
+pub(crate) mod hotkeys;
 pub(crate) mod instance;
 mod notify;
 pub(crate) mod region;
@@ -21,6 +21,8 @@ mod system_tests;
 #[cfg(test)]
 mod tests;
 
+use crate::account_list::all_group_names;
+use ram_core::account::GroupKey;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -33,13 +35,12 @@ use ram_engine::Notifier;
 use ram_update::Installed;
 use time::OffsetDateTime;
 use tokio::task::JoinHandle;
-use uuid::Uuid;
 
 pub(crate) use api::{ApiServer, ApiStatus, CookieRead};
 pub(crate) use update::{Found, Source};
 
 use self::autostart::Autostart;
-use self::shell::{Desktop, DesktopEvent, Tray};
+use self::shell::{Action, Desktop, DesktopEvent, Tray};
 use crate::app::{App, NoticeAction, Phase, Tab};
 use crate::background::update as apply;
 use crate::dialog::SecretInput;
@@ -135,9 +136,12 @@ pub(crate) struct Services {
     autostart_applied: Option<bool>,
     update_timer: Option<JoinHandle<()>>,
     report_timer: Option<JoinHandle<()>>,
-    sessions: Vec<(Uuid, String)>,
+    /// The raw names of the groups, for the tray.
+    groups: Vec<String>,
+    /// Those the tray can launch: the ones with an account in them.
+    tray_groups: Vec<String>,
     /// The hotkeys as last registered.
-    hotkeys: Vec<(Uuid, String)>,
+    hotkeys: Vec<(Action, String)>,
     tray: Option<Tray>,
     /// The window title last asked for.
     title: String,
@@ -323,7 +327,7 @@ impl App {
             return;
         }
         // Fails while the vault is locked.
-        let Ok(sessions) = self.engine.sessions() else {
+        let Ok(grouping) = self.engine.grouping() else {
             return;
         };
         self.services.page.has_webhook = self.engine.has_discord_webhook().unwrap_or(false);
@@ -341,15 +345,20 @@ impl App {
         self.sync_autostart();
         self.sync_update_timer();
         self.sync_report_timer();
-        self.services.sessions = sessions
+        self.services.groups = all_group_names(&self.accounts, &grouping);
+        let accounts = &self.accounts;
+        let used = |group: &&String| accounts.iter().any(|a| a.is_in(group));
+        self.services.tray_groups = self.services.groups.iter().filter(used).cloned().collect();
+        let hotkeys: Vec<(Action, String)> = self
+            .services
+            .groups
             .iter()
-            .map(|session| (session.id, session.name.clone()))
-            .collect();
-        let hotkeys: Vec<(Uuid, String)> = sessions
-            .into_iter()
-            .filter_map(|session| Some((session.id, session.hotkey?)))
+            .filter_map(|group| {
+                let hotkey = grouping.config(group)?.hotkey.clone()?;
+                Some((Action::Launch(group.clone()), hotkey))
+            })
             .filter(|(_, text)| !text.is_empty())
-            // After the sessions', which keep their keys.
+            // After the groups', which keep their keys.
             .chain(system::wanted(&self.settings.system))
             .collect();
         if self.services.hotkeys != hotkeys {
@@ -357,46 +366,42 @@ impl App {
         }
     }
 
-    fn register(&mut self, hotkeys: Vec<(Uuid, String)>) {
+    fn register(&mut self, hotkeys: Vec<(Action, String)>) {
         let Some(desktop) = self.services.desktop.clone() else {
             return;
         };
         self.services.hotkeys = hotkeys;
         let mut keys = Vec::new();
         let mut unreadable = Vec::new();
-        for (session, text) in &self.services.hotkeys {
+        for (action, text) in &self.services.hotkeys {
             match hotkeys::parse(text) {
-                Some(key) if system::taken(*session, key, &keys) => unreadable.push(*session),
-                Some(key) => keys.push((*session, key)),
-                None => unreadable.push(*session),
+                Some(key) if system::taken(action, key, &keys) => unreadable.push(action.clone()),
+                Some(key) => keys.push((action.clone(), key)),
+                None => unreadable.push(action.clone()),
             }
         }
         desktop.hotkeys(keys);
         self.refused(&unreadable);
     }
 
-    fn refused(&mut self, sessions: &[Uuid]) {
-        for id in sessions {
-            if let Some(what) = system::action(*id) {
-                if let Some((_, text)) = self.services.hotkeys.iter().find(|s| s.0 == *id) {
-                    let message = format!("The hotkey {text} for {what} does not work.");
-                    self.warn(
-                        message,
-                        "Another program or a session may use it. Change it in Settings, Windows.",
-                    );
-                }
-                continue;
-            }
-            let name = self.services.sessions.iter().find(|s| s.0 == *id);
-            let text = self.services.hotkeys.iter().find(|s| s.0 == *id);
-            let (Some((_, name)), Some((_, text))) = (name, text) else {
+    fn refused(&mut self, actions: &[Action]) {
+        for action in actions {
+            let registered = self.services.hotkeys.iter().find(|h| h.0 == *action);
+            let Some(text) = registered.map(|h| h.1.clone()) else {
                 continue;
             };
-            let message = format!("The hotkey {text} of session {name} does not work.");
-            self.warn(
-                message,
-                "Another program may use it. Choose a different one for the session.",
-            );
+            if let Some(what) = system::words(action) {
+                self.warn(
+                    format!("The hotkey {text} for {what} does not work."),
+                    "Another program or a group may use it. Change it in Settings, Windows.",
+                );
+            } else if let Action::Launch(group) = action {
+                let name = GroupKey::parse(group).name;
+                self.warn(
+                    format!("The hotkey {text} of group {name} does not work."),
+                    "Another program may use it. Choose a different one for the group.",
+                );
+            }
         }
     }
 
@@ -592,8 +597,8 @@ impl App {
                 self.services.show_wanted = true;
                 self.services.exit_wanted = true;
             }
-            DesktopEvent::Start(id) => self.global_hotkey(id),
-            DesktopEvent::Refused(sessions) => self.refused(&sessions),
+            DesktopEvent::Run(action) => self.run_action(action),
+            DesktopEvent::Refused(actions) => self.refused(&actions),
         }
     }
 
@@ -620,7 +625,7 @@ impl App {
             self.services.title = title;
         }
         let tray = tray_on.then(|| Tray {
-            sessions: self.services.sessions.clone(),
+            groups: self.services.tray_groups.clone(),
             running,
             status,
         });

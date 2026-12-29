@@ -30,7 +30,7 @@ use tokio::task::JoinHandle;
 pub use remote::{
     Heard, POWER_DELAY_SECONDS, PendingPower, Power, PowerAction, RemoteHandler, Told, WindowsPower,
 };
-pub use view::{AccountView, LaunchSpec, SessionEntryView, SessionView, TargetView};
+pub use view::{AccountView, GroupView, LaunchSpec, TargetView};
 
 /// How to run the server.
 #[derive(Clone, Debug)]

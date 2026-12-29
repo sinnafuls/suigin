@@ -1,17 +1,16 @@
-//! Named server pools, how the accounts of a group or session are spread over
+//! Named server pools, how the accounts of a group are spread over
 //! them, and what happens when one of them is finished. Nothing here does I/O.
 //!
 //! A private server link in a pool is a secret: it lives in a
 //! [`JoinTarget::PrivateServer`], whose codes `Debug` hides.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::account::Account;
-use crate::instance::RelaunchPolicy;
-use crate::settings::Session;
+use crate::instance::{RelaunchPolicy, WindowRect};
 use crate::{AccountId, JoinTarget, PlaceId};
 
 pub const MAX_POOLS: usize = 50;
@@ -49,7 +48,7 @@ pub struct ServerPool {
     pub servers: Vec<PoolServer>,
 }
 
-fn good_name(name: &str) -> bool {
+pub fn good_name(name: &str) -> bool {
     !name.trim().is_empty() && name.chars().count() <= MAX_NAME_CHARS
 }
 
@@ -89,8 +88,21 @@ impl ServerPool {
 #[serde(default)]
 pub struct GroupRotation {
     pub enabled: bool,
+    /// The group replacements come from; each one joins this group. `None` is
+    /// this group itself.
+    pub source_group: Option<String>,
     /// Where the finished account is moved. `None` keeps it in its group.
     pub done_group: Option<String>,
+}
+
+/// Sizes the windows of a group so that all of them fit on the screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FitScreen {
+    /// The monitor, primary first. `None` shares them out over all monitors.
+    pub monitor: Option<usize>,
+    /// Rows on each monitor. `None` goes by how many windows there are.
+    pub rows: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,9 +116,28 @@ pub struct GroupConfig {
     pub pool: Option<Uuid>,
     /// The server of each account in [`JoinMode::Assigned`].
     pub assigned: BTreeMap<AccountId, Uuid>,
+    /// The game of an account in this group, when it is not its saved one.
+    pub places: BTreeMap<AccountId, JoinTarget>,
+    /// Where the window of an account goes when the group is launched.
+    pub windows: BTreeMap<AccountId, WindowRect>,
+    /// While set, it wins over `windows` and every other size or position.
+    pub fit: Option<FitScreen>,
+    /// Launches the group. For example `Ctrl+Alt+1`.
+    pub hotkey: Option<String>,
     pub rotation: GroupRotation,
     /// Rejoin rules for the group's accounts that follow the group. Off by default.
     pub relaunch: RelaunchPolicy,
+}
+
+/// Every group there is: those of the accounts, and those with settings that
+/// have no account yet.
+pub fn all_names<'a>(
+    accounts: impl IntoIterator<Item = &'a Account>,
+    grouping: &'a Grouping,
+) -> BTreeSet<&'a str> {
+    let used = accounts.into_iter().flat_map(Account::groups);
+    let set_up = grouping.configs.iter().map(|c| c.group.as_str());
+    used.chain(set_up).collect()
 }
 
 /// Everything about pools and groups that is kept in the vault.
@@ -154,7 +185,8 @@ impl Grouping {
     }
 
     /// Where a group launch sends `account`: its server of the group's pool,
-    /// else its saved game, else the group's default place.
+    /// else its game in this group, else its saved game, else the group's
+    /// default place.
     pub fn group_target(
         &self,
         group: &str,
@@ -167,30 +199,80 @@ impl Grouping {
             let assigned = c.assigned.get(&account).copied();
             pool_target(self.pool(c.pool), c.mode, turn, assigned)
         });
-        pooled.or_else(|| saved.cloned()).or_else(|| {
+        let own = || config?.places.get(&account).cloned();
+        pooled.or_else(own).or_else(|| saved.cloned()).or_else(|| {
             let place = config?.default_place?;
             Some(JoinTarget::Place { place })
         })
     }
 
-    /// Where the entry at `at` of a session goes.
-    pub fn session_target(&self, session: &Session, at: usize) -> Option<JoinTarget> {
-        let entry = session.entries.get(at)?;
-        let pool = self.pool(session.pool);
-        let pooled = pool_target(pool, session.mode, at, entry.server);
-        Some(pooled.unwrap_or_else(|| entry.target.clone()))
+    /// The group's settings, added when there are none.
+    pub fn config_mut(&mut self, group: &str) -> &mut GroupConfig {
+        let at = self.configs.iter().position(|c| c.group == group);
+        let at = at.unwrap_or_else(|| {
+            self.configs.push(self.config_or_default(group));
+            self.configs.len() - 1
+        });
+        &mut self.configs[at]
     }
 
-    /// The relaunch rules that apply to `account`: the group's when the account
-    /// follows its group and the group's rules are on; otherwise its own.
-    pub fn relaunch_for(&self, account: &Account) -> RelaunchPolicy {
-        if account.follow_group_relaunch
-            && let Some(config) = self.config(&account.group)
-            && config.relaunch.enabled
-        {
-            return config.relaunch.clone();
+    /// Gives what was chosen for `from` in a group to the account that takes
+    /// its place there.
+    pub fn hand_over(&mut self, group: &str, from: AccountId, to: AccountId) {
+        let config = self.config_mut(group);
+        if let Some(server) = config.assigned.remove(&from) {
+            config.assigned.entry(to).or_insert(server);
         }
-        account.relaunch.clone()
+        if let Some(target) = config.places.remove(&from) {
+            config.places.entry(to).or_insert(target);
+        }
+        if let Some(rect) = config.windows.remove(&from) {
+            config.windows.insert(to, rect);
+        }
+    }
+
+    pub fn rename(&mut self, old: &str, new: &str) {
+        for config in &mut self.configs {
+            if config.group == old {
+                config.group = new.to_owned();
+            }
+            let others = [
+                &mut config.rotation.source_group,
+                &mut config.rotation.done_group,
+            ];
+            for name in others.into_iter().flatten().filter(|name| *name == old) {
+                *name = new.to_owned();
+            }
+        }
+    }
+
+    /// Drops the group's settings, and stops other groups from using it.
+    pub fn remove(&mut self, group: &str) {
+        self.configs.retain(|c| c.group != group);
+        for config in &mut self.configs {
+            let rotation = &mut config.rotation;
+            // Taking replacements from elsewhere instead was not asked for.
+            if rotation.source_group.as_deref() == Some(group) {
+                rotation.source_group = None;
+                rotation.enabled = false;
+            }
+            if rotation.done_group.as_deref() == Some(group) {
+                rotation.done_group = None;
+            }
+        }
+    }
+
+    /// The relaunch rules that apply to `account`: those of the group it was
+    /// launched from, or of the first of its groups that has them on when it
+    /// was launched on its own. Otherwise, or when it does not follow its
+    /// groups, its own.
+    pub fn relaunch_for(&self, account: &Account) -> RelaunchPolicy {
+        let mut groups = account.rule_groups().filter_map(|g| self.config(g));
+        let rule = groups.find(|c| c.relaunch.enabled);
+        match rule.filter(|_| account.follow_group_relaunch) {
+            Some(config) => config.relaunch.clone(),
+            None => account.relaunch.clone(),
+        }
     }
 
     /// Nothing runs until the user turns it on again.
@@ -201,15 +283,29 @@ impl Grouping {
         }
     }
 
-    /// Drops the assigned servers of removed accounts.
+    /// Drops what was chosen for removed accounts.
     pub fn forget(&mut self, accounts: &[AccountId]) {
         for config in &mut self.configs {
             config.assigned.retain(|id, _| !accounts.contains(id));
+            config.places.retain(|id, _| !accounts.contains(id));
+            config.windows.retain(|id, _| !accounts.contains(id));
+        }
+    }
+
+    /// Drops what was chosen for the account in groups it is not in, so that a
+    /// private link does not stay behind.
+    pub fn forget_left(&mut self, account: &Account) {
+        for config in &mut self.configs {
+            if !account.is_in(&config.group) {
+                config.assigned.remove(&account.id);
+                config.places.remove(&account.id);
+                config.windows.remove(&account.id);
+            }
         }
     }
 
     /// Drops choices of pools and servers that no longer exist.
-    pub fn prune(&mut self, sessions: &mut [Session]) {
+    pub fn prune(&mut self) {
         let pools: HashSet<Uuid> = self.pools.iter().map(|p| p.id).collect();
         let servers: HashSet<Uuid> = self
             .pools
@@ -219,12 +315,6 @@ impl Grouping {
         for config in &mut self.configs {
             config.pool = config.pool.filter(|id| pools.contains(id));
             config.assigned.retain(|_, id| servers.contains(id));
-        }
-        for session in sessions {
-            session.pool = session.pool.filter(|id| pools.contains(id));
-            for entry in &mut session.entries {
-                entry.server = entry.server.filter(|id| servers.contains(id));
-            }
         }
     }
 }

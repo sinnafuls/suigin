@@ -2,6 +2,7 @@
 
 mod about;
 pub(crate) mod captcha;
+pub(crate) mod config;
 mod launching;
 mod local_api;
 mod notifications;
@@ -87,6 +88,10 @@ fn show(app: &mut App, ui: &mut Ui) {
     egui::CentralPanel::default()
         .frame(egui::Frame::new().fill(p.background))
         .show(ui, |ui| {
+            // It fills the page and scrolls by itself.
+            if tab == Tab::Config {
+                return config::show(app, ui);
+            }
             egui::ScrollArea::vertical()
                 .id_salt(tab as u8)
                 .auto_shrink(false)
@@ -113,6 +118,7 @@ fn show(app: &mut App, ui: &mut Ui) {
                                 Tab::LocalApi => local_api::show(app, ui),
                                 Tab::Remote => remote::show(app, ui),
                                 Tab::Themes => themes(app, ui),
+                                Tab::Config => {}
                                 Tab::Backups => backups(app, ui),
                                 Tab::Password => password(app, ui),
                                 Tab::About => about::show(app, ui),

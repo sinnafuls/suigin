@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 
-use ram_core::settings::{Session, SessionEntry};
 use ram_core::{Account, AccountId, JobId, JoinTarget, PlaceId, PrivateCode, UserId};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
@@ -37,7 +36,11 @@ pub struct AccountView {
     pub display_name: Option<String>,
     pub alias: String,
     pub description: String,
+    /// The group it is listed under.
     pub group: String,
+    /// Every group it is in, that one first.
+    #[serde(default)]
+    pub groups: Vec<String>,
     pub fields: BTreeMap<String, String>,
     pub saved_target: Option<TargetView>,
     #[serde(with = "time::serde::rfc3339::option")]
@@ -54,6 +57,7 @@ impl From<&Account> for AccountView {
             alias: account.alias.clone(),
             description: account.description.clone(),
             group: account.group.clone(),
+            groups: account.groups().map(str::to_owned).collect(),
             fields: account.fields.clone(),
             saved_target: account.saved_target.as_ref().map(TargetView::from),
             last_used: account.last_used,
@@ -61,30 +65,21 @@ impl From<&Account> for AccountView {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct SessionEntryView {
-    pub account: AccountId,
-    pub target: TargetView,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct SessionView {
-    pub id: Uuid,
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupView {
     pub name: String,
-    pub entries: Vec<SessionEntryView>,
+    pub accounts: Vec<AccountId>,
 }
 
-impl From<&Session> for SessionView {
-    fn from(session: &Session) -> Self {
-        let entry = |e: &SessionEntry| SessionEntryView {
-            account: e.account,
-            target: TargetView::from(&e.target),
+impl GroupView {
+    /// Each of `names` with its members.
+    pub fn list(names: Vec<String>, accounts: &[Account]) -> Vec<Self> {
+        let view = |name: String| {
+            let members = accounts.iter().filter(|a| a.is_in(&name));
+            let accounts = members.map(|a| a.id).collect();
+            Self { name, accounts }
         };
-        Self {
-            id: session.id,
-            name: session.name.clone(),
-            entries: session.entries.iter().map(entry).collect(),
-        }
+        names.into_iter().map(view).collect()
     }
 }
 

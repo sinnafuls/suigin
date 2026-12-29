@@ -35,8 +35,8 @@ use crate::services::Services;
 pub(crate) use crate::view::Page;
 use crate::view::settings::scripts::ScriptsPage;
 use crate::view::{
-    GameTab, Games, GroupDialog, GroupTab, GroupsPage, Running, ScheduleDialog, SchedulePage,
-    ServerForm, Sessions, Tools,
+    ConfigPage, GameTab, Games, GroupDialog, GroupTab, GroupsPage, Running, ScheduleDialog,
+    SchedulePage, ServerForm, Tools,
 };
 use crate::widgets::Face;
 use crate::{FrameReport, Probe, Scene, theme, win};
@@ -145,13 +145,14 @@ pub(crate) enum Tab {
     LocalApi,
     Remote,
     Themes,
+    Config,
     Backups,
     Password,
     About,
 }
 
 impl Tab {
-    pub const ALL: [(Self, &'static str); 15] = [
+    pub const ALL: [(Self, &'static str); 16] = [
         (Self::General, "General"),
         (Self::Launching, "Launching"),
         (Self::MultiInstance, "Multi-instance"),
@@ -164,6 +165,7 @@ impl Tab {
         (Self::LocalApi, "Local API"),
         (Self::Remote, "Remote"),
         (Self::Themes, "Themes"),
+        (Self::Config, "Config"),
         (Self::Backups, "Backups"),
         (Self::Password, "Password"),
         (Self::About, "About"),
@@ -194,6 +196,8 @@ pub(crate) struct Notice {
     pub severity: Severity,
     pub text: Explanation,
     pub action: Option<NoticeAction>,
+    /// How long it has been on screen, not counting while it is being read.
+    pub age: std::time::Duration,
 }
 
 /// The parts of the accounts page that F6 moves between.
@@ -248,7 +252,6 @@ pub(crate) struct App {
     pub monitors: Vec<WindowRect>,
     pub launch: LaunchForm,
     pub running: Running,
-    pub sessions: Sessions,
 
     pub search: String,
     pub collapsed: HashSet<String>,
@@ -277,6 +280,7 @@ pub(crate) struct App {
 
     pub games: Games,
     pub schedule: SchedulePage,
+    pub config: ConfigPage,
     pub groups: GroupsPage,
     pub scripts: ScriptsPage,
     /// The account tools, while that subpage is open.
@@ -286,6 +290,7 @@ pub(crate) struct App {
     pub new_key: Gate,
 
     pub notices: Vec<Notice>,
+    pub toasts: crate::view::toasts::Toasts,
     /// Set while changes are in memory only.
     pub unsaved: Option<Explanation>,
     /// Accounts checked so far and in all, while several are being checked.
@@ -350,6 +355,7 @@ impl App {
             instances: HashMap::new(),
             games: Games::default(),
             schedule: SchedulePage::default(),
+            config: ConfigPage::default(),
             groups: GroupsPage::default(),
             scripts: ScriptsPage::default(),
             tools: None,
@@ -358,7 +364,6 @@ impl App {
             monitors: Vec::new(),
             launch: LaunchForm::default(),
             running: Running::default(),
-            sessions: Sessions::default(),
             search: String::new(),
             collapsed: HashSet::new(),
             sort: ViewSort::Manual,
@@ -381,6 +386,7 @@ impl App {
             backups: None,
             new_key: Gate::default(),
             notices: Vec::new(),
+            toasts: Default::default(),
             unsaved: None,
             checking: None,
             exiting: false,
@@ -425,6 +431,7 @@ impl App {
             severity,
             text,
             action,
+            age: std::time::Duration::ZERO,
         });
         if self.notices.len() > MAX_NOTICES {
             self.notices.remove(0);
@@ -570,7 +577,6 @@ impl App {
             }
         }
         self.load_running();
-        self.load_sessions();
         self.load_schedules();
         self.load_groups();
         self.load_scripts();
@@ -942,7 +948,7 @@ impl App {
         let engine = Arc::clone(&self.engine);
         self.change(async move {
             engine
-                .edit_accounts(&ids, |a| a.group.clone_from(&group))
+                .edit_accounts(&ids, |a| a.list_under(group.clone()))
                 .await
         });
     }
@@ -1249,10 +1255,10 @@ impl App {
     pub fn open_page(&mut self, page: Page) {
         // A value still being typed counts.
         self.commit_settings();
-        self.commit_session();
         self.commit_group();
         self.page = page;
         self.games.regions.leave();
+        self.groups.recording = false;
         self.row_menu = false;
         self.tools = None;
         self.theme_draft = None;
@@ -1321,6 +1327,10 @@ impl App {
         if self.exiting {
             return;
         }
+        if self.config.changed() {
+            self.dialog = Some(Dialog::ConfigUnsaved);
+            return;
+        }
         if let Some(id) = self.unsavable_draft() {
             self.page = Page::Accounts;
             self.selection.set(id);
@@ -1330,7 +1340,6 @@ impl App {
         self.exiting = true;
         self.save_draft();
         self.commit_settings();
-        self.commit_session();
         self.commit_group();
         let offer = match self.dialog.take() {
             Some(Dialog::AddAccount(dialog)) => Some(dialog.close()),
@@ -1488,12 +1497,21 @@ impl App {
                 self.open_page(Page::Running);
                 self.dialog = Some(Dialog::CloseAll);
             }
-            Scene::Sessions => self.open_page(Page::Sessions),
-            Scene::SessionStarting => {
-                self.open_page(Page::Sessions);
-                if let Some(id) = self.sessions.list.last().map(|s| s.id) {
-                    self.select_session(id);
-                    self.start_session(id);
+            Scene::Notices => {
+                self.warn("zz_two could not be launched.", "Check its game.");
+                self.info("Accounts in the launch queue: 6.");
+                let text = explanation(
+                    "Several clients need multi-instance.",
+                    "Turn it on in the settings.",
+                );
+                let action = Some(NoticeAction::MultiInstance);
+                self.act_notice(Severity::Warning, text, action);
+            }
+            Scene::GroupStarting => {
+                self.open_page(Page::Groups);
+                if let Some(group) = self.all_groups().pop() {
+                    self.select_group(group.clone());
+                    self.launch_group(group);
                 }
             }
             Scene::Games => self.open_page(Page::Games),
@@ -1535,6 +1553,7 @@ impl App {
             Scene::Remote => self.open_settings(Tab::Remote),
             Scene::About => self.open_settings(Tab::About),
             Scene::WindowSettings => self.open_settings(Tab::Windows),
+            Scene::Config => self.open_settings(Tab::Config),
             Scene::ErrorReport => {
                 self.open_settings(Tab::About);
                 self.open_error_report();

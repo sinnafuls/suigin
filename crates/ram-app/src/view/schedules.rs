@@ -9,7 +9,6 @@ use ram_core::schedule::{ListOwner, PlaceList, Schedules};
 use ram_core::{AccountId, ApiError, Explain, Explanation, SecretString, StateKind};
 use ram_engine::EngineError;
 
-use crate::account_list::group_names;
 use crate::app::App;
 use crate::background::update;
 use crate::dialog::{Dialog, Risk};
@@ -329,7 +328,7 @@ fn switches(app: &mut App, ui: &mut Ui) {
     let mut set = None;
     let mut now = None;
     section(ui, "Timed switch", |ui| {
-        for group in group_names(&app.accounts) {
+        for group in app.all_groups() {
             let saved = app.schedule.data.switch(&group).cloned();
             let saved = saved.unwrap_or_default();
             let title = format!("Group {}", group_label(&group));
@@ -392,7 +391,7 @@ enum Edit {
 }
 
 fn lists(app: &mut App, ui: &mut Ui) {
-    let groups = group_names(&app.accounts);
+    let groups = app.all_groups();
     let known = |owner: &ListOwner| match owner {
         ListOwner::Account(id) => app.account(*id).is_some(),
         ListOwner::Group(group) => groups.contains(group),

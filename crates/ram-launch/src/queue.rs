@@ -63,6 +63,12 @@ struct Job {
     queued_at: u64,
 }
 
+struct Careful {
+    until: Instant,
+    apart: Duration,
+    lasting: Duration,
+}
+
 struct State {
     pending: VecDeque<Job>,
     running: Option<(AccountId, AbortHandle)>,
@@ -76,6 +82,9 @@ struct State {
     /// The delay in use, stretched by rate limits.
     current: Duration,
     ready_at: Instant,
+    /// Roblox refused a sign-in lately: until then launches are at least this
+    /// far apart.
+    careful: Option<Careful>,
     /// The least time between two launches of one account.
     gap: Option<Duration>,
     /// When each account was last launched.
@@ -115,7 +124,19 @@ impl State {
             Some(Ok(_)) => self.current = (self.current / 2).max(self.delay),
             _ => {}
         }
-        self.ready_at = Instant::now() + self.current.max(asked);
+        let now = Instant::now();
+        self.careful = self.careful.take().filter(|c| c.until > now);
+        let mut apart = Duration::ZERO;
+        if let Some(careful) = &mut self.careful {
+            apart = careful.apart;
+            // Not over while launches still wait, or the rest would go out as
+            // fast as the ones that were refused.
+            if !self.pending.is_empty() {
+                careful.until = now + careful.lasting;
+            }
+        }
+        // Never sooner than a wait that is already running.
+        self.ready_at = self.ready_at.max(now + self.current.max(asked).max(apart));
     }
 }
 
@@ -164,6 +185,7 @@ impl LaunchQueue {
                 max_delay,
                 current: delay,
                 ready_at: Instant::now(),
+                careful: None,
                 gap: None,
                 last: HashMap::new(),
                 held: HashMap::new(),
@@ -194,6 +216,21 @@ impl LaunchQueue {
         } else {
             delay
         };
+    }
+
+    /// Roblox refused a client's sign-in because there were too many: the next
+    /// launch waits `apart`, and so does each one after it for `lasting`, or
+    /// longer while launches are waiting. `max_delay` does not bound it.
+    pub fn slow_down(&self, apart: Duration, lasting: Duration) {
+        let mut state = self.shared.state();
+        let now = Instant::now();
+        state.careful = Some(Careful {
+            until: now + lasting,
+            apart,
+            lasting,
+        });
+        state.ready_at = state.ready_at.max(now + apart);
+        self.shared.changed.notify_one();
     }
 
     /// The least time between two launches of the same account. A job that

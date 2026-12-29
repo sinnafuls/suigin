@@ -181,7 +181,7 @@ impl Edit {
             account.description = description;
         }
         if let Some(group) = self.group {
-            account.group = group;
+            account.list_under(group);
         }
         if let Some(fields) = self.fields {
             account.fields = fields;

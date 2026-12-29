@@ -107,7 +107,7 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
         }
     });
     if settings.hotkeys
-        && let Some(problem) = system::problem(settings, &app.sessions.list)
+        && let Some(problem) = system::problem(settings, &app.groups.data.configs)
     {
         ui.add_space(8.0);
         widgets::remark(ui, Icon::Warn, Tone::Warning, &problem);

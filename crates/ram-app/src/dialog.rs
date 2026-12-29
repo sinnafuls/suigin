@@ -360,8 +360,9 @@ pub(crate) enum Dialog {
     Restore(Restore),
     Risk(Risk),
     ExitFailed(Explanation),
+    /// The config page has changes, and the app is to close.
+    ConfigUnsaved,
     CloseAll,
-    DeleteSession(uuid::Uuid),
     Game(GameDialog),
     Tool(ToolDialog),
     Schedule(ScheduleDialog),

@@ -24,7 +24,7 @@ const TEMP_PREFIX: &str = "vault.ram.tmp-";
 const SET_ASIDE_PREFIX: &str = "vault.ram.set-aside-";
 const MISSING: &str = "the file is missing";
 const KEPT_BACKUPS: usize = 10;
-/// The backups made before accounts were removed, counted apart from the others.
+/// The backups made before accounts were removed or the layout changed, counted apart from the others.
 const KEPT_PINNED: usize = 50;
 const PINNED_PREFIX: &str = "removed-";
 

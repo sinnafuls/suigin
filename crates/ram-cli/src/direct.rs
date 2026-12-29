@@ -9,9 +9,9 @@ use std::time::Duration;
 use ram_core::instance::ProcessKey;
 use ram_core::{AccountId, Event, JoinTarget, LaunchStage, UserId};
 use ram_engine::{Engine, EngineError};
-use ram_server::{LaunchSpec, SessionView};
+use ram_server::LaunchSpec;
 use tokio::sync::broadcast::Receiver;
-use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 
 use crate::{Exit, Failure, Launched, Launches, Output};
 
@@ -61,9 +61,9 @@ pub(crate) async fn launch(
     run.result()
 }
 
-pub(crate) async fn session(
+pub(crate) async fn group(
     engine: &Arc<Engine>,
-    session: &SessionView,
+    name: &str,
     interrupt: &mut Interrupt,
     output: &mut Output<'_>,
 ) -> Result<(), Failure> {
@@ -71,29 +71,34 @@ pub(crate) async fn session(
     // Its own receiver: `finish` reads past events that the wait below needs.
     let mut exits = engine.events();
     let before = last_used(engine)?;
-    let mut wanted = Vec::new();
-    for entry in &session.entries {
-        if before.contains_key(&entry.account) && !wanted.contains(&entry.account) {
-            wanted.push(entry.account);
-        }
+    if engine.launch_group(name)? == 0 {
+        note_waiting(&mut events, output);
+        return Err(Failure::nothing_to_start());
     }
-    if wanted.is_empty() {
-        return Err(Failure::new(
-            Exit::NotFound,
-            "empty_session",
-            "That session has no accounts left.",
-            "Edit the session in Suigin.",
-        ));
-    }
-    engine.start_session(session.id)?;
+    // The engine says how many it took. A stage is noted for each as it is
+    // queued, and this engine has queued nothing else.
+    let wanted: Vec<_> = engine.launch_stages()?.into_keys().collect();
     let run = follow(engine, &mut events, &wanted, interrupt, output).await;
-    finish(engine, &mut events, &before, &run, Some(session.id), output).await?;
+    finish(engine, &mut events, &before, &run, Some(name), output).await?;
     // The lock that lets several clients run is ours, so it goes when we do.
     if wanted.len() > 1 && !run.interrupted && run.started().count() > 0 {
         keep_running(engine, &mut exits, &run, interrupt, output).await;
         engine.close().await?;
     }
     run.result()
+}
+
+/// The notices that arrived already, for a launch that is not waited for.
+fn note_waiting(events: &mut Receiver<Event>, output: &mut Output<'_>) {
+    loop {
+        match events.try_recv() {
+            Ok(Event::Notice {
+                message, next_step, ..
+            }) => output.note(&format!("{message} {}", next_step.unwrap_or_default())),
+            Ok(_) | Err(TryRecvError::Lagged(_)) => {}
+            Err(TryRecvError::Empty | TryRecvError::Closed) => return,
+        }
+    }
 }
 
 /// Only compared for equality, so the text of the time is enough.
@@ -224,7 +229,7 @@ async fn finish(
     events: &mut Receiver<Event>,
     before: &LastUsed,
     run: &Run,
-    session: Option<uuid::Uuid>,
+    group: Option<&str>,
     output: &mut Output<'_>,
 ) -> Result<(), Failure> {
     let noted = async {
@@ -249,7 +254,8 @@ async fn finish(
         .map(|a| (a.id, a.username))
         .collect();
     let report = Launches {
-        session,
+        group: group.map(str::to_owned),
+        queued: None,
         launches: run.launches.clone(),
     };
     output.show(&report, || {
@@ -262,7 +268,7 @@ async fn finish(
     Ok(())
 }
 
-/// Returns when the clients of this session have closed, or on Ctrl+C.
+/// Returns when the clients of this group have closed, or on Ctrl+C.
 async fn keep_running(
     engine: &Engine,
     events: &mut Receiver<Event>,

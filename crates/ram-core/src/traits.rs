@@ -22,7 +22,7 @@ use crate::roblox::{
 use crate::schedule::Schedules;
 use crate::secret::SecretString;
 use crate::settings::{
-    AppSecrets, FavouriteGame, LaunchSettings, RecentGame, Session, Settings, SingletonMode,
+    AppSecrets, FavouriteGame, LaunchSettings, RecentGame, Settings, SingletonMode,
 };
 
 type ApiResult<T> = Result<T, ApiError>;
@@ -244,13 +244,14 @@ impl<
 pub struct VaultData {
     /// In display order.
     pub accounts: Vec<AccountRecord>,
-    pub sessions: Vec<Session>,
     pub favourites: Vec<FavouriteGame>,
     pub recent: Vec<RecentGame>,
     pub settings: Settings,
     pub secrets: AppSecrets,
     pub schedules: Schedules,
     pub grouping: Grouping,
+    /// Read from an older layout that the next save replaces. Not saved.
+    pub converted: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -423,4 +424,8 @@ pub struct LogState {
     pub joined_at: Option<OffsetDateTime>,
     /// A game was joined at some point, even if the client has left it since.
     pub joined: bool,
+    /// Roblox did not accept the client's sign-in, so it quit by itself.
+    pub sign_in_failed: bool,
+    /// The HTTP status of the last failed sign-in request.
+    pub sign_in_status: Option<u16>,
 }

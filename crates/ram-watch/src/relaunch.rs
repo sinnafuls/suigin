@@ -35,6 +35,9 @@ pub enum Decision {
     },
 }
 
+/// The longest wait between two tries while Roblox refuses sign-ins.
+const LONGEST_BACKOFF: Duration = Duration::from_secs(15 * 60);
+
 #[derive(Default)]
 struct Tracked {
     client: Option<ProcessKey>,
@@ -43,6 +46,8 @@ struct Tracked {
     connected_since: Option<Duration>,
     lost_at: Option<Duration>,
     attempts: u32,
+    /// Sign-ins refused in a row because there were too many.
+    refusals: u32,
     last_attempt: Option<Duration>,
     /// The end of the cooldown last reported: in steady time, and as shown.
     shown: Option<(Duration, OffsetDateTime)>,
@@ -99,6 +104,7 @@ impl RelaunchTracker {
         if *state == ConnectionState::InGame {
             tracked.connected_since.get_or_insert(now.steady);
             tracked.lost_at = None;
+            tracked.refusals = 0;
             return;
         }
         tracked.connected_since = None;
@@ -146,6 +152,15 @@ impl RelaunchTracker {
         self.accounts.entry(account).or_default().lost_at = Some(now.steady);
     }
 
+    /// Roblox let nobody sign in because there were too many. Waiting helps, so
+    /// the attempt does not count towards the limit; each refusal in a row
+    /// doubles the wait instead.
+    pub fn refused(&mut self, account: AccountId) {
+        let tracked = self.accounts.entry(account).or_default();
+        tracked.attempts = tracked.attempts.saturating_sub(1);
+        tracked.refusals = tracked.refusals.saturating_add(1);
+    }
+
     /// The user closed, launched or removed the account by hand: start over.
     pub fn forget(&mut self, account: AccountId) {
         self.accounts.remove(&account);
@@ -172,7 +187,10 @@ impl RelaunchTracker {
             };
         }
         let from = tracked.last_attempt.map_or(lost_at, |at| at.max(lost_at));
-        let ready = from.saturating_add(policy.cooldown);
+        let doubled = 1 << tracked.refusals.saturating_sub(1).min(10);
+        let wait = policy.cooldown.saturating_mul(doubled);
+        let wait = wait.min(LONGEST_BACKOFF).max(policy.cooldown);
+        let ready = from.saturating_add(wait);
         if now.steady < ready {
             let left = (ready - now.steady)
                 .try_into()
@@ -263,6 +281,36 @@ mod tests {
             }
         }
         assert_eq!(relaunches, 3);
+    }
+
+    #[test]
+    fn refused_sign_ins_back_off_and_never_use_up_the_attempts() {
+        let (mut tracker, account, policy) =
+            (RelaunchTracker::new(), AccountId::random(), policy());
+        let mut current = 1;
+        let mut tries = Vec::new();
+        tracker.refused(account);
+        for second in 0..4000 {
+            tracker.observe(account, client(current), &CRASH, &policy, at(second));
+            match tracker.decide(account, &policy, at(second)) {
+                Decision::Relaunch { attempt } => {
+                    assert_eq!(attempt, 1);
+                    tries.push(second);
+                    current += 1;
+                    tracker.refused(account);
+                }
+                Decision::GaveUp { .. } => panic!("gave up"),
+                _ => {}
+            }
+        }
+        let waits: Vec<_> = tries.windows(2).map(|w| w[1] - w[0]).collect();
+        assert_eq!(tries[0], 60);
+        assert_eq!(waits, [121, 241, 481, 901, 901, 901]);
+        // Let in again, a crash is answered after the usual wait.
+        let game = ConnectionState::InGame;
+        tracker.observe(account, client(current), &game, &policy, at(5000));
+        tracker.observe(account, client(current), &CRASH, &policy, at(5001));
+        assert_eq!(tracker.decide(account, &policy, at(5061)), attempt(1));
     }
 
     #[test]

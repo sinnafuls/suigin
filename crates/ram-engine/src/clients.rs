@@ -9,7 +9,7 @@ use std::time::Duration;
 use ram_core::clock::Now;
 use ram_core::instance::{InstanceSnapshot, ProcessKey, RelaunchStatus, WatchRules, WindowRect};
 use ram_core::roblox::ServerOrder;
-use ram_core::settings::{LaunchSettings, RecentGame, Session, SessionEntry};
+use ram_core::settings::{LaunchSettings, RecentGame};
 use ram_core::traits::{
     ClientLauncher, LaunchRequest, ProcessControl, ProcessSample, SingletonGuard,
 };
@@ -28,6 +28,7 @@ use uuid::Uuid;
 
 mod ban;
 mod finished;
+mod fit;
 pub(crate) mod helper;
 mod memory;
 mod rotation;
@@ -43,6 +44,10 @@ use crate::{Engine, EngineError, store};
 mod system;
 
 const SHORTEST_SCAN: Duration = Duration::from_millis(500);
+/// Observed in December 2026: after a few sign-ins in a row Roblox refuses the
+/// next ones, and accepts about one a minute until it is left alone.
+const SIGN_INS_APART: Duration = Duration::from_secs(60);
+const SIGN_INS_SLOW_FOR: Duration = Duration::from_secs(10 * 60);
 
 /// Access to clients on this PC.
 pub struct ClientParts {
@@ -64,6 +69,8 @@ pub(crate) struct Clients {
     applied: Mutex<Option<LaunchSettings>>,
     system: Arc<Mutex<system::State>>,
     finished: Mutex<finished::State>,
+    /// Where each window was fitted to the screen.
+    fitted: Mutex<fit::Fitted>,
     rotation: Mutex<rotation::State>,
     said_no_server: AtomicBool,
     bans: Mutex<ban::State>,
@@ -142,6 +149,7 @@ impl Clients {
             applied: Mutex::new(None),
             system: Arc::default(),
             finished: Mutex::default(),
+            fitted: Mutex::default(),
             rotation: Mutex::default(),
             said_no_server: AtomicBool::new(false),
             bans: Mutex::default(),
@@ -229,6 +237,7 @@ impl Engine {
         let goal = |target| Goal {
             target,
             window: None,
+            group: None,
         };
         self.launch_goals(jobs.into_iter().map(|(id, t)| (id, goal(t))).collect())
     }
@@ -259,6 +268,14 @@ impl Engine {
             accepted += usize::from(self.enqueue(clients, account, goal, false, false));
         }
         Ok(accepted)
+    }
+
+    /// What is remembered about running clients follows a group's new name.
+    pub(crate) fn group_renamed(&self, old: &str, new: &str) {
+        if let Some(clients) = &self.clients {
+            lock(&clients.watch).rename_group(old, new);
+        }
+        self.rename_run(old, new);
     }
 
     fn refusal_of(&self, id: AccountId) -> Result<Option<LaunchError>, EngineError> {
@@ -324,13 +341,15 @@ impl Engine {
             .map_err(|error| match error {
                 EngineError::Api(error) => error.into(),
                 EngineError::Launch(error) => error,
-                // The account was removed while it waited.
-                _ => LaunchError::Cancelled,
+                // The account was removed, or the app locked, while it waited.
+                EngineError::NoSuchAccount | EngineError::Locked => LaunchError::Cancelled,
+                other => LaunchError::Spawn(std::io::Error::other(other.explain().message)),
             });
         if let Err(error) = &result {
             self.schedule_launch_failed(account, error).await;
             if start.automatic && !matches!(error, LaunchError::Cancelled) {
-                lock(&clients.watch).relaunch_failed(account, self.clock.now());
+                let refused = matches!(error, LaunchError::Api(ApiError::RateLimited { .. }));
+                lock(&clients.watch).relaunch_failed(account, refused, self.clock.now());
                 if start.restart {
                     self.restart_failed(account);
                 }
@@ -486,8 +505,19 @@ impl Engine {
         if let (Some(process), Some(time)) = (process, settings.suspend_after_launch) {
             clients.hold_frozen(process, time);
         }
+        // At once, because a rejoin, a done mark and a restart of the app depend
+        // on it. The save that follows writes it.
+        self.store.stage_progress(|data| {
+            let Some(record) = store::find_mut(data, id) else {
+                return false;
+            };
+            record.account.browser_tracker_id = Some(tracker);
+            record.account.last_target = Some(goal.target.clone());
+            record.account.playing_in = goal.group.clone();
+            true
+        });
         let engine = Arc::clone(self);
-        tokio::spawn(async move { engine.record_launch(id, tracker, &goal.target).await });
+        tokio::spawn(async move { engine.record_launch(id, &goal.target).await });
         Ok(process)
     }
 
@@ -562,27 +592,6 @@ impl Engine {
         });
     }
 
-    /// Starts every account of a saved session. Entries whose account is gone
-    /// are left out.
-    pub fn start_session(self: &Arc<Self>, id: Uuid) -> Result<usize, EngineError> {
-        let jobs = self.store.read(|data| {
-            let session = data.sessions.iter().find(|s| s.id == id)?;
-            let entries = session.entries.iter().enumerate();
-            let known = entries.filter(|(_, e)| store::find(data, e.account).is_some());
-            let goals = known.filter_map(|(at, entry)| {
-                let goal = Goal {
-                    target: data.grouping.session_target(session, at)?,
-                    window: entry.window,
-                };
-                Some((entry.account, goal))
-            });
-            Some(goals.collect())
-        })?;
-        let queued = self.launch_goals(jobs.ok_or(EngineError::NoSuchSession)?)?;
-        self.session_started(id);
-        Ok(queued)
-    }
-
     /// Launches the account again to where it was last sent, or else to its
     /// saved game.
     pub fn launch_again(self: &Arc<Self>, account: AccountId) -> Result<usize, EngineError> {
@@ -595,13 +604,14 @@ impl Engine {
                 .map(|target| Goal {
                     target,
                     window: None,
+                    group: None,
                 })
                 .ok_or(ApiError::InvalidInput("There is no game to launch."))?,
         };
         self.launch_goals(vec![(account, goal)])
     }
 
-    async fn record_launch(&self, id: AccountId, tracker: BrowserTrackerId, target: &JoinTarget) {
+    async fn record_launch(&self, id: AccountId, target: &JoinTarget) {
         let place = match target {
             JoinTarget::Place { place }
             | JoinTarget::Server { place, .. }
@@ -626,7 +636,6 @@ impl Engine {
             .change(|data| {
                 if let Some(record) = store::find_mut(data, id) {
                     record.account.last_used = Some(OffsetDateTime::now_utc());
-                    record.account.browser_tracker_id = Some(tracker);
                     if let Some(state) = record.account.state.proved(Proof::Launch) {
                         record.account.state = state.clone();
                         cleared = Some(state);
@@ -713,8 +722,10 @@ impl Engine {
         clients.close(process).await
     }
 
-    /// A session of what is running now, not saved yet.
-    pub async fn session_from_running(&self, name: String) -> Result<Session, EngineError> {
+    /// What is running now: the account, where it was sent and its window.
+    pub(crate) async fn running_now(
+        &self,
+    ) -> Result<Vec<(AccountId, JoinTarget, Option<WindowRect>)>, EngineError> {
         let clients = self.clients()?;
         let goals: Vec<_> = {
             let watch = lock(&clients.watch);
@@ -727,24 +738,12 @@ impl Engine {
                 .collect()
         };
         let processes = Arc::clone(&clients.processes);
-        let entries = blocking(move || {
-            let entry = |(process, account, target)| SessionEntry {
-                account,
-                target,
-                window: processes.window_rect(process).ok(),
-                server: None,
-            };
-            goals.into_iter().map(entry).collect()
-        });
-        Ok(Session {
-            id: Uuid::new_v4(),
-            name,
-            entries: entries.await?,
-            hotkey: None,
-            pool: None,
-            mode: Default::default(),
-            rotation: Default::default(),
+        blocking(move || {
+            let seen =
+                |(process, account, target)| (account, target, processes.window_rect(process).ok());
+            goals.into_iter().map(seen).collect()
         })
+        .await
     }
 
     // -------------------------------------------------------------- windows
@@ -838,7 +837,9 @@ impl Engine {
         rules: WatchRules,
         now: OffsetDateTime,
     ) -> Result<(), EngineError> {
-        let placed = lock(&clients.watch).placed();
+        let mut placed = lock(&clients.watch).placed();
+        // Those are not where the user put them.
+        placed.retain(|(_, process)| !lock(&clients.fitted).contains_key(process));
         if !rules.remember_windows || placed.is_empty() {
             return Ok(());
         }
@@ -917,6 +918,11 @@ impl Engine {
                 id: record.account.id,
                 policy: data.grouping.relaunch_for(&record.account),
                 tracker: record.account.browser_tracker_id,
+                last_goal: record.account.last_target.clone().map(|target| Goal {
+                    target,
+                    window: None,
+                    group: record.account.playing_in.clone(),
+                }),
                 held: record.account.state.blocks_relaunch(),
                 exempt: record.account.watch.skip_rules,
                 restart: record.account.restart,
@@ -929,6 +935,19 @@ impl Engine {
             let plan = watch.apply(&scan, &settings, &accounts, now);
             (plan, watch.awake())
         };
+        if plan.sign_in_refused {
+            clients.queue.slow_down(SIGN_INS_APART, SIGN_INS_SLOW_FOR);
+            self.emit(Event::Notice {
+                severity: Severity::Warning,
+                message: "Roblox refused a sign-in: too many accounts started in a short time."
+                    .to_owned(),
+                next_step: Some(
+                    "Launches are a minute apart for at least ten minutes. Accounts with rejoin \
+                     on are started again."
+                        .to_owned(),
+                ),
+            });
+        }
         self.schedule_disconnects(&plan.events).await;
         for event in plan.events {
             self.emit(event);
@@ -967,6 +986,7 @@ impl Engine {
         self.run_scripts(clients, awake).await;
         self.run_schedules(clients, awake).await;
         self.rotate(clients).await;
+        self.fit_windows(clients, &plan.settled).await?;
         // After the switches: a finished account's turn passes on first.
         self.remove_done(clients).await;
         Ok(())

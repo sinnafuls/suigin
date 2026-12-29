@@ -6,6 +6,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
+use crate::account::Account;
 use crate::goals::Goal;
 use crate::{AccountId, JoinTarget, StateKind, UserId};
 
@@ -188,6 +189,12 @@ impl Schedules {
             .filter(|goal| goal.enabled)
     }
 
+    /// [`Self::goal_for`] over the groups whose rules apply to the account.
+    pub fn goal_of(&self, account: &Account) -> Option<&Goal> {
+        let mut groups = account.rule_groups();
+        groups.find_map(|group| self.goal_for(account.id, group))
+    }
+
     /// Nothing runs until the user turns it on again.
     pub fn switch_off(&mut self) {
         for goal in &mut self.goals {
@@ -197,6 +204,27 @@ impl Schedules {
             switch.enabled = false;
             switch.forget_turn();
         }
+    }
+
+    /// Every owner that is a group, and the switch's own name.
+    pub fn rename_group(&mut self, old: &str, new: &str) {
+        let goals = self.goals.iter_mut().map(|g| &mut g.owner);
+        let lists = self.lists.iter_mut().map(|l| &mut l.owner);
+        for owner in goals.chain(lists) {
+            if matches!(owner, ListOwner::Group(name) if name == old) {
+                *owner = ListOwner::Group(new.to_owned());
+            }
+        }
+        for switch in self.switches.iter_mut().filter(|s| s.group == old) {
+            switch.group = new.to_owned();
+        }
+    }
+
+    pub fn remove_group(&mut self, group: &str) {
+        let owned = |owner: &ListOwner| matches!(owner, ListOwner::Group(name) if name == group);
+        self.goals.retain(|g| !owned(&g.owner));
+        self.lists.retain(|l| !owned(&l.owner));
+        self.switches.retain(|s| s.group != group);
     }
 
     /// Drops the lists of removed accounts.

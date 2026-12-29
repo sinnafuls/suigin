@@ -1,7 +1,6 @@
 //! Server pools, launching a group, and replacing finished accounts.
 
 use ram_core::groups::{GroupConfig, GroupRotation, JoinMode, PoolServer, ServerPool};
-use ram_core::settings::{Session, SessionRotation};
 use ram_core::{PrivateCode, StateKind, UserId};
 
 use super::*;
@@ -35,6 +34,7 @@ async fn rotating(rig: &Rig, done_group: Option<&str>) {
     configure(rig, |c| {
         c.rotation = GroupRotation {
             enabled: true,
+            source_group: None,
             done_group: done_group.map(str::to_owned),
         };
     })
@@ -302,68 +302,24 @@ async fn removal_waits_for_the_replacement() {
     assert_eq!(launched(&rig), [rig.first, rig.second]);
 }
 
-fn session(rig: &Rig, pool: Option<Uuid>, mode: JoinMode) -> Session {
-    let entry = |account| SessionEntry {
-        account,
-        target: place(7),
-        window: None,
-        server: None,
-    };
-    Session {
-        id: Uuid::new_v4(),
-        name: "Evening".into(),
-        entries: vec![entry(rig.first), entry(rig.second)],
-        hotkey: None,
-        pool,
-        mode,
-        rotation: SessionRotation::default(),
-    }
-}
-
 #[tokio::test]
-async fn a_session_spreads_its_entries_over_the_pool() {
-    let mut rig = Rig::new(true).await;
-    let pool = pool(&rig, &[10, 20]).await;
-    let mut session = session(&rig, Some(pool.id), JoinMode::Assigned);
-    session.entries[0].server = Some(pool.servers[1].id);
-    for (mode, expected) in [
-        (JoinMode::None, [7, 7]),
-        (JoinMode::RoundRobin, [10, 20]),
-        // The second entry has no server of its own.
-        (JoinMode::Assigned, [20, 7]),
-    ] {
-        session.mode = mode;
-        rig.engine.save_session(session.clone()).await.unwrap();
-        let before = targets(&rig).len();
-        assert_eq!(rig.engine.start_session(session.id).unwrap(), 2);
-        rig.outcome(rig.first).await;
-        rig.outcome(rig.second).await;
-        assert_eq!(targets(&rig)[before..], expected.map(place), "{mode:?}");
-    }
-    // Removing the pool leaves the session with its own targets.
-    rig.engine.remove_pool(pool.id).await.unwrap();
-    let saved = &rig.engine.sessions().unwrap()[0];
-    assert_eq!((saved.pool, saved.entries[0].server), (None, None));
-}
-
-#[tokio::test]
-async fn a_session_gives_the_entry_to_the_replacement() {
+async fn a_replacement_from_another_group_joins_and_takes_the_place() {
     let mut rig = Rig::new(true).await;
     let third = add(&rig, 3).await;
     rig.engine
         .edit_account(third, |a| a.group = "Waiting".into())
         .await
         .unwrap();
-    rig.engine.run_timed_switches();
     let pool = pool(&rig, &[10, 20]).await;
-    let mut session = session(&rig, Some(pool.id), JoinMode::RoundRobin);
-    session.rotation = SessionRotation {
-        enabled: true,
-        source_group: Some("Waiting".into()),
-    };
-    session.entries[1].window = Some(SPOT);
-    rig.engine.save_session(session.clone()).await.unwrap();
-    rig.engine.start_session(session.id).unwrap();
+    rotating(&rig, Some("Done")).await;
+    configure(&rig, |c| {
+        c.pool = Some(pool.id);
+        c.mode = JoinMode::RoundRobin;
+        c.rotation.source_group = Some("Waiting".into());
+        c.windows.insert(rig.second, SPOT);
+    })
+    .await;
+    rig.engine.launch_group("Default").unwrap();
     rig.outcome(rig.first).await;
     rig.outcome(rig.second).await;
     scans(&rig, 1).await;
@@ -374,8 +330,35 @@ async fn a_session_gives_the_entry_to_the_replacement() {
     scans(&rig, 3).await;
     assert_eq!(launched(&rig), [rig.first, rig.second, third]);
     assert_eq!(targets(&rig)[2], place(20));
-    let saved = &rig.engine.sessions().unwrap()[0].entries[1];
-    assert_eq!((saved.account, saved.window), (third, Some(SPOT)));
+    let config = rig.engine.grouping().unwrap().config_or_default("Default");
+    assert_eq!(config.windows, [(third, SPOT)].into());
+    let all = rig.engine.accounts().unwrap();
+    let new = all.iter().find(|a| a.id == third).unwrap();
+    assert!(new.is_in("Default") && new.is_in("Waiting"));
+    assert_eq!(new.playing_in.as_deref(), Some("Default"));
+    assert_eq!(group_of(&rig, rig.second), "Done");
+}
+
+/// Its other group rotates, but it was launched from this one.
+#[tokio::test]
+async fn only_the_group_it_was_launched_from_replaces_it() {
+    let mut rig = Rig::new(true).await;
+    rotating(&rig, None).await;
+    rig.engine.create_group("Other").await.unwrap();
+    rig.engine
+        .set_members("Other", &[rig.first], true)
+        .await
+        .unwrap();
+    let mut other = rig.engine.grouping().unwrap().config_or_default("Other");
+    other.default_place = Some(PlaceId(5));
+    rig.engine.save_group_config(other).await.unwrap();
+    rig.engine.launch_group("Other").unwrap();
+    rig.outcome(rig.first).await;
+    scans(&rig, 1).await;
+    done(&rig, rig.first).await;
+    scans(&rig, 3).await;
+    assert!(closed(&rig).is_empty());
+    assert_eq!(launched(&rig), [rig.first]);
 }
 
 #[tokio::test]
@@ -423,19 +406,13 @@ async fn a_group_launch_needs_multi_instance_and_a_place() {
 async fn data_from_elsewhere_arrives_with_rotation_off() {
     let rig = Rig::new(true).await;
     rotating(&rig, None).await;
-    let mut session = session(&rig, None, JoinMode::None);
-    session.rotation.enabled = true;
-    rig.engine.save_session(session).await.unwrap();
-    let off = |rig: &Rig| {
-        let group = rig.engine.grouping().unwrap().configs[0].rotation.enabled;
-        (group, rig.engine.sessions().unwrap()[0].rotation.enabled)
-    };
+    let off = |rig: &Rig| rig.engine.grouping().unwrap().configs[0].rotation.enabled;
     rig.engine.flush().await.unwrap();
     rig.engine
         .commit_import(ImportPreview::default(), false)
         .await
         .unwrap();
-    assert_eq!(off(&rig), (false, false));
+    assert!(!off(&rig));
 
     rotating(&rig, None).await;
     let newest = rig.engine.backups().await.unwrap()[0].name.clone();
@@ -443,7 +420,7 @@ async fn data_from_elsewhere_arrives_with_rotation_off() {
         .restore_backup(newest, VaultKey::WindowsUser)
         .await
         .unwrap();
-    assert_eq!(off(&rig), (false, false));
+    assert!(!off(&rig));
 }
 
 #[tokio::test]
@@ -474,4 +451,47 @@ async fn pools_and_groups_are_checked_and_accounts_forgotten() {
             .is_empty()
     );
     assert_eq!(rig.engine.accounts().unwrap()[0].state.kind, StateKind::Ok);
+}
+
+#[tokio::test]
+async fn assigned_servers_are_used_until_the_pool_is_removed() {
+    let mut rig = Rig::new(true).await;
+    let pool = pool(&rig, &[10, 20]).await;
+    configure(&rig, |c| {
+        c.pool = Some(pool.id);
+        c.mode = JoinMode::Assigned;
+        c.assigned.insert(rig.first, pool.servers[1].id);
+        c.default_place = Some(PlaceId(7));
+    })
+    .await;
+    rig.engine.launch_group("Default").unwrap();
+    rig.outcome(rig.first).await;
+    rig.outcome(rig.second).await;
+    assert_eq!(targets(&rig), [20, 7].map(place));
+    rig.engine.remove_pool(pool.id).await.unwrap();
+    let config = rig.engine.grouping().unwrap().config_or_default("Default");
+    assert!(config.pool.is_none() && config.assigned.is_empty());
+}
+
+#[tokio::test]
+async fn moving_an_account_reuses_a_group_and_leaves_nothing_behind() {
+    let rig = Rig::new(true).await;
+    rig.engine.create_group("Farm").await.unwrap();
+    let to = |group: &'static str| {
+        rig.engine
+            .edit_account(rig.first, move |a| a.list_under(group.to_owned()))
+    };
+    to("farm ").await.unwrap();
+    assert_eq!(rig.engine.groups().unwrap(), ["Default", "Farm"]);
+    assert_eq!(group_of(&rig, rig.first), "Farm");
+    let mut config = rig.engine.grouping().unwrap().config_or_default("Farm");
+    config.places.insert(rig.first, place(3));
+    config.windows.insert(rig.first, SPOT);
+    rig.engine.save_group_config(config).await.unwrap();
+    to("Default").await.unwrap();
+    let config = rig.engine.grouping().unwrap().config_or_default("Farm");
+    assert!(config.places.is_empty() && config.windows.is_empty());
+    let long: &'static str = "x".repeat(51).leak();
+    assert!(to(long).await.is_err());
+    assert_eq!(group_of(&rig, rig.first), "Default");
 }

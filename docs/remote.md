@@ -58,7 +58,7 @@ is ignored even after a restart. If that file cannot be read or written, no comm
 | `clear_restricted_cookies` | Manage | Makes a backup, then removes accounts Roblox has moderated. |
 | `refresh_sessions` | Manage | Checks `user_ids`, or all accounts. |
 | `quit_roblox` | Manage | Cancels queued launches and closes every client. |
-| `switch_account` | Manage | `{"group": "name"}` switches that group now, or `{"session": "uuid"}` starts a session. |
+| `switch_account` | Manage | `{"group": "name"}` switches that group now, or `{"launch": "name"}` launches the group. |
 | `post_settings` | Settings | Only `launch_delay_seconds`, `shuffle_server`, `hide_usernames`, `toast`, `notify_on_disconnect`, `notify_on_session_expired`. Any other field refuses the whole command. A delay is held between 1 and 3600 s. |
 | `post_scripts` | Scripts | `{"name", "content"}`; `content` is at most 64 KiB. Writes `suigin-remote-<name>.lua` into the auto-execute folders of the script hosts you approved. `name` is letters, digits, `-`, `_`. A folder that fails does not stop the others; the command then answers `failed` and says in how many it was done. |
 | `delete_script` | Scripts | `{"name"}`. Removes that file; no other file can be named. |

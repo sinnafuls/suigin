@@ -63,6 +63,8 @@ struct Member {
     id: AccountId,
     state: StateKind,
     signed_in: bool,
+    /// Its running client counts for this group.
+    here: bool,
 }
 
 /// Why nothing was switched.
@@ -92,28 +94,30 @@ fn refused(why: &'static str) -> EngineError {
 /// The accounts of a group, or all of them.
 fn members(data: &VaultData, group: Option<&str>) -> Vec<Member> {
     let of_group = data.accounts.iter();
-    let of_group = of_group.filter(|r| group.is_none_or(|g| r.account.group == g));
+    let of_group = of_group.filter(|r| group.is_none_or(|g| r.account.is_in(g)));
     of_group
         .map(|r| Member {
             id: r.account.id,
             state: r.account.state.kind,
             signed_in: r.cookie.is_some(),
+            here: group.is_none_or(|g| r.account.rule_groups().any(|have| have == g)),
         })
         .collect()
 }
 
 /// Where a switch sends the account: its own list, else the group's, else the
-/// one for all accounts, else its saved game, else where the account before it was. `None` when a list that
-/// applies has nothing left, or there is nothing to go by.
+/// one for all accounts, else its game in the group, else its saved game, else
+/// where the account before it was. `None` when a list that applies has nothing left, or there is nothing to go by.
 pub(crate) fn target_of(
     data: &VaultData,
     id: AccountId,
+    group: &str,
     before: Option<&JoinTarget>,
 ) -> Option<JoinTarget> {
     let account = &store::find(data, id)?.account;
     let owners = [
         ListOwner::Account(id),
-        ListOwner::Group(account.group.clone()),
+        ListOwner::Group(group.to_owned()),
         ListOwner::Global,
     ];
     let lists = owners.iter().filter_map(|o| data.schedules.list(o));
@@ -121,7 +125,9 @@ pub(crate) fn target_of(
     if let Some(list) = lists.next() {
         return list.current().ok().map(|at| list.places[at].target.clone());
     }
-    account.saved_target.as_ref().or(before).cloned()
+    let config = data.grouping.config(group);
+    let here = config.and_then(|c| c.places.get(&id));
+    here.or(account.saved_target.as_ref()).or(before).cloned()
 }
 
 impl Engine {
@@ -272,9 +278,22 @@ impl Engine {
         });
     }
 
-    pub(super) fn group_of(&self, account: AccountId) -> Option<String> {
-        let group = |data: &VaultData| Some(store::find(data, account)?.account.group.clone());
-        self.store.read(group).ok().flatten()
+    pub(super) fn rename_run(&self, old: &str, new: &str) {
+        let mut runs = lock(&self.scheduled.runs);
+        if let Some(run) = runs.remove(old) {
+            runs.insert(new.to_owned(), run);
+        }
+    }
+
+    /// Ends the schedules of every group the account is in.
+    pub(super) async fn stop_schedules_of(&self, account: AccountId, why: &str) {
+        let groups = self.store.read(|data| {
+            let found = store::find(data, account);
+            found.map(|r| r.account.groups().map(str::to_owned).collect::<Vec<_>>())
+        });
+        for group in groups.ok().flatten().unwrap_or_default() {
+            self.stop_schedule(&group, account, why).await;
+        }
     }
 
     /// Kicks and bans seen in the client logs.
@@ -291,9 +310,8 @@ impl Engine {
             };
             if let Some(why) = disconnect_stops_schedule(*code)
                 && let Some(account) = instance.account
-                && let Some(group) = self.group_of(account)
             {
-                self.stop_schedule(&group, account, why).await;
+                self.stop_schedules_of(account, why).await;
             }
         }
     }
@@ -367,7 +385,8 @@ impl Engine {
                     let keys = watch.replaceable(m.id);
                     Some((m.id, keys.iter().map(|k| k.started).max()?))
                 };
-                all.iter().filter_map(newest).collect()
+                // One that plays for another group is not this group's turn.
+                all.iter().filter(|m| m.here).filter_map(newest).collect()
             };
             // A failed launch is heard where it happens: the state can be an
             // old one that the launch under way is about to clear.
@@ -496,7 +515,7 @@ impl Engine {
             let at = all.iter().position(|m| m.id == from).map_or(0, |at| at + 1);
             let order = all.iter().cycle().skip(at).take(all.len());
             let open = order.filter(|m| m.id != from && m.signed_in && may_switch_to(m.state));
-            open.filter_map(|m| Some((m.id, target_of(data, m.id, before.as_ref())?)))
+            open.filter_map(|m| Some((m.id, target_of(data, m.id, group, before.as_ref())?)))
                 .collect::<Vec<_>>()
         });
         let quiet = |id: AccountId| {
@@ -546,6 +565,7 @@ impl Engine {
         let goal = Goal {
             target,
             window: None,
+            group: Some(group.to_owned()),
         };
         let start = Start {
             automatic: false,
@@ -602,7 +622,7 @@ impl Engine {
             let running = |id: &AccountId| !watch.replaceable(*id).is_empty();
             let newest = |id: &AccountId| watch.replaceable(*id).iter().map(|k| k.started).max();
             active.filter(running).or_else(|| {
-                let ids = all.iter().map(|m| m.id).filter(running);
+                let ids = all.iter().filter(|m| m.here).map(|m| m.id).filter(running);
                 ids.max_by_key(newest)
             })
         };
@@ -767,8 +787,8 @@ impl Engine {
                 | LaunchError::AccountExpired
                 | LaunchError::AccountModerated
         );
-        if tried && let Some(group) = self.group_of(account) {
-            self.stop_schedule(&group, account, "it could not be launched")
+        if tried {
+            self.stop_schedules_of(account, "it could not be launched")
                 .await;
         }
     }

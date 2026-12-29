@@ -8,7 +8,6 @@ use ram_core::schedule::ListOwner;
 use ram_core::{Explain, Explanation, SecretString};
 use ram_engine::EngineError;
 
-use crate::account_list::group_names;
 use crate::app::App;
 use crate::background::update;
 use crate::view::forget;
@@ -84,7 +83,7 @@ impl App {
 }
 
 pub(super) fn show(app: &mut App, ui: &mut Ui) {
-    let groups = group_names(&app.accounts);
+    let groups = app.all_groups();
     let known = |owner: &ListOwner| match owner {
         ListOwner::Account(id) => app.account(*id).is_some(),
         ListOwner::Group(group) => groups.contains(group),

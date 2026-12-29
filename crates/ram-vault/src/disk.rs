@@ -5,16 +5,23 @@ use std::io::{self, Write};
 
 use ram_core::groups::Grouping;
 use ram_core::schedule::Schedules;
-use ram_core::settings::{AppSecrets, FavouriteGame, RecentGame, Session, Settings};
+use ram_core::settings::{AppSecrets, FavouriteGame, RecentGame, Settings};
 use ram_core::traits::VaultData;
 use ram_core::{Account, AccountRecord, SecretString, VaultError};
 use serde::{Deserialize, Deserializer, Serialize};
 use zeroize::Zeroizing;
 
+use self::sessions::Session;
+
+#[path = "sessions.rs"]
+mod sessions;
+
 #[derive(Serialize)]
 struct DataOut<'a> {
     accounts: Vec<RecordOut<'a>>,
-    sessions: &'a [Session],
+    /// Always empty: they became groups. Version 1.1.0 does not open a file
+    /// without it.
+    sessions: [(); 0],
     favourites: &'a [FavouriteGame],
     recent: &'a [RecentGame],
     settings: &'a Settings,
@@ -47,6 +54,7 @@ struct RecordOut<'a> {
 #[derive(Deserialize)]
 struct DataIn {
     accounts: Vec<RecordIn>,
+    #[serde(default)]
     sessions: Vec<Session>,
     favourites: Vec<FavouriteGame>,
     recent: Vec<RecentGame>,
@@ -128,7 +136,7 @@ pub(crate) fn encode(data: &VaultData) -> Result<Zeroizing<Vec<u8>>, VaultError>
                 password: exposed(&record.password),
             })
             .collect(),
-        sessions: &data.sessions,
+        sessions: [],
         favourites: &data.favourites,
         recent: &data.recent,
         settings: &data.settings,
@@ -164,7 +172,7 @@ pub(crate) fn decode(plain: &[u8]) -> Result<VaultData, VaultError> {
     // The serde message is dropped: it can quote values from the file.
     let data: DataIn = serde_json::from_slice(plain)
         .map_err(|_| VaultError::Corrupt("the contents could not be understood"))?;
-    Ok(VaultData {
+    let mut opened = VaultData {
         accounts: data
             .accounts
             .into_iter()
@@ -174,7 +182,6 @@ pub(crate) fn decode(plain: &[u8]) -> Result<VaultData, VaultError> {
                 password: record.password,
             })
             .collect(),
-        sessions: data.sessions,
         favourites: data.favourites,
         recent: data.recent,
         settings: data.settings,
@@ -197,7 +204,10 @@ pub(crate) fn decode(plain: &[u8]) -> Result<VaultData, VaultError> {
         },
         schedules: data.schedules,
         grouping: data.grouping,
-    })
+        converted: !data.sessions.is_empty(),
+    };
+    sessions::into_groups(data.sessions, &mut opened);
+    Ok(opened)
 }
 
 #[cfg(test)]

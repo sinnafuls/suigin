@@ -109,15 +109,16 @@ async fn a_report_that_rotates_needs_the_launch_permission() {
         .grouping()
         .unwrap()
         .config_or_default(&account.group);
-    for (group, session) in [(true, false), (false, true)] {
-        config.rotation.enabled = group;
+    // The group the account is listed under, then another it is in.
+    let mut other = rig.engine.grouping().unwrap().config_or_default(GROUP);
+    for (listed, second) in [(true, false), (false, true)] {
+        config.rotation.enabled = listed;
         rig.engine.save_group_config(config.clone()).await.unwrap();
-        let mut saved = rig.engine.sessions().unwrap()[0].clone();
-        saved.rotation.enabled = session;
-        rig.engine.save_session(saved).await.unwrap();
+        other.rotation.enabled = second;
+        rig.engine.save_group_config(other.clone()).await.unwrap();
         rig.settings(&[ApiScope::EditAccounts], false).await;
         let refused = rig.call("POST", "/v1/accounts/done", &body).await;
-        assert_eq!(refused.status, 403, "{group} {session}");
+        assert_eq!(refused.status, 403, "{listed} {second}");
         let state = rig.engine.accounts().unwrap()[0].state.kind;
         assert_eq!(state, StateKind::Ok);
     }

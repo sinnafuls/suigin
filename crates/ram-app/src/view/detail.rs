@@ -5,7 +5,7 @@ use ram_core::account::{DEFAULT_GROUP, GroupKey, MAX_ALIAS_CHARS, MAX_DESCRIPTIO
 use ram_core::instance::{ProcessPriority, WindowRect};
 use ram_core::{Account, AccountId};
 
-use crate::account_list::{gives_away, group_names, last_used_text, profile_link, shown_name};
+use crate::account_list::{gives_away, last_used_text, profile_link, shown_name};
 use crate::account_state;
 use crate::app::{App, PanelTab, Zone};
 use crate::browser;
@@ -153,9 +153,35 @@ impl App {
             self.open_tools(id);
         }
         ui.separator();
+        let add = widgets::menu_item(ui, item("Add to group", Icon::Plus, some).submenu());
+        SubMenu::new().show(ui, &add, |ui| {
+            // Those that not all of the selected accounts are in yet.
+            let groups: Vec<String> = self
+                .all_groups()
+                .into_iter()
+                .filter(|group| {
+                    ids.iter()
+                        .any(|id| self.account(*id).is_some_and(|a| !a.is_in(group)))
+                })
+                .collect();
+            ui.set_width(200.0);
+            egui::ScrollArea::vertical()
+                .max_height(300.0)
+                .show(ui, |ui| {
+                    if groups.is_empty() {
+                        widgets::hint(ui, "In every group. Make one on the Groups page.");
+                    }
+                    for group in groups {
+                        let name = GroupKey::parse(&group).name;
+                        if widgets::menu_item(ui, Item::new(&name)).clicked() {
+                            self.set_members(&group, ids.clone(), true);
+                        }
+                    }
+                });
+        });
         let group = widgets::menu_item(ui, item("Move to group", Icon::Folder, some).submenu());
         SubMenu::new().show(ui, &group, |ui| {
-            let mut groups = group_names(&self.accounts);
+            let mut groups = self.all_groups();
             if !groups.iter().any(|g| g == DEFAULT_GROUP) {
                 groups.push(DEFAULT_GROUP.to_owned());
             }
@@ -378,7 +404,7 @@ fn body(app: &mut App, ui: &mut Ui, id: AccountId, account: &Account) {
     app.focus_alias = false;
     let tab = app.panel_tab;
     let sign_in = app.sign_in(id);
-    let groups = group_names(&app.accounts);
+    let groups = app.all_groups();
     let monitors = app.monitors.clone();
     let mut check = false;
     let mut renew = None;
@@ -392,6 +418,8 @@ fn body(app: &mut App, ui: &mut Ui, id: AccountId, account: &Account) {
         id,
         hidden: hide.then_some(account),
         values: &mut draft.now,
+        member_of: account.groups().map(str::to_owned).collect(),
+        membership: None,
     };
     match tab {
         PanelTab::Details => {
@@ -422,6 +450,7 @@ fn body(app: &mut App, ui: &mut Ui, id: AccountId, account: &Account) {
         }
         PanelTab::Rules => form.rules(ui),
     }
+    let membership = form.membership.take();
     if let Err(why) = draft.edit() {
         widgets::remark(ui, Icon::Error, widgets::Tone::Error, &why);
     }
@@ -430,6 +459,11 @@ fn body(app: &mut App, ui: &mut Ui, id: AccountId, account: &Account) {
     }
     if let Some(on) = renew {
         app.set_auto_refresh(id, on);
+    }
+    if let Some((group, member)) = membership {
+        // A group being typed for the list heading counts first.
+        app.save_draft();
+        app.set_members(&group, vec![id], member);
     }
 }
 
@@ -449,6 +483,10 @@ struct Form<'a> {
     /// Set in hide-usernames mode, to mask text that would show its names.
     hidden: Option<&'a Account>,
     values: &'a mut Values,
+    /// Every group the account is in, the one it is listed under first.
+    member_of: Vec<String>,
+    /// A group to join or to leave.
+    membership: Option<(String, bool)>,
 }
 
 fn one_line<'t>(
@@ -463,6 +501,44 @@ fn one_line<'t>(
 }
 
 impl Form<'_> {
+    /// The groups it is in besides the one it is listed under.
+    fn other_groups(&mut self, ui: &mut Ui, groups: &[String]) {
+        let listed = self.member_of.first().cloned().unwrap_or_default();
+        form_row(ui, "Also in", LABEL, |ui, _| {
+            ui.vertical(|ui| {
+                for group in self.member_of.iter().skip(1) {
+                    let name = if self.mask(group) {
+                        "Hidden".to_owned()
+                    } else {
+                        GroupKey::parse(group).name
+                    };
+                    ui.horizontal(|ui| {
+                        let spoken = format!("Remove from group {name}");
+                        if ui.add(Button::only(Icon::Close, &spoken)).clicked() {
+                            self.membership = Some((group.clone(), false));
+                        }
+                        ui.add(egui::Label::new(&name).truncate());
+                    });
+                }
+                let width = Some(ui.available_width());
+                widgets::select(ui, "Add to group", "Add to group\u{2026}", width, |ui| {
+                    let others = groups.iter().filter(|g| !self.member_of.contains(g));
+                    let mut any = false;
+                    for group in others.filter(|g| **g != listed) {
+                        any = true;
+                        let name = GroupKey::parse(group).name;
+                        if widgets::menu_item(ui, Item::new(&name)).clicked() {
+                            self.membership = Some((group.clone(), true));
+                        }
+                    }
+                    if !any {
+                        widgets::hint(ui, "Make more groups on the Groups page.");
+                    }
+                });
+            });
+        });
+    }
+
     fn mask(&self, text: &str) -> bool {
         self.hidden.is_some_and(|account| gives_away(account, text))
     }
@@ -508,6 +584,7 @@ impl Form<'_> {
                 }
             });
         });
+        self.other_groups(ui, groups);
 
         let colour = widgets::palette(ui).text3;
         let count = self.values.description.chars().count();

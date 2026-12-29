@@ -3,6 +3,7 @@ use ram_core::mock::{MemoryVault, MockApi};
 use ram_core::scripts::{HostKind, ScriptHost};
 use ram_core::settings::RemoteSettings;
 use ram_core::traits::{ImportPreview, LegacyImporter, VaultKey};
+use ram_core::{JoinTarget, PlaceId};
 use ram_engine::Store;
 
 use super::*;
@@ -40,13 +41,33 @@ struct Rig {
 
 impl Rig {
     async fn new(scopes: &[RemoteScope], allow_power: bool) -> Self {
+        Self::build(scopes, allow_power, None).await
+    }
+
+    /// One that can start clients.
+    async fn with_clients(scopes: &[RemoteScope]) -> Self {
+        let parts = ram_engine::ClientParts {
+            launcher: Arc::new(ram_core::mock::MockLauncher::default()),
+            guard: Arc::new(ram_core::mock::MockGuard::default()),
+            processes: Arc::new(ram_core::mock::MockProcesses::default()),
+            log_folder: std::env::temp_dir().join("suigin-no-such-logs"),
+        };
+        Self::build(scopes, false, Some(parts)).await
+    }
+
+    async fn build(
+        scopes: &[RemoteScope],
+        allow_power: bool,
+        parts: Option<ram_engine::ClientParts>,
+    ) -> Self {
         let api = MockApi::default().with_user("FAKE-COOKIE-1", 1, "one");
         let api = Arc::new(api.with_user("FAKE-COOKIE-2", 2, "two"));
-        let engine = Engine::new(
-            Store::new(Arc::new(MemoryVault::default())),
-            api,
-            Arc::new(NoImporter),
-        );
+        let store = Store::new(Arc::new(MemoryVault::default()));
+        let importer = Arc::new(NoImporter);
+        let engine = match parts {
+            Some(parts) => Engine::with_clients(store, api, importer, parts),
+            None => Engine::new(store, api, importer),
+        };
         engine.unlock(VaultKey::WindowsUser).await.unwrap();
         engine
             .add_by_cookie(SecretString::new("FAKE-COOKIE-1".into()))
@@ -388,6 +409,19 @@ async fn every_action_answers_as_its_permission_says() {
             Status::Failed,
         ),
         ("switch_account", json!({}), vec![], Status::Failed),
+        // No group has that name, then both forms at once.
+        (
+            "switch_account",
+            json!({ "launch": "nobody" }),
+            vec![],
+            Status::Failed,
+        ),
+        (
+            "switch_account",
+            json!({ "group": "Default", "launch": "Default" }),
+            vec![],
+            Status::Failed,
+        ),
         (
             "post_scripts",
             json!({ "name": "a", "content": "x" }),
@@ -452,4 +486,33 @@ async fn notes_and_custom_fields_are_not_listed() {
     let listed = rig.ask("get_accounts", Value::Null, &[]).await;
     assert_eq!(listed.detail[0]["username"], "one");
     assert!(!listed.detail.to_string().contains("FAKE-NOTE"));
+}
+
+#[tokio::test]
+async fn a_group_is_launched_with_the_manage_permission() {
+    let rig = Rig::new(&[], false).await;
+    let payload = json!({ "launch": "Default" });
+    let refused = rig.ask("switch_account", payload, &[]).await;
+    assert_eq!(refused.detail, "This PC does not allow that action.");
+
+    let rig = Rig::with_clients(&[RemoteScope::Manage]).await;
+    let unknown = rig
+        .ask("switch_account", json!({ "launch": "nobody" }), &[])
+        .await;
+    assert_eq!(unknown.status, Status::Failed);
+    assert_eq!(unknown.detail, "That group no longer exists.");
+    let account = rig.engine.accounts().unwrap()[0].id;
+    let target = JoinTarget::Place {
+        place: PlaceId(1234),
+    };
+    let mut config = rig.engine.grouping().unwrap().config_or_default("Default");
+    config.places.insert(account, target);
+    rig.engine.save_group_config(config).await.unwrap();
+    let known = rig
+        .ask("switch_account", json!({ "launch": "Default" }), &[])
+        .await;
+    assert_eq!(known.status, Status::Ok, "{}", known.detail);
+    let extra = json!({ "launch": "Default", "session": "x" });
+    let extra = rig.ask("switch_account", extra, &[]).await;
+    assert_eq!(extra.detail, "The payload is not right for this action.");
 }

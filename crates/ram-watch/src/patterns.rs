@@ -28,6 +28,10 @@ pub enum Kind {
     /// Replication ended; says nothing about why.
     ReplicationEnded,
     LostConnection,
+    /// Captures the HTTP status of a failed sign-in request.
+    SignInError,
+    /// The client could not sign in and quits by itself.
+    SignInFailed,
     LeftGame,
     Closing,
     /// Recognised, changes nothing on its own.
@@ -106,6 +110,18 @@ const MESSAGES: &[(Channel, &str, Kind)] = &[
         NETWORK,
         r"^Lost connection with reason :",
         Kind::LostConnection,
+    ),
+    // Read in logs of client 0.751 (December 2026), confirmed. The client quits
+    // with an ordinary shutdown line afterwards.
+    (
+        Channel::Is("FLog::Warning"),
+        r"^WebLogin HTTP error, statusCode: (\d+)",
+        Kind::SignInError,
+    ),
+    (
+        Channel::Is("FLog::Warning"),
+        r"^WebLogin authentication is failed",
+        Kind::SignInFailed,
     ),
     // [L] confirmed
     (APP, r"^leaveUGCGameInternal", Kind::LeftGame),
@@ -215,6 +231,8 @@ mod tests {
             "Connection closed by server for reason: RCC: 288 (DisconnectServerShutdown)",
             "[FLog::Network] Disconnection Notification. Reason: 267",
             "[FLog::Network] Lost connection with reason : invented text",
+            "[FLog::Warning] WebLogin HTTP error, statusCode: 429",
+            "[FLog::Warning] WebLogin authentication is failed and App is quitting",
             "[FLog::SingleSurfaceApp] leaveUGCGameInternal",
             "[FLog::SingleSurfaceApp] shutDown: (stage:UGCGame).",
             "[FLog::Network] Sending disconnect with reason: 277",

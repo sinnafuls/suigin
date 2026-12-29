@@ -10,8 +10,8 @@ suigin launch <account> --place <id> --private-server <link>
 suigin launch <account> --follow <username or user ID>
 suigin done <account>
 suigin undone <account>
-suigin session list
-suigin session start <name>
+suigin group list
+suigin group launch <name>
 ```
 
 `status` prints counts and the version, never names: accounts, ok, expired,
@@ -25,7 +25,10 @@ keeps the state that says why. Through the app they need "List accounts" and
 or removing finished accounts is on. The app tells the completion webhook. With Suigin closed no webhook is sent.
 
 `<account>` is an alias, username or user ID, ignoring case. A name that fits two
-accounts is an error that lists them.
+accounts is an error that lists them. `<name>` of a group ignores case too.
+
+`group launch` leaves out finished, signed-out, restricted and running accounts.
+Through the app it succeeds even when that leaves none to start.
 
 Options for every command: `--json`, and `--password-stdin`, which reads the
 vault password from the first line of standard input. Without it, a protected
@@ -52,7 +55,7 @@ while the app's API is on.
 
 `suigin` opens the account file itself and waits for each launch to start or
 fail. The lock that lets several clients run belongs to the running program, so
-`session start` with several accounts stays open until those clients have
+`group launch` with several accounts stays open until those clients have
 closed. Ctrl+C ends it sooner and leaves them running. Your watcher settings
 apply while it is open, but timed switches between accounts run only in the app.
 
@@ -63,7 +66,7 @@ apply while it is open, but timed switches between accounts run only in the app.
 | 0 | Done |
 | 1 | Tried and failed |
 | 2 | Wrong command line, or an ambiguous name |
-| 3 | No such account or session, or no account file |
+| 3 | No such account or group, an empty group, or no account file |
 | 4 | Refused: password, token, permission, or the app's API is off |
 
 Problems go to standard error with what to do next.
@@ -76,12 +79,13 @@ One object on standard output. Fields are only added, never renamed.
 |---|---|
 | `list` | `{"accounts": [Account]}`, as in the local API |
 | `status` | `Status`, as in the local API |
-| `session list` | `{"sessions": [{"id", "name", "entries": [{"account", "target"}]}]}` |
+| `group list` | `{"groups": [{"name", "accounts": [account ID]}]}` |
 | `done`, `undone` | `{"account", "done"}`, what was asked for |
 | `launch` | `{"launches": [{"account", "status", "message"?, "next_step"?}]}` |
-| `session start` | the same, with `"session": <id>` |
+| `group launch` | the same, with `"group": <name>`; through the app also `"queued": <count>` |
 
 `status` is `started`, `failed` or `cancelled` with Suigin closed, and `queued`
-when handed to the app. With `--json`, an error is the last line of standard
+when handed to the app. The app does not say which accounts of a group it took,
+so `launches` is empty unless it took them all. With `--json`, an error is the last line of standard
 error: `{"error": {"code", "message", "next_step"}}`. Errors in the command line
 itself are plain text.

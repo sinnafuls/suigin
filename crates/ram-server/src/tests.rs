@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use ram_core::mock::{MemoryVault, MockApi, MockGuard, MockLauncher, MockProcesses};
 use ram_core::roblox::GameServer;
-use ram_core::settings::{ApiScope, Session, SessionEntry};
+use ram_core::settings::ApiScope;
 use ram_core::traits::{ImportPreview, LegacyImporter, VaultKey};
 use ram_core::{AccountId, JobId, JoinTarget, PlaceId, PrivateCode, SecretString, VaultError};
 use ram_engine::{ClientParts, Engine, Store};
@@ -15,6 +15,7 @@ use super::*;
 
 mod chaos;
 mod done;
+mod groups;
 
 struct NoImporter;
 
@@ -36,6 +37,9 @@ const ALL: [ApiScope; 6] = [
     ApiScope::ReadCookies,
 ];
 
+/// Holds the first account, with a private server of its own in the group.
+const GROUP: &str = "Fake group";
+
 const JOB: &str = "11111111-2222-3333-4444-555555555555";
 
 struct Rig {
@@ -45,7 +49,6 @@ struct Rig {
     server: Option<Handle>,
     token: String,
     first: AccountId,
-    session: Uuid,
     folder: tempfile::TempDir,
 }
 
@@ -124,22 +127,11 @@ impl Rig {
             })
             .await
             .unwrap();
-        let session = Session {
-            id: Uuid::new_v4(),
-            name: "Fake session".into(),
-            entries: vec![SessionEntry {
-                account: first,
-                target: private,
-                window: None,
-                server: None,
-            }],
-            hotkey: None,
-            pool: None,
-            mode: Default::default(),
-            rotation: Default::default(),
-        };
-        let id = session.id;
-        engine.save_session(session).await.unwrap();
+        engine.create_group(GROUP).await.unwrap();
+        engine.set_members(GROUP, &[first], true).await.unwrap();
+        let mut config = engine.grouping().unwrap().config_or_default(GROUP);
+        config.places.insert(first, private);
+        engine.save_group_config(config).await.unwrap();
         let mut settings = engine.settings().unwrap();
         settings.api.enabled = true;
         settings.launch.delay = std::time::Duration::ZERO;
@@ -156,7 +148,6 @@ impl Rig {
             server: Some(server),
             token,
             first,
-            session: id,
             folder,
         }
     }
@@ -254,7 +245,6 @@ fn routes(rig: &Rig) -> Vec<(&'static str, String, String, Option<ApiScope>, u16
         ReadAccounts as Read, ReadCookies as Cookies,
     };
     let id = rig.first;
-    let session = rig.session;
     let account = format!(r#""account":"{id}""#);
     let mut all = Vec::new();
     let mut add = |method, path: String, body: &str, scope, status| {
@@ -318,11 +308,12 @@ fn routes(rig: &Rig) -> Vec<(&'static str, String, String, Option<ApiScope>, u16
     add("GET", "/v1/clients".into(), "", Some(Read), 200);
     let close = r#"{"pid":4,"started":1}"#;
     add("POST", "/v1/clients/close".into(), close, Some(Launch), 404);
-    add("GET", "/v1/sessions".into(), "", Some(Read), 200);
+    add("GET", "/v1/groups".into(), "", Some(Read), 200);
+    let group = format!(r#"{{"group":"{GROUP}"}}"#);
     add(
         "POST",
-        format!("/v1/sessions/{session}/start"),
-        "",
+        "/v1/groups/launch".into(),
+        &group,
         Some(Launch),
         200,
     );
@@ -624,7 +615,7 @@ async fn lists_and_events_hold_no_cookie_or_private_code() {
     let paths = [
         "/v1/accounts".to_owned(),
         format!("/v1/accounts/{}", rig.first),
-        "/v1/sessions".to_owned(),
+        "/v1/groups".to_owned(),
         "/v1/clients".to_owned(),
         "/GetAccounts".to_owned(),
         "/GetAccountsJson?IncludeCookies=true".to_owned(),

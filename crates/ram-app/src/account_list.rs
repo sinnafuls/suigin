@@ -1,5 +1,6 @@
 //! What the account list shows and how it reacts, without any drawing.
 
+use ram_core::groups::{Grouping, all_names};
 use std::collections::{BTreeSet, HashSet};
 
 use ram_core::{Account, AccountId, GroupKey};
@@ -37,7 +38,8 @@ fn group_order(raw: &str) -> (bool, Option<u16>, String, String) {
     )
 }
 
-/// Raw group strings in display order.
+/// The headings of the list: the raw group each account is listed under, in
+/// display order.
 pub(crate) fn group_names(accounts: &[Account]) -> Vec<String> {
     let mut names: Vec<String> = accounts
         .iter()
@@ -49,15 +51,23 @@ pub(crate) fn group_names(accounts: &[Account]) -> Vec<String> {
     names
 }
 
+/// Every group there is, those without an account too, in display order.
+pub(crate) fn all_group_names(accounts: &[Account], grouping: &Grouping) -> Vec<String> {
+    let all = all_names(accounts, grouping).into_iter();
+    let mut names: Vec<String> = all.map(str::to_owned).collect();
+    names.sort_by_cached_key(|raw| group_order(raw));
+    names
+}
+
 fn matches(account: &Account, needle: &str) -> bool {
     needle.is_empty()
         || [
             account.alias.as_str(),
             &account.username,
             account.display_name.as_deref().unwrap_or(""),
-            &account.group,
         ]
-        .iter()
+        .into_iter()
+        .chain(account.groups())
         .any(|text| text.to_lowercase().contains(needle))
         || account.user_id.to_string() == needle
 }

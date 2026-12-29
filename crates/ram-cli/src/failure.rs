@@ -39,6 +39,16 @@ impl Failure {
         }
     }
 
+    pub fn nothing_to_start() -> Self {
+        Self::new(
+            Exit::Failed,
+            "nothing_to_start",
+            "No account of that group can be started now.",
+            "Finished, signed-out, restricted and running accounts are left out, and one \
+             without a game needs a default place for the group.",
+        )
+    }
+
     pub fn no_vault() -> Self {
         Self::new(
             Exit::NotFound,
@@ -53,7 +63,7 @@ impl From<EngineError> for Failure {
     fn from(error: EngineError) -> Self {
         let (exit, code) = match &error {
             EngineError::NoSuchAccount => (Exit::NotFound, "no_such_account"),
-            EngineError::NoSuchSession => (Exit::NotFound, "no_such_session"),
+            EngineError::NoSuchGroup => (Exit::NotFound, "no_such_group"),
             EngineError::Locked => (Exit::Refused, "locked"),
             EngineError::Vault(VaultError::Decrypt | VaultError::PasswordRequired) => {
                 (Exit::Refused, "wrong_password")

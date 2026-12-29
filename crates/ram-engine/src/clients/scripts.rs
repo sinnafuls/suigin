@@ -478,7 +478,7 @@ impl Engine {
                 .into_iter()
                 .filter_map(|(id, process)| {
                     let account = &store::find(data, id)?.account;
-                    let goal = data.schedules.goal_for(id, &account.group);
+                    let goal = data.schedules.goal_of(account);
                     Some(Subject {
                         id,
                         process,
@@ -644,7 +644,7 @@ impl Engine {
         let still = self.store.read(|data| {
             store::find(data, account).is_some_and(|r| {
                 r.account.state.kind == StateKind::Ok
-                    && data.schedules.goal_for(account, &r.account.group).is_some()
+                    && data.schedules.goal_of(&r.account).is_some()
             })
         });
         // A kicked account is left for the user to look at.

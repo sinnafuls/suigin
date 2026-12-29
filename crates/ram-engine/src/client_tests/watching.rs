@@ -25,7 +25,7 @@ impl Rig {
     }
 
     /// Scans every 30 seconds, from `from` to `to` inclusive.
-    async fn watch(&self, from: u64, to: u64) {
+    pub(super) async fn watch(&self, from: u64, to: u64) {
         for second in (from..=to).step_by(30) {
             self.engine.scan(at(second)).await.unwrap();
         }
@@ -314,7 +314,7 @@ async fn a_client_with_no_known_game_is_not_restarted() {
 
 /// A client of the first account that this run of the app did not start, with
 /// its log, which shows no game.
-async fn found_running(rig: &Rig) {
+pub(super) async fn found_running(rig: &Rig) {
     let tracker = BrowserTrackerId(42);
     rig.engine
         .edit_account(rig.first, |a| a.browser_tracker_id = Some(tracker))

@@ -5,13 +5,12 @@
 //! them depends on eframe's event loop, which does not pass on the messages of
 //! other windows and may sleep while the main window is hidden.
 
-use uuid::Uuid;
-
 use super::hotkeys::Hotkey;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Tray {
-    pub sessions: Vec<(Uuid, String)>,
+    /// The raw names of the groups that can be launched.
+    pub groups: Vec<String>,
     pub running: usize,
     /// Shown when the pointer rests on the icon.
     pub status: String,
@@ -22,9 +21,19 @@ pub(crate) enum DesktopEvent {
     /// Bring the window back.
     Show,
     Exit,
-    Start(Uuid),
-    /// Hotkeys Windows would not give, by session.
-    Refused(Vec<Uuid>),
+    /// Picked from the menu, or its hotkey was pressed.
+    Run(Action),
+    /// Hotkeys Windows would not give, by what they do.
+    Refused(Vec<Action>),
+}
+
+/// What a tray menu item or a global hotkey does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Action {
+    /// Launch the group of this raw name.
+    Launch(String),
+    CloseClient,
+    Arrange,
 }
 
 pub(crate) type Listener = Box<dyn Fn(DesktopEvent) + Send>;
@@ -36,7 +45,7 @@ pub(crate) trait Desktop: Send + Sync {
     fn tray(&self, tray: Option<Tray>);
     fn notify(&self, title: &str, body: &str);
     /// Replaces every hotkey registered before.
-    fn hotkeys(&self, keys: Vec<(Uuid, Hotkey)>);
+    fn hotkeys(&self, keys: Vec<(Action, Hotkey)>);
     /// Opens an `https` address in the browser.
     fn open(&self, address: &'static str);
     /// Removes the icon before the process ends. Waits for that.
@@ -48,6 +57,7 @@ pub(crate) use win::{Windows, quit_running, show_running};
 mod win {
     #![allow(unsafe_code)]
 
+    use ram_core::account::GroupKey;
     use std::cell::RefCell;
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt;
@@ -77,7 +87,7 @@ mod win {
         WM_TIMER, WNDCLASSW,
     };
 
-    use super::{Desktop, DesktopEvent, Listener, Tray};
+    use super::{Action, Desktop, DesktopEvent, Listener, Tray};
     use crate::services::hotkeys::Hotkey;
 
     const CLASS: &str = "SuiginShell";
@@ -96,13 +106,13 @@ mod win {
     const KEY_SELECT: u32 = NIN_SELECT | 1;
     const OPEN: usize = 1;
     const EXIT: usize = 2;
-    const FIRST_SESSION: usize = 100;
+    const FIRST_GROUP: usize = 100;
 
     enum Command {
         Listen(Listener),
         Tray(Option<Tray>),
         Notify(String, String),
-        Hotkeys(Vec<(uuid::Uuid, Hotkey)>),
+        Hotkeys(Vec<(Action, Hotkey)>),
         Open(&'static str),
     }
 
@@ -111,7 +121,7 @@ mod win {
         listener: Option<Listener>,
         tray: Option<Tray>,
         /// By the number each was registered under.
-        hotkeys: Vec<(uuid::Uuid, Hotkey)>,
+        hotkeys: Vec<(Action, Hotkey)>,
         show: u32,
         quit: u32,
         taskbar: u32,
@@ -201,7 +211,7 @@ mod win {
             self.send(Command::Notify(title.to_owned(), body.to_owned()));
         }
 
-        fn hotkeys(&self, keys: Vec<(uuid::Uuid, Hotkey)>) {
+        fn hotkeys(&self, keys: Vec<(Action, Hotkey)>) {
             self.send(Command::Hotkeys(keys));
         }
 
@@ -448,7 +458,7 @@ mod win {
                         // SAFETY: plain values; the window is this thread's.
                         unsafe { RegisterHotKey(window, *id as i32, modifiers, key.key) == 0 }
                     })
-                    .map(|(_, (session, _))| *session)
+                    .map(|(_, (action, _))| action.clone())
                     .collect();
                 if !refused.is_empty() {
                     with(|state| state.tell(DesktopEvent::Refused(refused)));
@@ -482,16 +492,12 @@ mod win {
         }
     }
 
-    /// The session of a `WM_HOTKEY`. Any program can post one, and one for an
+    /// The action of a `WM_HOTKEY`. Any program can post one, and one for an
     /// earlier registration may still be queued, so the keys must match too.
-    fn pressed(
-        hotkeys: &[(uuid::Uuid, Hotkey)],
-        wparam: WPARAM,
-        lparam: LPARAM,
-    ) -> Option<uuid::Uuid> {
-        let (session, key) = hotkeys.get(wparam)?;
+    fn pressed(hotkeys: &[(Action, Hotkey)], wparam: WPARAM, lparam: LPARAM) -> Option<Action> {
+        let (action, key) = hotkeys.get(wparam)?;
         let (modifiers, code) = (lparam as u32 & 0xffff, lparam as u32 >> 16);
-        (key.modifiers == modifiers && key.key == code).then_some(*session)
+        (key.modifiers == modifiers && key.key == code).then(|| action.clone())
     }
 
     /// The tray's menu. Returns what was picked.
@@ -505,23 +511,24 @@ mod win {
         // SAFETY: the menus are created, used and destroyed here; destroying
         // the outer one destroys the submenu attached to it.
         let picked = unsafe {
-            let (all, sessions) = (CreatePopupMenu(), CreatePopupMenu());
+            let (all, groups) = (CreatePopupMenu(), CreatePopupMenu());
             item(all, MF_STRING, OPEN, "Open Suigin");
-            for (at, (_, name)) in tray.sessions.iter().enumerate() {
-                item(sessions, MF_STRING, FIRST_SESSION + at, name);
+            for (at, group) in tray.groups.iter().enumerate() {
+                let name = GroupKey::parse(group).name;
+                item(groups, MF_STRING, FIRST_GROUP + at, &name);
             }
-            let flags = if tray.sessions.is_empty() {
-                DestroyMenu(sessions);
+            let flags = if tray.groups.is_empty() {
+                DestroyMenu(groups);
                 MF_STRING | MF_GRAYED
             } else {
                 MF_POPUP
             };
-            let inner = if tray.sessions.is_empty() {
+            let inner = if tray.groups.is_empty() {
                 0
             } else {
-                sessions as usize
+                groups as usize
             };
-            item(all, flags, inner, "Start session");
+            item(all, flags, inner, "Launch group");
             let running = match tray.running {
                 1 => "1 client running".to_owned(),
                 count => format!("{count} clients running"),
@@ -541,8 +548,8 @@ mod win {
             OPEN => Some(DesktopEvent::Show),
             EXIT => Some(DesktopEvent::Exit),
             at => {
-                let session = tray.sessions.get(at.checked_sub(FIRST_SESSION)?)?;
-                Some(DesktopEvent::Start(session.0))
+                let group = tray.groups.get(at.checked_sub(FIRST_GROUP)?)?;
+                Some(DesktopEvent::Run(Action::Launch(group.clone())))
             }
         }
     }
@@ -589,8 +596,8 @@ mod win {
             }
             WM_HOTKEY => {
                 with(|state| {
-                    if let Some(session) = pressed(&state.hotkeys, wparam, lparam) {
-                        state.tell(DesktopEvent::Start(session));
+                    if let Some(action) = pressed(&state.hotkeys, wparam, lparam) {
+                        state.tell(DesktopEvent::Run(action));
                     }
                 });
                 return 0;
@@ -674,16 +681,16 @@ mod win {
 
         #[test]
         fn a_hotkey_message_must_name_the_registered_keys() {
-            let session = uuid::Uuid::from_u128(1);
+            let action = Action::Launch("Farm".to_owned());
             let keys = [(
-                session,
+                action.clone(),
                 Hotkey {
                     modifiers: 2,
                     key: 0x41,
                 },
             )];
             let message = |modifiers: isize, key: isize| key << 16 | modifiers;
-            assert_eq!(pressed(&keys, 0, message(2, 0x41)), Some(session));
+            assert_eq!(pressed(&keys, 0, message(2, 0x41)), Some(action));
             assert_eq!(pressed(&keys, 0, message(2, 0x42)), None);
             assert_eq!(pressed(&keys, 0, message(6, 0x41)), None);
             assert_eq!(pressed(&keys, 0, 0), None);
@@ -703,7 +710,7 @@ pub(crate) mod tests {
     pub(crate) struct FakeDesktop {
         pub trays: Mutex<Vec<Option<Tray>>>,
         pub notes: Mutex<Vec<(String, String)>>,
-        pub keys: Mutex<Vec<Vec<(Uuid, Hotkey)>>>,
+        pub keys: Mutex<Vec<Vec<(Action, Hotkey)>>>,
         pub opened: Mutex<Vec<&'static str>>,
     }
 
@@ -724,7 +731,7 @@ pub(crate) mod tests {
                 .push((title.to_owned(), body.to_owned()));
         }
 
-        fn hotkeys(&self, keys: Vec<(Uuid, Hotkey)>) {
+        fn hotkeys(&self, keys: Vec<(Action, Hotkey)>) {
             self.keys
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)

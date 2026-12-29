@@ -8,7 +8,7 @@ use hyper::header::{self, HeaderValue};
 use hyper::{Method, Request, StatusCode};
 use hyper_util::rt::TokioIo;
 use ram_core::{AccountId, SecretString, StatusCounts};
-use ram_server::{AccountView, LaunchSpec, SessionView};
+use ram_server::{AccountView, GroupView, LaunchSpec};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
@@ -145,8 +145,8 @@ impl Api {
         serde_json::from_value(value).map_err(|_| bad_reply())
     }
 
-    pub async fn sessions(&self) -> Result<Vec<SessionView>, Failure> {
-        self.list("/v1/sessions", "sessions").await
+    pub async fn groups(&self) -> Result<Vec<GroupView>, Failure> {
+        self.list("/v1/groups", "groups").await
     }
 
     pub async fn set_done(&self, account: AccountId, done: bool) -> Result<(), Failure> {
@@ -184,7 +184,8 @@ impl Api {
         };
         let reply = self.call(Method::POST, path, Some(body)).await?;
         let report = Launches {
-            session: None,
+            group: None,
+            queued: None,
             launches: vec![queued(account)],
         };
         output.show(&report, || {
@@ -197,22 +198,26 @@ impl Api {
         Ok(())
     }
 
-    pub async fn start_session(
+    pub async fn launch_group(
         &self,
-        session: &SessionView,
+        group: &GroupView,
         output: &mut Output<'_>,
     ) -> Result<(), Failure> {
-        let path = format!("/v1/sessions/{}/start", session.id);
-        let reply = self.call(Method::POST, &path, None).await?;
+        let body = json!({ "group": group.name });
+        let reply = self
+            .call(Method::POST, "/v1/groups/launch", Some(body))
+            .await?;
+        let count = reply["queued"].as_u64().ok_or_else(bad_reply)?;
+        let all = count == group.accounts.len() as u64;
+        let members = group.accounts.iter().filter(|_| all);
+        // 0 is not a failure: all of the group may be running already.
         let report = Launches {
-            session: Some(session.id),
-            launches: session.entries.iter().map(|e| queued(e.account)).collect(),
+            group: Some(group.name.clone()),
+            queued: Some(count),
+            launches: members.map(|&id| queued(id)).collect(),
         };
         output.show(&report, || {
-            format!(
-                "Handed to Suigin, which is starting {} account(s).",
-                reply["queued"]
-            )
+            format!("Handed to Suigin, which is starting {count} account(s).")
         });
         Ok(())
     }

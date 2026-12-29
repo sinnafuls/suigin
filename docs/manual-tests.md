@@ -322,7 +322,7 @@ sign-in.
 1. Turn them on. With a client in front, press Ctrl+Alt+R. Pass: that client
    closes. With another program in front, nothing happens.
 2. Press Ctrl+Alt+Q. Pass: the windows are arranged.
-3. Give a session Ctrl+Alt+R. Pass: Settings, Windows and a notice say so.
+3. Give a group Ctrl+Alt+R. Pass: Settings, Windows and a notice say so.
 
 ### 34. Processor limit and mute
 
@@ -576,8 +576,8 @@ accounts. Pass: one joins each, the link is never shown, and a share link works.
 
 ### 81. Assigned servers
 
-Set the group to **Assigned** and give each account a server, then start a session with the same pool in **Assigned**.
-Pass: each account joins the server chosen for it; one without a choice joins its own game.
+Set the group to **Assigned**, give each account a server and launch the group. Pass: each account joins the server
+chosen for it; one without a choice joins its own game.
 
 ### 82. A script reports done
 
@@ -585,10 +585,10 @@ With rotation and a done group set and the API allowed to edit and launch, run t
 [local-api.md](local-api.md) in the game. Pass: within a few seconds that client closes, the next account joins the
 same server in the same window position, and the finished one is in the done group.
 
-### 83. Session rotation
+### 83. Replacements from another group
 
-Start a session that replaces finished accounts from a second group and mark one. Pass: the replacement takes its
-entry, and the saved session shows it.
+In a group with **Replace finished accounts** on, choose a second group in **Replacements come from** and mark a
+running account as done. Pass: an account of the second group takes its server and window and is now in both.
 
 ### 84. Rotation without multi-instance
 
@@ -598,6 +598,26 @@ Pass: the first is replaced; the second waits and says so once.
 ### 85. A kicked account is left alone
 
 Get one client kicked, then mark its account done. Pass: its client stays open and nothing is started for it.
+
+### 86. Rejoin after a refused sign-in
+
+UNVERIFIED LIVE. With Rejoin on for a group and multi-instance on, launch enough spare accounts with the delay at its
+shortest that Roblox refuses a sign-in (HTTP 429, "too many sign-ins"), and leave the refused client alone. Pass: a
+notice says so, the account is launched again after about a minute, and later launches are a minute apart. Then close
+a healthy client by hand. Pass: it is not rejoined.
+
+### 87. Opening a 1.1.0 account file with sessions
+
+With version 1.1.0 and a test data folder, save two sessions, one named like an existing group that holds other
+accounts, each with its own games, window positions and a hotkey. Open the file with this version. Pass: each session
+is a group of its name (the second one `Name 2`) with the same accounts, games, windows and hotkey, and launching it
+does what the session did. No other account is in those groups.
+
+### 88. Fit to screen
+
+UNVERIFIED LIVE. In Groups, turn on **Fit to screen** for a group and launch it. Pass: when all clients are in game
+their windows fill the monitor without overlapping. Try 1, 2 and 3 rows, and a monitor scaled above 100 %. Note the
+smallest window Roblox accepts: below it the windows overlap. Close one: the others grow. Drag one: it stays.
 
 ### 60. WebShare residential session checks
 

@@ -1,6 +1,6 @@
 //! Finding what the user named. Names ignore case.
 
-use ram_server::{AccountView, SessionView};
+use ram_server::{AccountView, GroupView};
 
 use crate::{Exit, Failure};
 
@@ -50,28 +50,25 @@ pub(crate) fn account<'a>(
     }
 }
 
-pub(crate) fn session<'a>(
-    sessions: &'a [SessionView],
-    name: &str,
-) -> Result<&'a SessionView, Failure> {
-    let matches: Vec<_> = sessions.iter().filter(|s| same(&s.name, name)).collect();
+pub(crate) fn group<'a>(groups: &'a [GroupView], name: &str) -> Result<&'a GroupView, Failure> {
+    let matches: Vec<_> = groups.iter().filter(|g| same(&g.name, name)).collect();
     match matches.as_slice() {
         [one] => Ok(one),
         [] => Err(Failure::new(
             Exit::NotFound,
-            "no_such_session",
-            format!("There is no session called \"{name}\"."),
-            "Run `suigin session list` to see the sessions.",
+            "no_such_group",
+            format!("There is no group called \"{name}\"."),
+            "Run `suigin group list` to see the groups.",
         )),
         many => {
             let list: Vec<_> = many
                 .iter()
-                .map(|s| format!("{} ({} accounts)", s.name, s.entries.len()))
+                .map(|g| format!("{} ({} accounts)", g.name, g.accounts.len()))
                 .collect();
             Err(Failure::new(
                 Exit::Usage,
                 "ambiguous_name",
-                format!("\"{name}\" matches several sessions: {}.", list.join("; ")),
+                format!("\"{name}\" matches several groups: {}.", list.join("; ")),
                 "Rename one of them in Suigin.",
             ))
         }

@@ -1,12 +1,11 @@
 //! The command palette: Ctrl+K and the search box of the sidebar.
 
 use eframe::egui::{self, Align2, Key, Modifiers, Sense, Ui, WidgetInfo, accesskit::Role, vec2};
-use ram_core::account::JoinTarget;
+use ram_core::account::{GroupKey, JoinTarget};
 use ram_core::roblox::PresenceKind;
 use ram_core::{Account, AccountId};
-use uuid::Uuid;
 
-use crate::app::App;
+use crate::app::{App, Tab};
 use crate::browser;
 use crate::dialog::Dialog;
 use crate::icons::{self, Icon};
@@ -28,7 +27,7 @@ pub(crate) struct PaletteState {
 #[derive(Clone)]
 pub(crate) enum Choice {
     Account(AccountId),
-    Session(Uuid),
+    Group(String),
     Game(JoinTarget),
     Page(Page),
     Action(&'static Action),
@@ -54,7 +53,7 @@ fn one_selected(app: &App) -> bool {
     app.selection.only().is_some()
 }
 
-static ACTIONS: [Action; 12] = [
+static ACTIONS: [Action; 13] = [
     Action {
         name: "Add account with Quick Log In",
         icon: Icon::Plus,
@@ -122,6 +121,12 @@ static ACTIONS: [Action; 12] = [
         icon: Icon::List,
         enabled: |app| app.accounts.len() > 1,
         run: |app| app.dialog = Some(Dialog::SortByName),
+    },
+    Action {
+        name: "Edit the config",
+        icon: Icon::Code,
+        enabled: always,
+        run: |app| app.open_settings(Tab::Config),
     },
     Action {
         name: "Hide or show usernames",
@@ -223,18 +228,21 @@ fn results(app: &App, query: &str) -> Vec<(&'static str, Vec<Entry>)> {
         .filter_map(|(at, account)| account_entry(app, query, at, account))
         .collect();
 
-    let sessions = app
-        .engine
-        .sessions()
-        .unwrap_or_default()
+    let groups = app
+        .all_groups()
         .into_iter()
-        .filter_map(|session| {
+        .filter_map(|group| {
             let entry = Entry {
-                choice: Choice::Session(session.id),
-                icon: Icon::Sessions,
-                note: format!("{} accounts", session.entries.len()),
-                end: session.hotkey.unwrap_or_default(),
-                name: session.name,
+                icon: Icon::User,
+                note: format!("{} accounts", app.members_of(&group).len()),
+                end: app
+                    .groups
+                    .data
+                    .config(&group)
+                    .and_then(|c| c.hotkey.clone())
+                    .unwrap_or_default(),
+                name: format!("Launch group {}", GroupKey::parse(&group).name),
+                choice: Choice::Group(group),
             };
             Some((score(query, &entry.name)?, entry))
         })
@@ -293,7 +301,7 @@ fn results(app: &App, query: &str) -> Vec<(&'static str, Vec<Entry>)> {
 
     [
         ("Accounts", closest(accounts, MOST).collect::<Vec<_>>()),
-        ("Sessions", closest(sessions, MOST).collect()),
+        ("Groups", closest(groups, MOST).collect()),
         ("Games", closest(games, MOST).collect()),
         ("Actions", closest(actions, usize::MAX).collect()),
     ]
@@ -358,7 +366,7 @@ pub(super) fn show(app: &App, ui: &mut Ui, state: &mut PaletteState) -> Option<C
     let enter = pressed(ui, Key::Enter);
 
     let edit = egui::TextEdit::singleline(&mut state.query)
-        .hint_text("Search accounts, games, sessions and actions")
+        .hint_text("Search accounts, games, groups and actions")
         .desired_width(f32::INFINITY);
     let field = widgets::field(ui, edit);
     field.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "Search everything"));
@@ -426,7 +434,7 @@ impl App {
                 self.selection.set(id);
                 self.scroll_to_cursor = true;
             }
-            Choice::Session(id) => self.start_session(id),
+            Choice::Group(group) => self.launch_group(group),
             Choice::Game(target) => {
                 self.open_accounts();
                 self.pick_game(&target);

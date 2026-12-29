@@ -1,7 +1,7 @@
 //! Launching a whole group, and replacing finished accounts. A child of
 //! `clients`, which holds the queue and the watcher.
 //!
-//! An account that is marked as done in a group, or in a started session, with
+//! An account that is marked as done in a group with
 //! rotation on has its client closed and another account started in its place.
 //! Only the done mark does this: an account Roblox kicked, signed out or
 //! restricted is left where it is.
@@ -13,8 +13,7 @@ use ram_core::groups::{JoinMode, pool_target};
 use ram_core::instance::WindowRect;
 use ram_core::schedule::may_switch_to;
 use ram_core::traits::VaultData;
-use ram_core::{AccountId, Event, JoinTarget, Severity, StateKind};
-use uuid::Uuid;
+use ram_core::{Account, AccountId, Event, JoinTarget, Severity, StateKind};
 
 use super::schedules::kicked;
 use super::{Clients, Goal, Start, blocking, lock, multi_instance};
@@ -24,8 +23,6 @@ use crate::{Engine, EngineError, store};
 pub(super) struct State {
     /// Finished accounts that were not dealt with yet.
     pending: Vec<Pending>,
-    /// Sessions started since the app started, the latest last.
-    active: Vec<Uuid>,
 }
 
 #[derive(Clone, Copy)]
@@ -48,12 +45,6 @@ impl State {
     }
 }
 
-/// What rotates a finished account.
-enum Scope {
-    Session(Uuid),
-    Group,
-}
-
 enum Step {
     Finished,
     /// Waits for the group's timed switch.
@@ -62,24 +53,18 @@ enum Step {
     Wait(Option<&'static str>),
 }
 
-fn scope(data: &VaultData, account: AccountId, active: &[Uuid]) -> Option<Scope> {
-    let session = active.iter().rev().find_map(|id| {
-        let session = data.sessions.iter().find(|s| s.id == *id)?;
-        let has = session.entries.iter().any(|e| e.account == account);
-        (session.rotation.enabled && has).then_some(Scope::Session(session.id))
-    });
-    session.or_else(|| {
-        let group = &store::find(data, account)?.account.group;
-        let config = data.grouping.config(group)?;
-        config.rotation.enabled.then_some(Scope::Group)
-    })
+/// The group that replaces the account when it is finished.
+fn scope(data: &VaultData, account: AccountId) -> Option<String> {
+    let mut groups = store::find(data, account)?.account.rule_groups();
+    let rotates = |g: &&str| data.grouping.config(g).is_some_and(|c| c.rotation.enabled);
+    groups.find(rotates).map(str::to_owned)
 }
 
 impl Engine {
     /// Starts every account of a group that can be started and is not running.
     /// Returns how many were queued.
     pub fn launch_group(self: &Arc<Self>, group: &str) -> Result<usize, EngineError> {
-        self.clients()?;
+        let clients = self.clients()?;
         // Asked first: the watcher is not looked at while the data is held.
         let busy: HashSet<AccountId> = self
             .accounts()?
@@ -90,10 +75,9 @@ impl Engine {
         let (jobs, homeless) = self.store.read(|data| {
             let mut jobs = Vec::new();
             let mut homeless = 0;
+            let config = data.grouping.config(group);
             let able = data.accounts.iter().filter(|r| {
-                r.account.group == group
-                    && r.cookie.is_some()
-                    && may_switch_to(r.account.state.kind)
+                r.account.is_in(group) && r.cookie.is_some() && may_switch_to(r.account.state.kind)
             });
             // A running account keeps its turn, so that the others do not
             // move onto its server.
@@ -106,7 +90,8 @@ impl Engine {
                         account.id,
                         Goal {
                             target,
-                            window: None,
+                            window: config.and_then(|c| c.windows.get(&account.id).copied()),
+                            group: Some(group.to_owned()),
                         },
                     )),
                     None => homeless += 1,
@@ -121,27 +106,28 @@ impl Engine {
                 next_step: Some("Set a default place for the group.".to_owned()),
             });
         } else if jobs.is_empty() {
+            let waits = |a: &Account| a.is_in(group) && clients.queue.knows(a.id);
+            let (message, next_step) = if self.accounts()?.iter().any(waits) {
+                (
+                    "The group is already waiting to launch.",
+                    "Its accounts start one after another.",
+                )
+            } else {
+                (
+                    "No account of the group can be started now.",
+                    "Finished, signed-out, restricted and running accounts are left out.",
+                )
+            };
             self.emit(Event::Notice {
                 severity: Severity::Info,
-                message: "No account of the group can be started now.".to_owned(),
-                next_step: Some(
-                    "Finished, signed-out, restricted and running accounts are left out."
-                        .to_owned(),
-                ),
+                message: message.to_owned(),
+                next_step: Some(next_step.to_owned()),
             });
         }
         if jobs.is_empty() {
             return Ok(0);
         }
         self.launch_goals(jobs)
-    }
-
-    pub(super) fn session_started(&self, session: Uuid) {
-        if let Some(clients) = &self.clients {
-            let mut state = lock(&clients.rotation);
-            state.active.retain(|id| *id != session);
-            state.active.push(session);
-        }
     }
 
     /// Called for each done mark that changes, while the data is being changed.
@@ -157,7 +143,7 @@ impl Engine {
         };
         let mut state = lock(&clients.rotation);
         state.pending.retain(|p| p.account != account);
-        if done && self.acts_by_itself() && scope(data, account, &state.active).is_some() {
+        if done && self.acts_by_itself() && scope(data, account).is_some() {
             state.pending.push(Pending {
                 account,
                 was_playing,
@@ -221,7 +207,6 @@ impl Engine {
         account: AccountId,
         was_playing: bool,
     ) -> Step {
-        let active = lock(&clients.rotation).active.clone();
         let Ok(settings) = self.settings() else {
             return Step::Wait(None);
         };
@@ -230,13 +215,13 @@ impl Engine {
             if record.account.state.kind != StateKind::Done {
                 return None;
             }
-            let group = record.account.group.clone();
+            let group = scope(data, account)?;
             let switched = data.schedules.switch(&group).is_some_and(|s| s.enabled);
-            Some((scope(data, account, &active)?, group, switched))
+            Some((group, switched))
         }) else {
             return Step::Wait(None);
         };
-        let Some((scope, group, switched)) = found else {
+        let Some((group, switched)) = found else {
             return Step::Finished;
         };
         // It stays on screen for the user to see.
@@ -291,7 +276,7 @@ impl Engine {
             }
         }
         let was = goal.as_ref().map(|g| g.target.clone());
-        let next = self.replacement(clients, account, &group, &scope, was);
+        let next = self.replacement(clients, account, &group, was);
         let Some((next, mut target_goal)) = next else {
             self.put_away(account, &group, None).await;
             self.say_not_replaced(
@@ -310,11 +295,7 @@ impl Engine {
         }
         let mut goal = target_goal.0;
         goal.window = goal.window.or(rect);
-        let session = match scope {
-            Scope::Session(id) => Some((id, next)),
-            Scope::Group => None,
-        };
-        self.put_away(account, &group, session).await;
+        self.put_away(account, &group, Some(next)).await;
         lock(&clients.watch).forget_failures(next);
         let start = Start {
             automatic: false,
@@ -336,14 +317,13 @@ impl Engine {
         rect.ok()?.ok()
     }
 
-    /// The next account that can take the place of `from`, where the group or
-    /// session would send it, and whether that is a server assigned to it.
+    /// The next account that can take the place of `from`, where the group
+    /// would send it, and whether that is a server assigned to it.
     fn replacement(
         &self,
         clients: &Clients,
         from: AccountId,
         group: &str,
-        scope: &Scope,
         // Where the finished account was, for a replacement with no target of
         // its own.
         was: Option<JoinTarget>,
@@ -354,11 +334,8 @@ impl Engine {
             state.pending.iter().map(|p| p.account).collect()
         };
         let candidates = self.store.read(|data| {
-            let session = match scope {
-                Scope::Session(id) => data.sessions.iter().find(|s| s.id == *id),
-                Scope::Group => None,
-            };
-            let source = session.and_then(|s| s.rotation.source_group.as_deref());
+            let config = data.grouping.config(group);
+            let source = config.and_then(|c| c.rotation.source_group.as_deref());
             let source = source.unwrap_or(group);
             let all: Vec<_> = data.accounts.iter().collect();
             let at = all.iter().position(|r| r.account.id == from);
@@ -367,35 +344,23 @@ impl Engine {
             let able = order.filter(|r| {
                 let account = &r.account;
                 account.id != from
-                    && account.group == source
+                    && account.is_in(source)
                     && r.cookie.is_some()
                     && may_switch_to(account.state.kind)
-                    && session.is_none_or(|s| s.entries.iter().all(|e| e.account != account.id))
             });
-            able.filter_map(|r| {
+            able.map(|r| {
                 let id = r.account.id;
                 let saved = r.account.saved_target.as_ref();
-                let (assigned, target) = match session {
-                    Some(session) => {
-                        let at = session.entries.iter().position(|e| e.account == from)?;
-                        (false, data.grouping.session_target(session, at))
-                    }
-                    None => {
-                        let own = data
-                            .grouping
-                            .config(group)
-                            .filter(|c| c.mode == JoinMode::Assigned);
-                        let own = own.and_then(|c| {
-                            let server = c.assigned.get(&id).copied();
-                            pool_target(data.grouping.pool(c.pool), c.mode, 0, server)
-                        });
-                        match own {
-                            Some(target) => (true, Some(target)),
-                            None => (false, data.grouping.group_target(group, id, 0, saved)),
-                        }
-                    }
+                let own = config.filter(|c| c.mode == JoinMode::Assigned);
+                let own = own.and_then(|c| {
+                    let server = c.assigned.get(&id).copied();
+                    pool_target(data.grouping.pool(c.pool), c.mode, 0, server)
+                });
+                let (assigned, target) = match own {
+                    Some(target) => (true, Some(target)),
+                    None => (false, data.grouping.group_target(group, id, 0, saved)),
                 };
-                Some((id, assigned, target))
+                (id, assigned, target)
             })
             .collect::<Vec<_>>()
         });
@@ -412,38 +377,40 @@ impl Engine {
                 let goal = Goal {
                     target: target.or_else(|| was.clone())?,
                     window: None,
+                    group: Some(group.to_owned()),
                 };
                 idle.then_some((id, (goal, assigned)))
             })
     }
 
-    /// Saves who took over the session entry, and moves the finished account to
-    /// its group's done group.
-    async fn put_away(&self, account: AccountId, group: &str, session: Option<(Uuid, AccountId)>) {
-        let moves = self.store.read(|data| {
+    /// Moves the finished account to its group's done group, and gives its place
+    /// in the group to `next`.
+    async fn put_away(&self, account: AccountId, group: &str, next: Option<AccountId>) {
+        let rotation = self.store.read(|data| {
             let config = data.grouping.config(group)?;
-            config
-                .rotation
-                .done_group
-                .clone()
-                .filter(|_| config.rotation.enabled)
+            Some(config.rotation.clone()).filter(|r| r.enabled)
         });
-        let moves = moves.ok().flatten();
-        if moves.is_none() && session.is_none() {
+        let Some(rotation) = rotation.ok().flatten() else {
+            return;
+        };
+        let moves = rotation.done_group;
+        // When both stay in the group, each keeps what was chosen for it.
+        let next = next.filter(|_| moves.is_some() || rotation.source_group.is_some());
+        if moves.is_none() && next.is_none() {
             return;
         }
         let saved = self
             .change(|data| {
-                if let Some((id, next)) = session
-                    && let Some(session) = data.sessions.iter_mut().find(|s| s.id == id)
-                    && let Some(entry) = session.entries.iter_mut().find(|e| e.account == account)
+                if let Some(next) = next
+                    && let Some(record) = store::find_mut(data, next)
                 {
-                    entry.account = next;
+                    record.account.join(group);
+                    data.grouping.hand_over(group, account, next);
                 }
                 if let Some(moves) = moves
                     && let Some(record) = store::find_mut(data, account)
                 {
-                    record.account.group = moves;
+                    record.account.move_to(group, &moves);
                 }
             })
             .await;

@@ -150,7 +150,7 @@ impl From<EngineError> for Refusal {
         let (status, code) = match &error {
             EngineError::Locked => (S::SERVICE_UNAVAILABLE, "locked"),
             EngineError::NoSuchAccount => (S::NOT_FOUND, "no_such_account"),
-            EngineError::NoSuchSession => (S::NOT_FOUND, "no_such_session"),
+            EngineError::NoSuchGroup => (S::NOT_FOUND, "no_such_group"),
             EngineError::WrongUser => (S::CONFLICT, "wrong_user"),
             EngineError::Api(api) | EngineError::Launch(LaunchError::Api(api)) => match api {
                 ApiError::SessionExpired => (S::CONFLICT, "session_expired"),

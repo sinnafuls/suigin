@@ -78,6 +78,8 @@ impl Default for Parser {
                 job: None,
                 joined_at: None,
                 joined: false,
+                sign_in_failed: false,
+                sign_in_status: None,
             },
             since: None,
             involuntary: false,
@@ -183,7 +185,29 @@ impl Parser {
                     self.set(ConnectionState::Home, at);
                 }
             }
-            Kind::Closing => self.set(ConnectionState::Exited { crashed: false }, at),
+            // After a join these lines would be about something else.
+            Kind::SignInError => {
+                if !self.state.joined {
+                    self.state.sign_in_status = first_number.and_then(|c| u16::try_from(c).ok());
+                }
+            }
+            Kind::SignInFailed => {
+                if !self.state.joined {
+                    self.state.sign_in_failed = true;
+                    self.involuntary = true;
+                    let reason = match self.state.sign_in_status {
+                        Some(429) => "Roblox refused the sign-in: too many in a short time",
+                        _ => "Roblox did not accept the sign-in",
+                    };
+                    self.lost(reason, at);
+                }
+            }
+            // The same line ends a client the user closed and one that gave up
+            // on signing in. Nobody asked for the second.
+            Kind::Closing => {
+                let crashed = self.state.sign_in_failed && !self.state.joined;
+                self.set(ConnectionState::Exited { crashed }, at);
+            }
             Kind::Ignored => {}
         }
     }
@@ -452,6 +476,34 @@ mod tests {
             exit_state(Some(&joined.state)),
             ConnectionState::Exited { crashed: true }
         );
+    }
+
+    #[test]
+    fn a_refused_sign_in_is_not_an_exit_the_user_asked_for() {
+        let refused = line(1, "[FLog::Warning] WebLogin HTTP error, statusCode: 429")
+            + &line(
+                2,
+                "[FLog::Warning] WebLogin authentication is failed and App is quitting",
+            );
+        let quitting = parse(refused.as_bytes()).state;
+        assert!(quitting.sign_in_failed);
+        assert_eq!(quitting.sign_in_status, Some(429));
+        assert!(matches!(
+            quitting.connection,
+            ConnectionState::Disconnected { code: None, .. }
+        ));
+        let closed = line(3, "[FLog::SingleSurfaceApp] shutDown: (stage:None).");
+        let gone = parse((refused + &closed).as_bytes()).state;
+        assert_eq!(
+            exit_state(Some(&gone)),
+            ConnectionState::Exited { crashed: true }
+        );
+        // An error that a retry got past changes nothing.
+        let passed = line(1, "[FLog::Warning] WebLogin HTTP error, statusCode: 429")
+            + &joining(2, JOB_A, 1)
+            + &closed;
+        let state = parse(passed.as_bytes()).state;
+        assert_eq!(state.connection, ConnectionState::Exited { crashed: false });
     }
 
     #[test]

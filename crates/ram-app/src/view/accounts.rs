@@ -216,6 +216,7 @@ fn show(app: &mut App, ui: &mut Ui) {
                 detail::show(app, ui);
             });
     }
+    app.toasts.foot = theme::LAUNCH_BAR;
     egui::Panel::bottom("launch bar")
         .exact_size(theme::LAUNCH_BAR)
         .resizable(false)

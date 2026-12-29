@@ -1,20 +1,18 @@
-//! What surrounds every page: sidebar, title bar, window buttons and notices.
+//! What surrounds every page: sidebar, title bar, window buttons.
 
 use eframe::egui::{
     self, Align2, Color32, Pos2, Rect, Sense, Ui, ViewportCommand, WidgetInfo, accesskit::Role,
     vec2,
 };
-use ram_core::{Explanation, Severity};
 
-use crate::app::{App, NoticeAction, Tab};
+use crate::app::App;
 use crate::icons::{self, Icon};
 use crate::theme::{self, Type};
 use crate::view::Page;
-use crate::widgets::{self, Button, Tone};
+use crate::widgets;
 use crate::win;
 
 const WINDOW_BUTTON: egui::Vec2 = vec2(40.0, theme::TITLE_BAR);
-const MAX_SHOWN_NOTICES: usize = 3;
 
 pub(super) fn sidebar(app: &mut App, ui: &mut Ui) {
     let p = widgets::palette(ui);
@@ -344,81 +342,4 @@ pub(super) fn report_regions(app: &App, ctx: &egui::Context, controls: Vec<Rect>
         maximise: Some(physical(maximise)),
         border: 6.0 * scale,
     });
-}
-
-pub(super) fn notices(app: &mut App, ui: &mut Ui) {
-    if app.unsaved.is_none() && app.notices.is_empty() {
-        return;
-    }
-    let frame = egui::Frame::new()
-        .fill(widgets::palette(ui).background)
-        .inner_margin(egui::Margin {
-            left: 16,
-            right: 16,
-            top: 8,
-            bottom: 8,
-        });
-    egui::Panel::top("notices")
-        .frame(frame)
-        .resizable(false)
-        .show(ui, |ui| {
-            let mut again = false;
-            if let Some(why) = &app.unsaved {
-                let body = format!("{} {}", why.message, why.next_step);
-                widgets::notice(ui, Tone::Error, "Changes not saved", &body, false, |ui| {
-                    again = ui.add(Button::new("Save again").primary()).clicked();
-                });
-            }
-            if again {
-                app.save_again();
-            }
-            let room = MAX_SHOWN_NOTICES - usize::from(app.unsaved.is_some());
-            let mut dismissed = None;
-            let mut acted = None;
-            for (at, notice) in app.notices.iter().enumerate().rev().take(room) {
-                let tone = match notice.severity {
-                    Severity::Info => Tone::Success,
-                    Severity::Warning => Tone::Warning,
-                    Severity::Error => Tone::Error,
-                };
-                let Explanation {
-                    message, next_step, ..
-                } = &notice.text;
-                let close = widgets::notice(ui, tone, message, next_step, true, |ui| {
-                    let words = match notice.action {
-                        Some(NoticeAction::MultiInstance) => "Open settings",
-                        Some(NoticeAction::SignIn(_)) => "Sign in again",
-                        Some(NoticeAction::OpenBrowser(_)) => "Open browser",
-                        Some(NoticeAction::Update) => "See update",
-                        Some(NoticeAction::CancelPower) => "Cancel it",
-                        None => return,
-                    };
-                    if ui.add(Button::new(words)).clicked() {
-                        acted = notice.action.map(|action| (at, action));
-                    }
-                });
-                if close {
-                    dismissed = Some(at);
-                }
-            }
-            if app.notices.len() > room {
-                let more = app.notices.len() - room;
-                widgets::hint(ui, &format!("{more} more"));
-            }
-            if let Some((at, action)) = acted {
-                dismissed = Some(at);
-                match action {
-                    NoticeAction::MultiInstance => app.open_settings(Tab::MultiInstance),
-                    NoticeAction::SignIn(id) => app.open_cookie(Some(id)),
-                    NoticeAction::OpenBrowser(id) => {
-                        app.open_browser(id, crate::browser::HOME);
-                    }
-                    NoticeAction::Update => app.open_settings(Tab::About),
-                    NoticeAction::CancelPower => app.cancel_power(),
-                }
-            }
-            if let Some(at) = dismissed {
-                app.notices.remove(at);
-            }
-        });
 }

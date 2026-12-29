@@ -211,9 +211,7 @@ impl Engine {
         };
         // Before the state changes and the client goes, so that no switch
         // starts another account in between.
-        if let Some(group) = self.group_of(account) {
-            self.stop_schedule(&group, account, why).await;
-        }
+        self.stop_schedules_of(account, why).await;
         if let Some((kind, reason)) = fault {
             let used = self.store.credential(account).ok().map(|who| who.cookie);
             let fault = Verdict::Fault(kind, reason.to_owned());

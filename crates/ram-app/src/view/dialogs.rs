@@ -46,8 +46,11 @@ enum Act {
     AcceptRisk,
     CloseAnyway,
     TryClose,
+    /// Closes after the changes of the config page were saved or dropped.
+    CloseConfig {
+        save: bool,
+    },
     CloseAll,
-    DeleteSession(uuid::Uuid),
     /// An action of a page's own dialog.
     Run(Box<dyn FnOnce(&mut App)>),
     Browser,
@@ -186,18 +189,6 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) -> Option<Rect> {
                 act = Some(Act::Close);
             }
         }
-        Dialog::DeleteSession(id) => {
-            let name = app.sessions.list.iter().find(|s| s.id == *id);
-            let name = name.map_or("this session", |s| s.name.as_str());
-            widgets::dialog_title(ui, &format!("Delete {name}?"));
-            widgets::text(
-                ui,
-                "Its list of accounts, games, window positions and hotkey is deleted. The \
-                 accounts stay.",
-            );
-            let delete = Button::new("Delete").danger();
-            buttons(ui, &mut act, delete, Act::DeleteSession(*id));
-        }
         Dialog::Game(d) => {
             act = super::games::dialog(ui, d).map(|run| Act::Run(Box::new(run)));
         }
@@ -248,6 +239,29 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) -> Option<Rect> {
                 Some(RiskAnswer::KeepOff) => act = Some(Act::Close),
                 Some(RiskAnswer::Accept) => act = Some(Act::AcceptRisk),
                 None => {}
+            }
+        }
+        Dialog::ConfigUnsaved => {
+            widgets::dialog_title(ui, "Save the config first?");
+            widgets::text(ui, "You changed the config and did not save it.");
+            let answers = widgets::footer(
+                ui,
+                &[],
+                &[
+                    Button::new("Close without saving").danger(),
+                    Button::new("Keep the app open"),
+                    Button::new("Save and close").primary(),
+                ],
+            );
+            let then = [
+                Act::CloseConfig { save: false },
+                Act::Close,
+                Act::CloseConfig { save: true },
+            ];
+            for (answer, then) in answers.iter().zip(then) {
+                if answer.clicked() {
+                    act = Some(then);
+                }
             }
         }
         Dialog::ExitFailed(why) => {
@@ -319,10 +333,6 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) -> Option<Rect> {
             app.dialog = None;
             app.close_all_clients();
         }
-        Act::DeleteSession(id) => {
-            app.dialog = None;
-            app.delete_session(id);
-        }
         Act::AcceptRisk => app.accept_risk(),
         Act::Browser => app.open_browser_sign_in(None),
         Act::SignInWindow => app.start_browser_sign_in(),
@@ -339,6 +349,15 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) -> Option<Rect> {
             app.dialog = None;
             app.may_close = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        Act::CloseConfig { save } => {
+            app.dialog = None;
+            if !save {
+                app.config.discard();
+            }
+            if !save || app.save_config() {
+                app.start_exit();
+            }
         }
         Act::Run(run) => run(app),
         Act::TryClose => {

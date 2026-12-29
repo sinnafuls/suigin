@@ -29,13 +29,31 @@ struct Rotation {
 impl Open {
     fn new(data: VaultData, key: VaultKey) -> Self {
         Self {
+            dirty: data.converted,
             data,
             key,
-            dirty: false,
             unbacked: false,
             rotations: HashMap::new(),
         }
     }
+}
+
+/// Writes converted data at once and keeps the file from before apart from
+/// rotation, because the older version cannot read all of the new one. What
+/// fails is tried again by the next save.
+fn keep_old_layout(vault: &dyn Vault, mut data: VaultData, key: &VaultKey) -> VaultData {
+    if !data.converted {
+        return data;
+    }
+    let kept = vault.save(&data, key).and_then(|()| {
+        data.converted = false;
+        let newest = vault.backups()?.into_iter().next();
+        vault.pin_backup(&newest.ok_or(VaultError::VerifyFailed)?.name)
+    });
+    if let Err(error) = kept {
+        tracing::warn!(%error, "the account file from before the update was not kept apart");
+    }
+    data
 }
 
 /// Create this first and pass it to the web client as its [`CookieSink`], so
@@ -82,7 +100,8 @@ impl Store {
         let data = self
             .blocking(move |vault| {
                 if vault.exists() {
-                    vault.open(&used)
+                    let data = vault.open(&used)?;
+                    Ok(keep_old_layout(vault, data, &used))
                 } else if !vault.backups()?.is_empty() {
                     // Never an empty file over accounts that a backup still has.
                     Err(VaultError::Corrupt("the file is missing"))

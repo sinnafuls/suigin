@@ -21,7 +21,7 @@ use clap::{ArgGroup, Args, Parser, Subcommand};
 use ram_core::traits::VaultKey;
 use ram_core::{AccountId, SecretString, StatusCounts, VaultError};
 use ram_engine::{Engine, EngineError};
-use ram_server::{AccountView, LaunchSpec, SessionView};
+use ram_server::{AccountView, GroupView, LaunchSpec};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -59,9 +59,9 @@ enum Command {
         /// Alias, username or user ID.
         account: String,
     },
-    /// Saved sets of accounts and games.
+    /// Groups of accounts.
     #[command(subcommand)]
-    Session(SessionCommand),
+    Group(GroupCommand),
 }
 
 #[derive(Args)]
@@ -84,11 +84,11 @@ struct Launch {
 }
 
 #[derive(Subcommand)]
-enum SessionCommand {
-    /// List saved sessions.
+enum GroupCommand {
+    /// List groups.
     List,
-    /// Start every account of a session.
-    Start { name: String },
+    /// Start every account of a group that can be started.
+    Launch { name: String },
 }
 
 /// What the command line takes from the computer it runs on.
@@ -163,7 +163,11 @@ pub(crate) struct Launched {
 #[derive(Serialize)]
 pub(crate) struct Launches {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub session: Option<Uuid>,
+    pub group: Option<String>,
+    /// How many the app took, which need not be all of the group. Its API
+    /// does not say which, so `launches` is then empty.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queued: Option<u64>,
     pub launches: Vec<Launched>,
 }
 
@@ -259,10 +263,10 @@ impl Backend {
         }
     }
 
-    async fn sessions(&self) -> Result<Vec<SessionView>, Failure> {
+    async fn groups(&self) -> Result<Vec<GroupView>, Failure> {
         match self {
-            Self::Direct(engine) => Ok(engine.sessions()?.iter().map(SessionView::from).collect()),
-            Self::App(api) => api.sessions().await,
+            Self::Direct(engine) => Ok(GroupView::list(engine.groups()?, &engine.accounts()?)),
+            Self::App(api) => api.groups().await,
         }
     }
 }
@@ -270,7 +274,7 @@ impl Backend {
 async fn execute(cli: Cli, host: &mut Host, output: &mut Output<'_>) -> Result<(), Failure> {
     let clients = matches!(
         cli.command,
-        Command::Launch(_) | Command::Session(SessionCommand::Start { .. })
+        Command::Launch(_) | Command::Group(GroupCommand::Launch { .. })
     );
     let backend = connect(&cli, host, clients).await?;
     match &cli.command {
@@ -294,25 +298,33 @@ async fn execute(cli: Cli, host: &mut Host, output: &mut Output<'_>) -> Result<(
             output.show(&counts, || counts.line());
             Ok(())
         }
-        Command::Session(SessionCommand::List) => {
-            let sessions = backend.sessions().await?;
-            output.show(&serde_json::json!({ "sessions": sessions }), || {
-                let line = |s: &SessionView| format!("{}\t{} account(s)", s.name, s.entries.len());
-                sessions.iter().map(line).collect::<Vec<_>>().join("\n")
+        Command::Group(GroupCommand::List) => {
+            let groups = backend.groups().await?;
+            output.show(&serde_json::json!({ "groups": groups }), || {
+                let line = |g: &GroupView| format!("{}\t{} account(s)", g.name, g.accounts.len());
+                groups.iter().map(line).collect::<Vec<_>>().join("\n")
             });
             Ok(())
         }
         Command::Launch(launch) => start_one(&backend, launch, host, output).await,
         Command::Done { account } => mark(&backend, account, true, output).await,
         Command::Undone { account } => mark(&backend, account, false, output).await,
-        Command::Session(SessionCommand::Start { name }) => {
-            let sessions = backend.sessions().await?;
-            let session = names::session(&sessions, name)?;
+        Command::Group(GroupCommand::Launch { name }) => {
+            let groups = backend.groups().await?;
+            let group = names::group(&groups, name)?;
+            if group.accounts.is_empty() {
+                return Err(Failure::new(
+                    Exit::NotFound,
+                    "empty_group",
+                    "That group has no accounts.",
+                    "Add accounts to the group in Suigin.",
+                ));
+            }
             match &backend {
                 Backend::Direct(engine) => {
-                    direct::session(engine, session, &mut host.interrupt, output).await
+                    direct::group(engine, &group.name, &mut host.interrupt, output).await
                 }
-                Backend::App(api) => api.start_session(session, output).await,
+                Backend::App(api) => api.launch_group(group, output).await,
             }
         }
     }

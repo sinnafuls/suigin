@@ -19,19 +19,22 @@ mod regions;
 mod report;
 mod running;
 mod schedules;
-mod sessions;
 pub(crate) mod settings;
+pub(crate) mod toasts;
 mod tools;
 
 pub(crate) use games::{GameDialog, GameTab, Games};
 pub(crate) use groups::{GroupDialog, GroupTab, GroupsPage, ServerForm};
+#[cfg(test)]
+pub(crate) use groups::{hotkey_text, windows::Layout, windows::place_words};
 pub(crate) use tools::{ToolDialog, Tools};
 
 use eframe::egui::{self, Key, Modifiers, Ui};
 
 pub(crate) use palette::PaletteState;
+pub(crate) use settings::config::ConfigPage;
 
-use crate::app::{App, Phase};
+use crate::app::{App, Phase, Tab};
 use crate::dialog::Dialog;
 use crate::icons::Icon;
 use crate::theme::{self, Type};
@@ -40,18 +43,14 @@ use crate::win;
 
 pub(crate) use running::Running;
 pub(crate) use schedules::{ScheduleDialog, SchedulePage};
-pub(crate) use sessions::Sessions;
-#[cfg(test)]
-pub(crate) use sessions::{Layout, hotkey_text, place_words};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Page {
     Accounts,
     Running,
-    Sessions,
+    Groups,
     Games,
     Schedules,
-    Groups,
     Settings,
 }
 
@@ -66,19 +65,18 @@ pub(crate) struct PageDef {
     pub actions: fn(&mut App, &mut Ui),
     /// Keys the page handles. Not called while a dialog is open.
     pub keys: fn(&mut App, &egui::Context),
-    /// The content below the title bar and the notices.
+    /// The content below the title bar.
     pub show: fn(&mut App, &mut Ui),
 }
 
 impl Page {
-    /// In sidebar order. Ctrl+1 to Ctrl+6 pick the ones not at the foot.
-    pub const ALL: [Self; 7] = [
+    /// In sidebar order. Ctrl+1 to Ctrl+5 pick the ones not at the foot.
+    pub const ALL: [Self; 6] = [
         Self::Accounts,
         Self::Running,
-        Self::Sessions,
+        Self::Groups,
         Self::Games,
         Self::Schedules,
-        Self::Groups,
         Self::Settings,
     ];
 
@@ -86,7 +84,6 @@ impl Page {
         match self {
             Self::Accounts => &accounts::PAGE,
             Self::Running => &running::PAGE,
-            Self::Sessions => &sessions::PAGE,
             Self::Games => &games::PAGE,
             Self::Schedules => &schedules::PAGE,
             Self::Groups => &groups::PAGE,
@@ -130,7 +127,7 @@ impl App {
         self.narrow = ui.ctx().content_rect().width() < theme::NARROW;
         let open = matches!(self.phase, Phase::Open);
         // The hotkey field takes every key while it records.
-        let recording = self.page == Page::Sessions && self.sessions.recording;
+        let recording = self.page == Page::Groups && self.groups.recording;
         if open && self.dialog.is_none() && !self.exiting && !recording {
             self.shortcuts(ui.ctx());
         }
@@ -140,11 +137,11 @@ impl App {
             frame::sidebar(self, ui);
             let controls = frame::title_bar(self, ui, Some(self.page));
             blocked.extend(controls);
-            frame::notices(self, ui);
             let central = egui::Frame::new().fill(widgets::palette(ui).background);
             egui::CentralPanel::default()
                 .frame(central)
                 .show(ui, |ui| (self.page.def().show)(self, ui));
+            toasts::show(self, ui.ctx());
             blocked.extend(dialogs::show(self, ui.ctx()));
         } else {
             blocked.extend(frame::title_bar(self, ui, None));
@@ -172,7 +169,12 @@ impl App {
         if pressed(Modifiers::CTRL, Key::K) {
             self.open_palette();
         }
-        if pressed(Modifiers::CTRL, Key::F) {
+        // The config editor has its own Ctrl+F and Ctrl+S.
+        let config = self.page == Page::Settings && self.settings_tab == Tab::Config;
+        if config && pressed(Modifiers::CTRL, Key::S) {
+            self.save_config();
+        }
+        if !config && pressed(Modifiers::CTRL, Key::F) {
             self.open_accounts();
             self.focus_search = true;
         }
@@ -185,14 +187,7 @@ impl App {
         if pressed(Modifiers::CTRL, Key::Comma) {
             self.open_page(Page::Settings);
         }
-        let numbers = [
-            Key::Num1,
-            Key::Num2,
-            Key::Num3,
-            Key::Num4,
-            Key::Num5,
-            Key::Num6,
-        ];
+        let numbers = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5];
         let sections = Page::ALL.into_iter().filter(|page| !page.def().foot);
         for (key, page) in numbers.into_iter().zip(sections) {
             if pressed(Modifiers::CTRL, key) {

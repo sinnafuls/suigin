@@ -28,6 +28,10 @@ struct Client {
     last: Option<InstanceSnapshot>,
 }
 
+/// How long a client started through Windows' `roblox-player:` handler may take
+/// to show up. The installer behind it can update Roblox first.
+const CLIENT_AWAITED: Duration = Duration::from_secs(5 * 60);
+
 /// The facts one scan collected.
 pub(crate) struct Scan {
     /// Clients known when the scan began. Only these can have ended: one that
@@ -50,6 +54,8 @@ pub(crate) struct Watched {
     pub held: bool,
     /// Of its last launch, so clients are recognised after a restart.
     pub tracker: Option<BrowserTrackerId>,
+    /// Where it was last sent, for a client started before this run of the app.
+    pub last_goal: Option<Goal>,
     pub restart: RestartOverride,
     /// The rules never close its client.
     pub exempt: bool,
@@ -67,6 +73,10 @@ pub(crate) struct Plan {
     pub restart: Vec<(ProcessKey, String, AccountId, Goal)>,
     pub minimise: Vec<ProcessKey>,
     pub place: Vec<(ProcessKey, WindowRect)>,
+    /// Clients whose window is there and no longer positions itself.
+    pub settled: Vec<(ProcessKey, AccountId)>,
+    /// Roblox refused another client's sign-in because there were too many.
+    pub sign_in_refused: bool,
 }
 
 /// What an account was last launched for.
@@ -75,6 +85,8 @@ pub(crate) struct Goal {
     pub target: JoinTarget,
     /// Overrides the position saved with the account.
     pub window: Option<WindowRect>,
+    /// The group it was launched from, whose rejoin rules it follows.
+    pub group: Option<String>,
 }
 
 pub(crate) struct Watch {
@@ -101,6 +113,10 @@ pub(crate) struct Watch {
     memory_closed: Option<Duration>,
     /// Timed restarts whose client is being closed.
     restarting: HashSet<AccountId>,
+    /// Clients whose refused sign-in was already answered.
+    refused: HashSet<ProcessKey>,
+    /// Launches that gave no process, and since when a client is awaited.
+    awaited: HashMap<AccountId, (BrowserTrackerId, Duration)>,
 }
 
 /// A client the settings may act on.
@@ -145,6 +161,8 @@ impl Watch {
             minimised: None,
             memory_closed: None,
             restarting: HashSet::new(),
+            refused: HashSet::new(),
+            awaited: HashMap::new(),
         }
     }
 
@@ -207,6 +225,7 @@ impl Watch {
 
     /// The user launched or closed the account by hand: old failures are void.
     pub fn forget_failures(&mut self, account: AccountId) {
+        self.awaited.remove(&account);
         self.restarting.remove(&account);
         self.relaunch.forget(account);
     }
@@ -252,6 +271,17 @@ impl Watch {
         }
     }
 
+    /// Whether the account has a client or is about to get one back, so that
+    /// its place on the screen is kept.
+    pub fn keeps_place(&self, account: AccountId) -> bool {
+        self.has_client(account)
+            || self.awaited.contains_key(&account)
+            || matches!(
+                self.waiting.get(&account),
+                Some(RelaunchStatus::Waiting { .. })
+            )
+    }
+
     /// Clients whose window position may be worth remembering.
     pub fn placed(&self) -> Vec<(AccountId, ProcessKey)> {
         self.clients
@@ -291,11 +321,46 @@ impl Watch {
                     last: None,
                 },
             );
+            self.awaited.remove(&account);
+        } else {
+            self.awaited.insert(account, (tracker, self.ages.now()));
         }
     }
 
-    pub fn relaunch_failed(&mut self, account: AccountId, now: Now) {
+    /// `refused`: Roblox said there were too many requests.
+    pub fn relaunch_failed(&mut self, account: AccountId, refused: bool, now: Now) {
+        if refused {
+            self.relaunch.refused(account);
+        }
         self.relaunch.launch_failed(account, now);
+    }
+
+    pub fn rename_group(&mut self, old: &str, new: &str) {
+        for goal in self.goals.values_mut() {
+            if goal.group.as_deref() == Some(old) {
+                goal.group = Some(new.to_owned());
+            }
+        }
+    }
+
+    /// Launches that were handed to Windows and never showed a client count as
+    /// failed. Not while a client is open that may be the one.
+    fn give_up_waiting(&mut self, now: Now) {
+        let clients = &self.clients;
+        self.awaited
+            .retain(|_, (tracker, _)| !clients.values().any(|c| c.tracker == Some(*tracker)));
+        if clients.values().any(|c| c.account.is_none() && !c.tray) {
+            return;
+        }
+        let awake = self.ages.now();
+        let relaunch = &mut self.relaunch;
+        self.awaited.retain(|account, (_, since)| {
+            let waiting = awake.saturating_sub(*since) < CLIENT_AWAITED;
+            if !waiting {
+                relaunch.launch_failed(*account, now);
+            }
+            waiting
+        });
     }
 
     /// The local time of `now` must carry the offset, for quiet hours.
@@ -311,6 +376,9 @@ impl Watch {
             if let Some(tracker) = account.tracker {
                 self.launches.entry(tracker).or_insert(account.id);
             }
+            if let Some(goal) = &account.last_goal {
+                self.goals.entry(account.id).or_insert_with(|| goal.clone());
+            }
         }
         let policies: HashMap<_, _> = accounts.iter().map(|a| (a.id, &a.policy)).collect();
 
@@ -321,8 +389,23 @@ impl Watch {
         let matched = match_logs(&processes, &scan.logs);
         let log_of = |key: ProcessKey| matched.get(&key).map(|&index| &scan.logs[index]);
 
+        self.refused.retain(|key| matched.contains_key(key));
+        for (key, &index) in &matched {
+            let log = &scan.logs[index].state;
+            if log.sign_in_failed && log.sign_in_status == Some(429) {
+                let new = self.refused.insert(*key);
+                plan.sign_in_refused |= new;
+                let by_log = log.tracker.and_then(|t| self.launches.get(&t)).copied();
+                let account = by_log.or_else(|| self.clients.get(key)?.account);
+                if let Some(account) = account.filter(|_| new) {
+                    self.relaunch.refused(account);
+                }
+            }
+        }
+
         self.ended(scan, &policies, log_of, now, &mut plan);
         self.running(scan, &policies, log_of, now, &mut plan);
+        self.give_up_waiting(now);
         self.enforce(scan, settings, accounts, log_of, now, &mut plan);
         self.decide(settings, accounts, now, &mut plan);
         self.place(scan, now.local, &mut plan);
@@ -347,6 +430,9 @@ impl Watch {
             if let Some(window) = client.tracker.and_then(|t| self.placing.remove(&t)) {
                 plan.place.push((sample.key, window));
             }
+            if let Some(account) = client.account.filter(|_| !client.tray) {
+                plan.settled.push((sample.key, account));
+            }
         }
     }
 
@@ -360,9 +446,17 @@ impl Watch {
     ) {
         let alive: HashSet<_> = scan.samples.iter().map(|s| s.key).collect();
         for &key in scan.known.iter().filter(|key| !alive.contains(key)) {
-            let Some(client) = self.clients.remove(&key) else {
+            let Some(mut client) = self.clients.remove(&key) else {
                 continue;
             };
+            // It may have ended before a scan saw whose log this is.
+            client.tracker = client
+                .tracker
+                .or(log_of(key).and_then(|log| log.state.tracker));
+            let by_log = client.tracker.and_then(|t| self.launches.get(&t));
+            client.account = client.account.or(by_log.copied());
+            self.awaited
+                .retain(|_, (tracker, _)| client.tracker != Some(*tracker));
             self.positions.remove(&key);
             self.ages.forget(key);
             let expected = self.closing.remove(&key);
@@ -594,7 +688,11 @@ impl Watch {
     fn decide(&mut self, settings: &Settings, accounts: &[Watched], now: Now, plan: &mut Plan) {
         let before = std::mem::take(&mut self.waiting);
         for Watched {
-            id, policy, held, ..
+            id,
+            policy,
+            held,
+            name,
+            ..
         } in accounts
         {
             if *held {
@@ -617,7 +715,13 @@ impl Watch {
                 Decision::Relaunch { .. } => {
                     match self.goal_of(*id) {
                         Some(goal) => plan.relaunch.push((*id, goal)),
-                        None => tracing::warn!(account = %id, "nowhere to relaunch to"),
+                        None => plan.events.push(Event::Notice {
+                            severity: Severity::Warning,
+                            message: format!(
+                                "{name} was lost and Suigin does not know which game it was in."
+                            ),
+                            next_step: Some("Launch the account by hand.".to_owned()),
+                        }),
                     }
                     continue;
                 }
@@ -672,6 +776,7 @@ impl Watch {
             Some(Goal {
                 target: JoinTarget::Place { place },
                 window: None,
+                group: None,
             })
         })
     }

@@ -9,14 +9,14 @@ use ram_core::account::{DEFAULT_GROUP, MAX_ALIAS_CHARS, MAX_DESCRIPTION_CHARS};
 use ram_core::instance::ProcessKey;
 use ram_core::settings::{ApiScope, LocalApiSettings};
 use ram_core::{Account, AccountId, JoinTarget, SecretString, StateKind, UserId, WatchError};
-use ram_engine::EngineError;
+use ram_engine::{Engine, EngineError};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
 use uuid::Uuid;
 
 use crate::reply::{self, Body, Refusal};
-use crate::view::{AccountView, LaunchSpec, SessionView};
+use crate::view::{AccountView, GroupView, LaunchSpec};
 use crate::{Shared, events, serve};
 
 type Answer = Result<Response<Body>, Refusal>;
@@ -37,8 +37,8 @@ enum Route {
     Status,
     Clients,
     Close,
-    Sessions,
-    StartSession(Uuid),
+    Groups,
+    LaunchGroup,
     Events,
 }
 
@@ -49,10 +49,10 @@ impl Route {
             | Self::Account(_)
             | Self::Status
             | Self::Clients
-            | Self::Sessions
+            | Self::Groups
             | Self::Events => ApiScope::ReadAccounts,
             Self::Edit(_) | Self::Done(_) | Self::ReportDone => ApiScope::EditAccounts,
-            Self::Launch | Self::Follow | Self::Queue | Self::Close | Self::StartSession(_) => {
+            Self::Launch | Self::Follow | Self::Queue | Self::Close | Self::LaunchGroup => {
                 ApiScope::Launch
             }
             Self::Blocked(_) | Self::Block(..) => ApiScope::AccountActions,
@@ -88,11 +88,8 @@ impl Route {
             ["v1", "status"] => (get, Self::Status),
             ["v1", "clients"] => (get, Self::Clients),
             ["v1", "clients", "close"] => (post, Self::Close),
-            ["v1", "sessions"] => (get, Self::Sessions),
-            ["v1", "sessions", session, "start"] => {
-                let session = Uuid::parse_str(session).map_err(|_| Refusal::not_found())?;
-                (post, Self::StartSession(session))
-            }
+            ["v1", "groups"] => (get, Self::Groups),
+            ["v1", "groups", "launch"] => (post, Self::LaunchGroup),
             ["v1", "events"] => (get, Self::Events),
             _ => return Err(Refusal::not_found()),
         };
@@ -156,7 +153,7 @@ impl EditBody {
             } else {
                 group
             };
-            account.group = group.to_owned();
+            account.list_under(group.to_owned());
         }
         for (name, value) in self.fields.into_iter().flatten() {
             match value {
@@ -200,6 +197,12 @@ struct LaunchBody {
     place: u64,
     job: Option<Uuid>,
     private_server: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GroupBody {
+    group: String,
 }
 
 #[derive(Deserialize)]
@@ -267,6 +270,15 @@ pub(crate) fn account(shared: &Shared, id: AccountId) -> Result<Account, Refusal
     let mut accounts = shared.engine.accounts()?.into_iter();
     let found = accounts.find(|account| account.id == id);
     Ok(found.ok_or(EngineError::NoSuchAccount)?)
+}
+
+/// [`Engine::launch_group`], refusing a name no group has. The engine alone
+/// would queue nothing and report no failure.
+pub(crate) fn launch_group(engine: &Arc<Engine>, group: &str) -> Result<usize, EngineError> {
+    if !engine.groups()?.iter().any(|name| name == group) {
+        return Err(EngineError::NoSuchGroup);
+    }
+    engine.launch_group(group)
 }
 
 pub(crate) async fn run(
@@ -402,13 +414,13 @@ pub(crate) async fn run(
             engine.close_client(process).await?;
             ok(&json!({}))
         }
-        Route::Sessions => {
-            let sessions = engine.sessions()?;
-            let views: Vec<_> = sessions.iter().map(SessionView::from).collect();
-            ok(&json!({ "sessions": views }))
+        Route::Groups => {
+            let views = GroupView::list(engine.groups()?, &engine.accounts()?);
+            ok(&json!({ "groups": views }))
         }
-        Route::StartSession(id) => {
-            let queued = engine.start_session(id)?;
+        Route::LaunchGroup => {
+            let body: GroupBody = parse(&body)?;
+            let queued = launch_group(engine, &body.group)?;
             ok(&json!({ "queued": queued }))
         }
         Route::Events => events::stream(shared),

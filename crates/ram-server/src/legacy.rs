@@ -265,7 +265,7 @@ impl Call {
     fn group(&self, shared: &Shared) -> Result<Vec<Account>, Refusal> {
         let mut accounts = shared.engine.accounts()?;
         if let Some(group) = self.get("Group") {
-            accounts.retain(|a| a.group == group);
+            accounts.retain(|a| a.is_in(group));
         }
         Ok(accounts)
     }

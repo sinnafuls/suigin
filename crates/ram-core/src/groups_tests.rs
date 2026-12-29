@@ -1,6 +1,5 @@
 use super::*;
 use crate::PrivateCode;
-use crate::settings::SessionEntry;
 
 fn place(id: u64) -> JoinTarget {
     JoinTarget::Place { place: PlaceId(id) }
@@ -75,34 +74,6 @@ fn a_group_falls_back_to_the_saved_game_and_then_the_default_place() {
 }
 
 #[test]
-fn a_session_without_a_pool_keeps_its_targets() {
-    let mut session = Session {
-        id: Uuid::from_u128(3),
-        name: "s".to_owned(),
-        entries: (7..9)
-            .map(|n| SessionEntry {
-                account: AccountId::random(),
-                target: place(n),
-                window: None,
-                server: None,
-            })
-            .collect(),
-        hotkey: None,
-        pool: None,
-        mode: JoinMode::RoundRobin,
-        rotation: Default::default(),
-    };
-    let grouping = Grouping {
-        pools: vec![pool(&[place(1)])],
-        configs: Vec::new(),
-    };
-    assert_eq!(grouping.session_target(&session, 1), Some(place(8)));
-    session.pool = Some(Uuid::from_u128(1));
-    assert_eq!(grouping.session_target(&session, 1), Some(place(1)));
-    assert_eq!(grouping.session_target(&session, 2), None);
-}
-
-#[test]
 fn pools_are_checked_without_quoting_a_link() {
     assert_eq!(pool(&[place(1), private("FAKE-LINK")]).check(), Ok(()));
     let follow = JoinTarget::FollowUser {
@@ -127,15 +98,6 @@ fn pools_are_checked_without_quoting_a_link() {
 fn old_data_opens_with_everything_off() {
     let grouping: Grouping = serde_json::from_str("{}").unwrap();
     assert_eq!(grouping, Grouping::default());
-    let session: Session = serde_json::from_str(
-        r#"{"id":"00000000-0000-0000-0000-000000000001","name":"old","hotkey":null,
-            "entries":[{"account":"00000000-0000-0000-0000-000000000002",
-                        "target":{"kind":"place","place":1},"window":null}]}"#,
-    )
-    .unwrap();
-    assert_eq!((session.pool, session.mode), (None, JoinMode::None));
-    assert!(!session.rotation.enabled);
-    assert_eq!(session.entries[0].server, None);
     let config: GroupConfig = serde_json::from_str(r#"{"group":"A"}"#).unwrap();
     assert!(!config.rotation.enabled);
     assert!(!config.relaunch.enabled);
@@ -191,17 +153,93 @@ fn switching_off_and_pruning() {
             assigned: [(account, Uuid::from_u128(10))].into(),
             rotation: GroupRotation {
                 enabled: true,
-                done_group: None,
+                ..GroupRotation::default()
             },
             ..GroupConfig::default()
         }],
     };
     grouping.switch_off();
     assert!(!grouping.configs[0].rotation.enabled);
-    grouping.prune(&mut []);
+    grouping.prune();
     assert_eq!(grouping.configs[0].assigned.len(), 1);
     grouping.pools.clear();
-    grouping.prune(&mut []);
+    grouping.prune();
     assert_eq!(grouping.configs[0].pool, None);
     assert!(grouping.configs[0].assigned.is_empty());
+}
+
+#[test]
+fn an_account_in_several_groups_follows_the_one_it_was_launched_from() {
+    let with = |group: &str, max_attempts| GroupConfig {
+        group: group.to_owned(),
+        relaunch: RelaunchPolicy {
+            enabled: true,
+            max_attempts,
+            ..RelaunchPolicy::default()
+        },
+        ..GroupConfig::default()
+    };
+    let grouping = Grouping {
+        configs: vec![with("A", 1), with("B", 2)],
+        ..Grouping::default()
+    };
+    let mut account = Account {
+        group: "A".to_owned(),
+        ..Account::default()
+    };
+    account.join("B");
+    assert_eq!(account.groups().collect::<Vec<_>>(), ["A", "B"]);
+    assert_eq!(grouping.relaunch_for(&account).max_attempts, 1);
+    account.playing_in = Some("B".to_owned());
+    assert_eq!(grouping.relaunch_for(&account).max_attempts, 2);
+    // It has left that group since.
+    account.leave("B");
+    assert_eq!(grouping.relaunch_for(&account).max_attempts, 1);
+    account.leave("A");
+    assert_eq!(account.group, crate::account::DEFAULT_GROUP);
+}
+
+#[test]
+fn moving_keeps_the_other_groups() {
+    let mut account = Account {
+        group: "A".to_owned(),
+        ..Account::default()
+    };
+    account.join("B");
+    account.move_to("B", "Done");
+    assert_eq!(account.groups().collect::<Vec<_>>(), ["A", "Done"]);
+    account.move_to("A", "Done");
+    assert_eq!(account.groups().collect::<Vec<_>>(), ["Done"]);
+}
+
+#[test]
+fn the_game_in_a_group_comes_before_the_saved_one() {
+    let (one, two) = (AccountId::random(), AccountId::random());
+    let mut grouping = Grouping::default();
+    grouping.config_mut("A").places.insert(one, place(3));
+    let saved = place(4);
+    let target = |g: &Grouping, id| g.group_target("A", id, 0, Some(&saved));
+    assert_eq!(target(&grouping, one), Some(place(3)));
+    assert_eq!(target(&grouping, two), Some(place(4)));
+    grouping.hand_over("A", one, two);
+    assert_eq!(target(&grouping, two), Some(place(3)));
+    assert_eq!(target(&grouping, one), Some(place(4)));
+}
+
+#[test]
+fn renaming_and_removing_reach_the_groups_that_point_there() {
+    let mut grouping = Grouping::default();
+    grouping.config_mut("Alts");
+    grouping.config_mut("Farm").rotation = GroupRotation {
+        enabled: true,
+        source_group: Some("Alts".to_owned()),
+        done_group: Some("Done".to_owned()),
+    };
+    grouping.rename("Alts", "Spare");
+    let source = |g: &Grouping| g.config("Farm").unwrap().rotation.source_group.clone();
+    assert_eq!(source(&grouping).as_deref(), Some("Spare"));
+    assert!(grouping.config("Spare").is_some());
+    grouping.remove("Spare");
+    assert_eq!(source(&grouping), None);
+    assert!(!grouping.config("Farm").unwrap().rotation.enabled);
 }

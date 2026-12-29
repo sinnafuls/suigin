@@ -310,9 +310,9 @@ fn actions(app: &mut App, ui: &mut Ui) {
     if ui.add(arrange).clicked() {
         app.arrange(Spread::All);
     }
-    let save = Button::new("Save as session").icon(Icon::Copy).enabled(any);
+    let save = Button::new("Save as group").icon(Icon::Copy).enabled(any);
     if ui.add(save).clicked() {
-        app.session_of_running();
+        app.group_of_running();
     }
     let close = Button::new("Close all").danger().enabled(any);
     if ui.add(close).clicked() {
@@ -329,7 +329,7 @@ fn show(app: &mut App, ui: &mut Ui) {
         ui.vertical_centered(|ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
             widgets::text(ui, "No Roblox client is running.");
-            widgets::hint(ui, "Launch accounts from the list, or start a session.");
+            widgets::hint(ui, "Launch accounts from the list, or launch a group.");
             if ui.add(Button::new("Go to Accounts")).clicked() {
                 app.open_page(Page::Accounts);
             }
@@ -766,8 +766,10 @@ fn queue_panel(app: &mut App, ui: &mut Ui) {
     let p = widgets::palette(ui);
     let wanted = QUEUE_HEAD + theme::TABLE_HEADER + count as f32 * theme::TABLE_ROW + 1.0;
     let most = (ui.available_height() * 0.5).max(QUEUE_HEAD + theme::TABLE_HEADER + ROW * 2.0);
+    let height = wanted.min(most);
+    app.toasts.foot = height;
     egui::Panel::bottom("launch queue")
-        .exact_size(wanted.min(most))
+        .exact_size(height)
         .resizable(false)
         .show_separator_line(false)
         .frame(egui::Frame::new().fill(p.background))

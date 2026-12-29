@@ -7,8 +7,14 @@ mod background;
 mod browser;
 mod browser_at;
 mod clipboard;
+mod config;
 mod dialog;
 mod draft;
+#[allow(
+    dead_code,
+    reason = "kept the same as in egui-template, which it comes from"
+)]
+mod editor;
 mod icons;
 mod launch;
 mod launch_link;
@@ -95,9 +101,10 @@ pub enum Scene {
     Running,
     /// The question before all clients are closed.
     CloseAll,
-    Sessions,
-    /// A session just started, with its queue.
-    SessionStarting,
+    /// Several notices on top of each other.
+    Notices,
+    /// A group just launched, with its queue.
+    GroupStarting,
     Games,
     /// A game with its servers.
     GameServers,
@@ -112,6 +119,8 @@ pub enum Scene {
     Remote,
     About,
     WindowSettings,
+    /// The settings as text.
+    Config,
     ErrorReport,
     Palette,
     Browser,

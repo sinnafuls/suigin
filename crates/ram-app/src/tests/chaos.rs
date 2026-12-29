@@ -7,7 +7,7 @@ use crate::view::Page;
 const PAGES: [Page; 5] = [
     Page::Accounts,
     Page::Running,
-    Page::Sessions,
+    Page::Groups,
     Page::Games,
     Page::Settings,
 ];

@@ -80,6 +80,6 @@ async fn the_list_for_all_accounts_is_behind_the_others_and_keeps_its_place() {
 }
 
 fn target(rig: &Rig, account: AccountId) -> Option<JoinTarget> {
-    let read = |data: &_| target_of(data, account, None);
+    let read = |data: &_| target_of(data, account, "Default", None);
     rig.engine.store.read(read).unwrap()
 }

@@ -28,6 +28,7 @@ fn every_window_stays_on_the_monitor_with_the_gap_between() {
             for (per_row, gap) in [(None, 0), (None, 8), (Some(5), 8), (Some(1), 0)] {
                 let how = Grid {
                     per_row,
+                    rows: None,
                     gap,
                     size: None,
                 };
@@ -62,6 +63,7 @@ fn every_window_stays_on_the_monitor_with_the_gap_between() {
 fn a_fixed_size_is_kept_and_windows_overlap_rather_than_leave() {
     let how = Grid {
         per_row: None,
+        rows: None,
         gap: 10,
         size: Some(WindowSize {
             width: 800,
@@ -106,4 +108,26 @@ fn only_a_window_on_a_monitor_is_resized() {
         ..window
     };
     assert_eq!(resized(minimised, size, &[area]), None);
+}
+
+#[test]
+fn fitted_windows_fill_the_rows_asked_for() {
+    let area = screen(1920, 1080);
+    let rows_of = |count, rows| {
+        let how = FitScreen {
+            monitor: Some(0),
+            rows,
+        };
+        let tiles = fit(&[area], count, how, 4);
+        assert_eq!(tiles.len(), count);
+        assert!(tiles.iter().all(|&t| inside(area, t)));
+        let tops: std::collections::BTreeSet<_> = tiles.iter().map(|t| t.y).collect();
+        tops.len()
+    };
+    assert_eq!(rows_of(6, Some(1)), 1);
+    assert_eq!(rows_of(6, Some(2)), 2);
+    assert_eq!(rows_of(6, Some(3)), 3);
+    assert_eq!(rows_of(6, None), 2);
+    // Never more rows than windows.
+    assert_eq!(rows_of(2, Some(5)), 2);
 }

@@ -66,7 +66,7 @@ impl Engine {
                 switch.is_some_and(|s| s.stopped.is_some())
             };
             let all = data.accounts.iter().map(|r| &r.account);
-            all.filter(|a| a.state.kind == StateKind::Done && !stopped(&a.group))
+            all.filter(|a| a.state.kind == StateKind::Done && !a.groups().any(stopped))
                 .map(|a| a.id)
                 .filter(|id| !kicked.iter().any(|(out, _)| out == id))
                 .collect::<Vec<_>>()
