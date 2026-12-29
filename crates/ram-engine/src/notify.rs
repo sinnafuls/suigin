@@ -13,6 +13,7 @@ use ram_watch::logs::CLIENT_LEFT;
 use tokio::sync::broadcast::Receiver;
 use tokio::sync::broadcast::error::RecvError;
 
+use crate::notify_more::{Happened, Repeats};
 use crate::{Engine, store};
 
 /// What became of one post of an error report.
@@ -74,7 +75,8 @@ impl Engine {
             Arc::downgrade(self),
             Arc::clone(&notifier),
         ));
-        tokio::spawn(run(Arc::downgrade(self), self.events(), notifier));
+        let happened = self.history_state.happened.subscribe();
+        tokio::spawn(run(Arc::downgrade(self), self.events(), happened, notifier));
     }
 
     pub(crate) fn public_name(&self, id: AccountId) -> String {
@@ -88,17 +90,25 @@ impl Engine {
 
     async fn notify(&self, notifier: &dyn Notifier, how: &NotificationSettings, news: &News) {
         let title = self.public_name(news.account);
+        self.send_out(notifier, how, &title, &news.text).await;
+    }
+
+    async fn send_out(
+        &self,
+        notifier: &dyn Notifier,
+        how: &NotificationSettings,
+        title: &str,
+        text: &str,
+    ) {
         if how.toast {
-            notifier.toast(&title, &news.text);
+            notifier.toast(title, text);
         }
         if !how.discord {
             return;
         }
         let url = self.store.read(|data| data.secrets.discord_webhook.clone());
         if let Ok(Some(url)) = url
-            && !notifier
-                .webhook(&url, &format!("{title}: {}", news.text))
-                .await
+            && !notifier.webhook(&url, &format!("{title}: {text}")).await
         {
             self.emit(Event::Notice {
                 severity: Severity::Warning,
@@ -123,6 +133,8 @@ struct News {
     text: String,
     /// Otherwise about the account's sign-in.
     disconnect: bool,
+    /// Also wanted by those who asked for security checks alone.
+    security: bool,
 }
 
 /// Turns events into news, once per incident.
@@ -154,6 +166,7 @@ impl Reporter {
                     account,
                     text,
                     disconnect: true,
+                    security: false,
                 })
             }
             Event::InstanceGone { process, .. } => {
@@ -167,6 +180,7 @@ impl Reporter {
                     account,
                     text: "The session has expired. Sign in again.".to_owned(),
                     disconnect: false,
+                    security: false,
                 })
             }
             // A security check is said by the state change that comes with it.
@@ -179,6 +193,7 @@ impl Reporter {
                 }
                 .to_owned(),
                 disconnect: true,
+                security: false,
             }),
             // Sent only when the state changes, so this is said once.
             Event::AccountState { account, state }
@@ -189,6 +204,7 @@ impl Reporter {
                     text: "Roblox asks for a security check. Open the account's browser."
                         .to_owned(),
                     disconnect: false,
+                    security: true,
                 })
             }
             _ => None,
@@ -196,17 +212,31 @@ impl Reporter {
     }
 }
 
-/// Runs until the engine is dropped, which closes the channel.
-async fn run(engine: Weak<Engine>, mut events: Receiver<Event>, notifier: Arc<dyn Notifier>) {
+/// Runs until the engine is dropped, which closes the channels.
+async fn run(
+    engine: Weak<Engine>,
+    mut events: Receiver<Event>,
+    mut happened: Receiver<Happened>,
+    notifier: Arc<dyn Notifier>,
+) {
     let mut reporter = Reporter::default();
+    let mut repeats = Repeats::default();
     loop {
-        let event = match events.recv().await {
-            Ok(event) => event,
+        let heard = tokio::select! {
+            event = events.recv() => event.map(Ok),
+            happened = happened.recv() => happened.map(Err),
+        };
+        let heard = match heard {
+            Ok(heard) => heard,
             Err(RecvError::Lagged(_)) => continue,
             Err(RecvError::Closed) => return,
         };
-        let Some(news) = reporter.hear(event) else {
-            continue;
+        let heard = match heard {
+            Ok(event) => match reporter.hear(event) {
+                Some(news) => Ok(news),
+                None => continue,
+            },
+            Err(happened) => Err(happened),
         };
         let Some(engine) = engine.upgrade() else {
             return;
@@ -215,13 +245,27 @@ async fn run(engine: Weak<Engine>, mut events: Receiver<Event>, notifier: Arc<dy
             continue;
         };
         let how = settings.notifications;
-        let wanted = if news.disconnect {
-            how.on_disconnect
-        } else {
-            how.on_session_expired
-        };
-        if wanted {
-            engine.notify(&*notifier, &how, &news).await;
+        match heard {
+            Ok(news) => {
+                let wanted = if news.disconnect {
+                    how.on_disconnect
+                } else {
+                    how.on_session_expired || news.security && how.on_security_check
+                };
+                if wanted {
+                    engine.notify(&*notifier, &how, &news).await;
+                }
+            }
+            Err(happened) => {
+                let Some((account, text)) = engine.words_for(&happened, &how) else {
+                    continue;
+                };
+                if repeats.lets_through(account, &text, engine.clock.steady()) {
+                    let title =
+                        account.map_or_else(|| "Suigin".to_owned(), |id| engine.public_name(id));
+                    engine.send_out(&*notifier, &how, &title, &text).await;
+                }
+            }
         }
     }
 }

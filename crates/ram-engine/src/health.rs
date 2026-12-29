@@ -164,8 +164,10 @@ impl Engine {
                 changed
             })
             .await?;
+        let mut newly_done = Vec::new();
         for (account, state) in changed {
             if state.kind == StateKind::Done {
+                newly_done.push(account);
                 let kind = if reason == "goal_met" {
                     HistoryKind::GoalMet
                 } else {
@@ -176,6 +178,7 @@ impl Engine {
             }
             self.emit(Event::AccountState { account, state });
         }
+        self.tell_finished_groups(&newly_done);
         Ok(())
     }
 

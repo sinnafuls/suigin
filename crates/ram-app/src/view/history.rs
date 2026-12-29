@@ -1,6 +1,6 @@
 //! The activity history, a view of the Running page.
 
-use ram_core::history::{ClosedFor, HistoryEntry, HistoryKind, LaunchFailure};
+use ram_core::history::{HistoryEntry, HistoryKind};
 use ram_core::{AccountId, SessionHealth};
 use time::{Duration, OffsetDateTime};
 
@@ -76,43 +76,6 @@ fn group_of(kind: HistoryKind) -> Group {
     }
 }
 
-fn failure(why: LaunchFailure) -> &'static str {
-    match why {
-        LaunchFailure::SignedOut => "the account is signed out",
-        LaunchFailure::Restricted => "the account is restricted",
-        LaunchFailure::SecurityCheck => "Roblox asked for a security check",
-        LaunchFailure::Network => "Roblox could not be reached",
-        LaunchFailure::RateLimited => "Roblox is limiting requests",
-        LaunchFailure::Roblox => "Roblox refused it",
-        LaunchFailure::ClientNotFound => "no Roblox installation was found",
-        LaunchFailure::SingletonHeld => "another program holds Roblox's lock",
-        LaunchFailure::ClientStart => "the client did not start",
-        LaunchFailure::ClientSettings => "the client settings could not be written",
-        LaunchFailure::ExitedEarly => "the client closed right away",
-        LaunchFailure::NeedsMultiInstance => "multi-instance is off",
-        LaunchFailure::ExperienceBan => "banned from the experience",
-        LaunchFailure::Other => "it could not be started",
-    }
-}
-
-fn rule(rule: ClosedFor) -> &'static str {
-    match rule {
-        ClosedFor::AtHome => "left at the home screen",
-        ClosedFor::Disconnected => "disconnected",
-        ClosedFor::LowMemory => "too little memory in use",
-        ClosedFor::WrongTitle => "wrong window title",
-        ClosedFor::TooMany => "too many clients",
-        ClosedFor::NotResponding => "not responding",
-        ClosedFor::NeverJoined => "never joined a game",
-        ClosedFor::MemoryLoad => "the computer was short of memory",
-        ClosedFor::TimedClose => "timed close",
-        ClosedFor::TimedRestart => "timed restart",
-        ClosedFor::BanMessage => "ban message on screen",
-        ClosedFor::SecurityMessage => "security message on screen",
-        ClosedFor::ErrorMessage => "error message on screen",
-    }
-}
-
 /// The sentence for one entry.
 fn words(kind: HistoryKind, name_of: impl Fn(AccountId) -> String) -> String {
     let rejoin = |relaunch| if relaunch { "Rejoin" } else { "Launch" };
@@ -120,7 +83,7 @@ fn words(kind: HistoryKind, name_of: impl Fn(AccountId) -> String) -> String {
         HistoryKind::LaunchQueued { relaunch } => format!("{} queued", rejoin(relaunch)),
         HistoryKind::LaunchStarted { relaunch } => format!("{} started", rejoin(relaunch)),
         HistoryKind::LaunchFailed { why, relaunch } => {
-            format!("{} failed: {}", rejoin(relaunch), failure(why))
+            format!("{} failed: {}", rejoin(relaunch), why.words())
         }
         HistoryKind::RateLimited => "Roblox refused a sign-in for too many requests".to_owned(),
         HistoryKind::Disconnected { code: Some(code) } => {
@@ -128,7 +91,7 @@ fn words(kind: HistoryKind, name_of: impl Fn(AccountId) -> String) -> String {
         }
         HistoryKind::Disconnected { code: None } => "Disconnected".to_owned(),
         HistoryKind::Crashed => "The client crashed".to_owned(),
-        HistoryKind::WatcherClosed { rule: by } => format!("Closed by the watcher: {}", rule(by)),
+        HistoryKind::WatcherClosed { rule: by } => format!("Closed by the watcher: {}", by.words()),
         HistoryKind::RejoinGaveUp { attempts } => {
             format!("Rejoining gave up after {attempts} attempts")
         }

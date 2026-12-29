@@ -61,6 +61,27 @@ impl From<&LaunchError> for LaunchFailure {
     }
 }
 
+impl LaunchFailure {
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::SignedOut => "the account is signed out",
+            Self::Restricted => "the account is restricted",
+            Self::SecurityCheck => "Roblox asked for a security check",
+            Self::Network => "Roblox could not be reached",
+            Self::RateLimited => "Roblox is limiting requests",
+            Self::Roblox => "Roblox refused it",
+            Self::ClientNotFound => "no Roblox installation was found",
+            Self::SingletonHeld => "another program holds Roblox's lock",
+            Self::ClientStart => "the client did not start",
+            Self::ClientSettings => "the client settings could not be written",
+            Self::ExitedEarly => "the client closed right away",
+            Self::NeedsMultiInstance => "multi-instance is off",
+            Self::ExperienceBan => "banned from the experience",
+            Self::Other => "it could not be started",
+        }
+    }
+}
+
 /// The rule a client was closed for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -78,6 +99,26 @@ pub enum ClosedFor {
     BanMessage,
     SecurityMessage,
     ErrorMessage,
+}
+
+impl ClosedFor {
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::AtHome => "left at the home screen",
+            Self::Disconnected => "disconnected",
+            Self::LowMemory => "too little memory in use",
+            Self::WrongTitle => "wrong window title",
+            Self::TooMany => "too many clients",
+            Self::NotResponding => "not responding",
+            Self::NeverJoined => "never joined a game",
+            Self::MemoryLoad => "the computer was short of memory",
+            Self::TimedClose => "timed close",
+            Self::TimedRestart => "timed restart",
+            Self::BanMessage => "ban message on screen",
+            Self::SecurityMessage => "security message on screen",
+            Self::ErrorMessage => "error message on screen",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

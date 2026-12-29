@@ -469,6 +469,13 @@ pub struct NotificationSettings {
     pub discord: bool,
     pub on_disconnect: bool,
     pub on_session_expired: bool,
+    pub on_launch_failed: bool,
+    pub on_watcher_closed: bool,
+    pub on_rejoin_gave_up: bool,
+    pub on_rotation: bool,
+    pub on_group_finished: bool,
+    pub on_goal_met: bool,
+    pub on_security_check: bool,
 }
 
 impl Default for NotificationSettings {
@@ -478,6 +485,13 @@ impl Default for NotificationSettings {
             discord: false,
             on_disconnect: true,
             on_session_expired: true,
+            on_launch_failed: false,
+            on_watcher_closed: false,
+            on_rejoin_gave_up: false,
+            on_rotation: false,
+            on_group_finished: false,
+            on_goal_met: false,
+            on_security_check: false,
         }
     }
 }

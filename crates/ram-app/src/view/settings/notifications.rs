@@ -12,6 +12,28 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
     section(ui, "Tell me when", |ui| {
         flag(ui, "An account disconnects", "", &mut how.on_disconnect);
         flag(ui, "A sign-in expires", "", &mut how.on_session_expired);
+        flag(ui, "A launch fails", "", &mut how.on_launch_failed);
+        flag(
+            ui,
+            "The watcher closes a client",
+            "",
+            &mut how.on_watcher_closed,
+        );
+        flag(ui, "Rejoining gives up", "", &mut how.on_rejoin_gave_up);
+        flag(
+            ui,
+            "An account hands over to another",
+            "",
+            &mut how.on_rotation,
+        );
+        flag(ui, "A group is finished", "", &mut how.on_group_finished);
+        flag(ui, "A goal is met", "", &mut how.on_goal_met);
+        flag(
+            ui,
+            "An account needs a security check",
+            "Also sent with expired sign-ins.",
+            &mut how.on_security_check,
+        );
     });
     let saved = app.services.page.has_webhook;
     let every = &mut app.editing.system.status_every;

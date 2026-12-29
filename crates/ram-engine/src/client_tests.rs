@@ -26,6 +26,7 @@ mod group_rejoin;
 mod helper;
 mod history;
 mod memory;
+mod notices;
 mod place_files;
 mod privacy;
 mod protected;

@@ -675,6 +675,29 @@ fn sections(settings: &mut Settings) -> Vec<Section<'_>> {
             "",
             &mut notifications.on_session_expired,
         ),
+        flag("on_launch_failed", "", &mut notifications.on_launch_failed),
+        flag(
+            "on_watcher_closed",
+            "",
+            &mut notifications.on_watcher_closed,
+        ),
+        flag(
+            "on_rejoin_gave_up",
+            "",
+            &mut notifications.on_rejoin_gave_up,
+        ),
+        flag("on_rotation", "", &mut notifications.on_rotation),
+        flag(
+            "on_group_finished",
+            "",
+            &mut notifications.on_group_finished,
+        ),
+        flag("on_goal_met", "", &mut notifications.on_goal_met),
+        flag(
+            "on_security_check",
+            "",
+            &mut notifications.on_security_check,
+        ),
         field(
             "status_every",
             "Minutes between status posts to Discord",

@@ -68,8 +68,8 @@ pub(crate) struct Plan {
     pub events: Vec<Event>,
     /// Each with what to say once it is closed.
     pub close: Vec<(ProcessKey, String)>,
-    /// The rule behind each close or restart of a known account.
-    pub rules: Vec<(ProcessKey, AccountId, CloseReason)>,
+    /// The rule behind each close or restart.
+    pub rules: Vec<(ProcessKey, Option<AccountId>, CloseReason)>,
     pub relaunch: Vec<(AccountId, Goal)>,
     /// Closed first, and started again only if that worked.
     pub restart: Vec<(ProcessKey, String, AccountId, Goal)>,
@@ -656,9 +656,7 @@ impl Watch {
                     now,
                 );
             }
-            if let Some(id) = account {
-                plan.rules.push((close.process, id, close.reason));
-            }
+            plan.rules.push((close.process, account, close.reason));
             let reason = close.reason.to_string();
             if let Some(client) = self.clients.get_mut(&close.process)
                 && let Some(last) = &mut client.last

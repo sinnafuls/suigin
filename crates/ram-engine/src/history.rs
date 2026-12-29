@@ -10,14 +10,28 @@ use ram_core::history::{HistoryEntry, HistoryKind};
 use ram_core::instance::{ConnectionState, ProcessKey, RelaunchStatus};
 use ram_core::{AccountId, Event, Severity};
 use ram_watch::logs::CLIENT_LEFT;
+use tokio::sync::broadcast;
 
+use crate::notify_more::Happened;
 use crate::{Engine, EngineError};
 
 /// The longest an entry waits in memory while clients are watched.
 const KEPT_FOR: Duration = Duration::from_secs(5 * 60);
 
-#[derive(Default)]
-pub(crate) struct State(Mutex<Inner>);
+pub(crate) struct State {
+    inner: Mutex<Inner>,
+    /// For the notifications, whether or not a history is kept.
+    pub(crate) happened: broadcast::Sender<Happened>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            inner: Mutex::default(),
+            happened: broadcast::Sender::new(256),
+        }
+    }
+}
 
 #[derive(Default)]
 struct Inner {
@@ -29,7 +43,7 @@ struct Inner {
 
 impl State {
     fn held(&self) -> std::sync::MutexGuard<'_, Inner> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -60,6 +74,11 @@ impl Engine {
     /// Something happened. Does nothing while locked.
     pub(crate) fn note(&self, account: impl Into<Option<AccountId>>, kind: HistoryKind) {
         let account = account.into();
+        // Nobody may be listening.
+        let _ = self
+            .history_state
+            .happened
+            .send(Happened::Noted(account, kind));
         let now = self.clock.wall();
         let mut noted = false;
         self.store.stage_progress(|data| {

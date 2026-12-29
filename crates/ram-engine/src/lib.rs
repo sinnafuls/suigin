@@ -13,6 +13,7 @@ mod groups;
 mod health;
 mod history;
 mod notify;
+mod notify_more;
 mod place_files;
 mod proxies;
 mod refresh;

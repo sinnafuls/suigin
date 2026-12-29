@@ -431,7 +431,11 @@ impl Engine {
         }
     }
 
-    fn note_closed(&self, rules: &[(ProcessKey, AccountId, CloseReason)], process: ProcessKey) {
+    fn note_closed(
+        &self,
+        rules: &[(ProcessKey, Option<AccountId>, CloseReason)],
+        process: ProcessKey,
+    ) {
         if let Some((_, account, reason)) = rules.iter().find(|(key, ..)| *key == process) {
             let rule = closed_for(*reason);
             self.note(*account, HistoryKind::WatcherClosed { rule });
