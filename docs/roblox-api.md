@@ -99,7 +99,7 @@ read, so nothing was written for it.
 | Endpoint | Auth | Used | Status |
 |---|---|---|---|
 | `GET usermoderation.roblox.com/v2/not-approved`, then `/v1/not-approved` | cookie | `punishmentTypeDescription`, `messageToUser`, `endDate` | assumed, field names too |
-| `GET users.roblox.com/v1/users/{userId}` | none | `isBanned` | confirmed |
+| `GET users.roblox.com/v1/users/{userId}` | none | `isBanned` | route confirmed, field assumed |
 
 Missing fields are left unsaid. The cookie is not sent here while session checks go through proxies.
 

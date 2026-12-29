@@ -37,6 +37,7 @@ extra groups of accounts.
 - **Export** chosen accounts to a password-encrypted file and import them elsewhere, after a preview. Sign-ins and
   passwords are left out unless ticked; accounts already listed are not changed.
 - A refused cookie shows why, as far as Roblox says, and can be added anyway. Such an account is not launched.
+- Looking up a username also finds banned users.
 - **Join an account's server** from the account menu, when presence shows it.
 - Show, minimise and close an account's client from its menu.
 - **Check all sign-ins** in Settings, General and in Ctrl+K.
