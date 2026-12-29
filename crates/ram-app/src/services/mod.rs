@@ -659,6 +659,7 @@ impl App {
 
     /// A settings page was opened or left.
     pub fn reset_service_page(&mut self) {
+        self.settings_search = Default::default();
         self.services.page.token = None;
         self.services.page.webhook.clear();
         self.services.page.webhook_error = None;

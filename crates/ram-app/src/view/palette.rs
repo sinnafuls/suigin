@@ -11,6 +11,7 @@ use crate::dialog::Dialog;
 use crate::icons::{self, Icon};
 use crate::theme::{self, Type};
 use crate::view::Page;
+use crate::view::settings::search;
 use crate::widgets;
 
 /// Matches shown of one kind.
@@ -31,6 +32,7 @@ pub(crate) enum Choice {
     Game(JoinTarget),
     Page(Page),
     Action(&'static Action),
+    Setting(&'static search::Entry),
 }
 
 /// Something the app can do. Those that destroy open their confirmation.
@@ -299,11 +301,25 @@ fn results(app: &App, query: &str) -> Vec<(&'static str, Vec<Entry>)> {
         });
     let actions = actions.chain(pages).collect();
 
+    // As listed here, "settings: fps" finds what "fps" does.
+    let wanted = query.strip_prefix("settings:").unwrap_or(query);
+    let settings = search::find(wanted)
+        .into_iter()
+        .take(MOST)
+        .map(|found| Entry {
+            choice: Choice::Setting(found),
+            icon: Icon::Settings,
+            name: format!("Settings: {}", found.label),
+            note: search::tab_name(found.tab).to_owned(),
+            end: String::new(),
+        });
+
     [
         ("Accounts", closest(accounts, MOST).collect::<Vec<_>>()),
         ("Groups", closest(groups, MOST).collect()),
         ("Games", closest(games, MOST).collect()),
         ("Actions", closest(actions, usize::MAX).collect()),
+        ("Settings", settings.collect()),
     ]
     .into_iter()
     .filter(|(_, entries)| !entries.is_empty())
@@ -441,6 +457,7 @@ impl App {
             }
             Choice::Page(page) => self.open_page(page),
             Choice::Action(action) => (action.run)(self),
+            Choice::Setting(entry) => self.show_setting(entry),
         }
     }
 }

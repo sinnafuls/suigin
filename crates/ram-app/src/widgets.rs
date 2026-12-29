@@ -8,6 +8,7 @@ use eframe::egui::{
 
 use crate::icons::{self, Icon};
 use crate::theme::{self, Palette, Type};
+use crate::view::settings::search;
 
 pub(crate) fn palette(ui: &Ui) -> Palette {
     theme::palette(ui.ctx())
@@ -332,13 +333,14 @@ pub(crate) fn field(ui: &mut Ui, edit: egui::TextEdit<'_>) -> Response {
 
 /// A field with its name above it.
 pub(crate) fn labelled(ui: &mut Ui, name: &str, edit: egui::TextEdit<'_>) -> Response {
-    ui.vertical(|ui| {
+    let whole = ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 4.0;
         let colour = palette(ui).text2;
         let label = ui.label(Type::Secondary.text(name).color(colour));
         field(ui, edit).labelled_by(label.id)
-    })
-    .inner
+    });
+    search::row(ui, name, "", whole.response.rect);
+    whole.inner
 }
 
 /// A closed drop-down. The menu is filled with [`menu_item`]s.
@@ -682,7 +684,7 @@ pub(crate) fn setting_row(
         ui.painter()
             .hline(ui.max_rect().x_range(), top, (1.0, p.row_line));
     }
-    egui::Frame::new()
+    let whole = egui::Frame::new()
         .inner_margin(egui::Margin::symmetric(12, 6))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -733,6 +735,7 @@ pub(crate) fn setting_row(
                 }
             });
         });
+    search::row(ui, title, about, whole.response.rect);
 }
 
 // ------------------------------------------------------------------- status

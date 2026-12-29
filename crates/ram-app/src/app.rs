@@ -34,6 +34,7 @@ use crate::launch::{LaunchForm, Mode, fields_of, game_target, user_target};
 use crate::services::Services;
 pub(crate) use crate::view::Page;
 use crate::view::settings::scripts::ScriptsPage;
+use crate::view::settings::search::SearchState;
 use crate::view::{
     ConfigPage, GameTab, Games, GroupDialog, GroupTab, GroupsPage, Running, ScheduleDialog,
     SchedulePage, ServerForm, Tools,
@@ -221,6 +222,7 @@ pub(crate) struct App {
     pub phase: Phase,
     pub page: Page,
     pub settings_tab: Tab,
+    pub settings_search: SearchState,
     /// The hooked window. `None` in tests.
     pub frame: Option<win::Frame>,
     /// Windows animations are on.
@@ -337,6 +339,7 @@ impl App {
             phase: Phase::Checking,
             page: Page::Accounts,
             settings_tab: Tab::General,
+            settings_search: SearchState::default(),
             frame: None,
             animate: true,
             narrow: false,

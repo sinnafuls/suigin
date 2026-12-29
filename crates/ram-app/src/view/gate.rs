@@ -12,6 +12,7 @@ use crate::theme::{self, Type};
 use crate::widgets::{self, Button, Tone, Width};
 
 use super::forget;
+use super::settings::search;
 
 const WIDTH: f32 = 380.0;
 
@@ -63,6 +64,7 @@ fn option(ui: &mut Ui, on: bool, title: &str, about: &str) -> bool {
         StrokeKind::Inside,
     );
     widgets::focus_ring(ui, &response, theme::RADIUS_CARD);
+    search::row(ui, title, about, rect);
     let mark = rect.left_top() + vec2(19.0, 19.0);
     ui.painter()
         .circle_stroke(mark, 6.5, Stroke::new(1.0, edge));

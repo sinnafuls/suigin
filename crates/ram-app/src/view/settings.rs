@@ -11,6 +11,7 @@ pub(crate) mod proxies;
 pub(crate) mod remote;
 pub(crate) mod reports;
 pub(crate) mod scripts;
+pub(crate) mod search;
 mod watcher;
 mod windows;
 
@@ -58,6 +59,7 @@ fn show(app: &mut App, ui: &mut Ui) {
             ui.painter()
                 .vline(edge.right() - 0.5, edge.y_range(), (1.0, p.border));
             ui.spacing_mut().item_spacing.y = 2.0;
+            search::field(app, ui);
             // The pages do not all fit a low window at a high zoom.
             let tabs = egui::ScrollArea::vertical().id_salt("pages");
             tabs.show(ui, |ui| {
@@ -89,6 +91,10 @@ fn show(app: &mut App, ui: &mut Ui) {
     egui::CentralPanel::default()
         .frame(egui::Frame::new().fill(p.background))
         .show(ui, |ui| {
+            if search::results(app, ui) {
+                return;
+            }
+            search::begin(app, ui);
             // It fills the page and scrolls by itself.
             if tab == Tab::Config {
                 return config::show(app, ui);

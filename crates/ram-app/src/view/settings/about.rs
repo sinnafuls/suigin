@@ -84,7 +84,7 @@ fn updates(app: &mut App, ui: &mut Ui) {
     let mut install = false;
     let mut skip = false;
     section(ui, "Updates", |ui| {
-        egui::Frame::new().inner_margin(12).show(ui, |ui| {
+        let whole = egui::Frame::new().inner_margin(12).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 8.0;
             if !available {
@@ -128,6 +128,7 @@ fn updates(app: &mut App, ui: &mut Ui) {
                 .add(Button::new("Check for updates").enabled(!busy))
                 .clicked();
         });
+        super::search::row(ui, "Updates", "", whole.response.rect);
     });
     if check {
         app.check_for_updates(true);

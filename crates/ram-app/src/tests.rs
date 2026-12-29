@@ -33,6 +33,7 @@ mod privacy;
 mod remote;
 mod safety;
 mod screens_games;
+mod settings_search;
 mod signin_list;
 mod states;
 
