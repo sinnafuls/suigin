@@ -20,6 +20,7 @@ use crate::challenge::{Challenge, ChallengePass, ContinueResult, PowPuzzle, Tick
 use crate::error::{ApiError, LaunchError, NetworkFailure, VaultError, WatchError};
 use crate::instance::{ProcessKey, ProcessPriority, WindowRect};
 use crate::memory::{Marker, MemoryScanner, ScanResult};
+use crate::privacy::RobloxOpen;
 use crate::quick_login::{DeviceInfo, LoginOffer, OfferStatus, PendingApproval, QuickLoginCode};
 use crate::roblox::{
     FollowPrivacy, Game, GameServer, JoinProbe, NewLogin, Outfit, Page, Picture, PinState,
@@ -726,6 +727,22 @@ impl MockProcesses {
 }
 
 impl ProcessControl for MockProcesses {
+    fn roblox_open(&self) -> Result<RobloxOpen, WatchError> {
+        let running = lock(&self.running);
+        Ok(if running.is_empty() {
+            RobloxOpen::Nothing
+        } else if running.iter().all(|p| p.is_tray) {
+            RobloxOpen::Tray
+        } else {
+            RobloxOpen::Client
+        })
+    }
+    fn close_tray(&self) -> Result<(), WatchError> {
+        if self.roblox_open()? != RobloxOpen::Client {
+            lock(&self.running).clear();
+        }
+        Ok(())
+    }
     fn list(&self) -> Result<Vec<ProcessSample>, WatchError> {
         Ok(lock(&self.running).clone())
     }

@@ -31,6 +31,7 @@ mod finished;
 mod fit;
 pub(crate) mod helper;
 mod memory;
+mod privacy;
 mod rotation;
 pub(crate) mod schedules;
 pub(crate) mod scripts;
@@ -78,6 +79,7 @@ pub(crate) struct Clients {
     helper: Mutex<helper::State>,
     unlocker: Mutex<unlocker::State>,
     memory: memory::State,
+    privacy: Mutex<privacy::State>,
     /// Titles, CPU sets and sound. Without it those settings do nothing.
     tuning: OnceLock<Arc<dyn ClientTuning>>,
 }
@@ -157,6 +159,7 @@ impl Clients {
             helper: Mutex::default(),
             unlocker: Mutex::default(),
             memory: Default::default(),
+            privacy: Mutex::default(),
             tuning: OnceLock::new(),
         }
     }
@@ -478,6 +481,7 @@ impl Engine {
                 }
             }
         }
+        self.clean_before_launch(clients).await;
         // Read again: the cookie may have been replaced meanwhile. The ticket
         // comes last because it is short-lived.
         let ticket = self.launch_ticket(id).await?;
@@ -977,6 +981,7 @@ impl Engine {
         self.place_windows(clients, plan.place).await?;
         self.tend_clients(clients, titles, alive, any_client)
             .await?;
+        self.tend_privacy(clients, any_client).await?;
         self.remember_windows(clients, settings.watch, now.local)
             .await?;
         let launch = self.settings()?.launch;

@@ -138,6 +138,8 @@ async fn without_a_readable_backup_the_account_stays_and_it_is_said_once() {
         Some(ClientParts {
             launcher: Arc::new(FakeLauncher {
                 lost: AtomicBool::new(false),
+                cleans: Mutex::default(),
+                clean_fails: AtomicBool::new(false),
                 processes: Arc::default(),
                 launched: Mutex::default(),
                 targets: Mutex::default(),
@@ -233,6 +235,8 @@ async fn a_failed_save_after_the_backup_still_reports_what_went() {
         Some(ClientParts {
             launcher: Arc::new(FakeLauncher {
                 lost: AtomicBool::new(false),
+                cleans: Mutex::default(),
+                clean_fails: AtomicBool::new(false),
                 processes: Arc::default(),
                 launched: Mutex::default(),
                 targets: Mutex::default(),

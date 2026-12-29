@@ -14,6 +14,7 @@ use crate::challenge::{ChallengePass, ContinueResult, PowPuzzle, TicketReply};
 use crate::error::{ApiError, LaunchError, VaultError, WatchError};
 use crate::groups::Grouping;
 use crate::instance::{ConnectionState, ProcessKey, ProcessPriority, WindowRect};
+use crate::privacy::{CleanOutcome, RobloxOpen};
 use crate::quick_login::{LoginOffer, OfferStatus, PendingApproval, QuickLoginCode};
 use crate::roblox::{
     FollowPrivacy, Game, GameServer, JoinProbe, NewLogin, Outfit, Page, Picture, PinState,
@@ -359,6 +360,11 @@ pub trait ClientLauncher: Send + Sync {
     /// After each look at the clients: puts back what a launch changed once it
     /// can no longer be written over. May block.
     fn settle(&self, _clients_running: bool) {}
+    /// Takes accounts out of Roblox's local files. `open` is asked while no
+    /// launch can begin, and nothing is touched unless nothing runs. May block.
+    fn clean_traces(&self, _install_ids: bool, _open: &dyn Fn() -> RobloxOpen) -> CleanOutcome {
+        CleanOutcome::Busy
+    }
 }
 
 /// Holds Roblox's singleton names from our own process. Dropping it releases
@@ -389,6 +395,11 @@ pub struct ProcessSample {
 /// reads or writes another process's memory.
 pub trait ProcessControl: Send + Sync {
     fn list(&self) -> Result<Vec<ProcessSample>, WatchError>;
+    /// What of Roblox runs. A process that cannot be identified counts as a
+    /// client.
+    fn roblox_open(&self) -> Result<RobloxOpen, WatchError>;
+    /// Ends Roblox's idle tray processes, unless a client runs too. May block.
+    fn close_tray(&self) -> Result<(), WatchError>;
     /// Asks the window to close, then ends the process if it stays open.
     fn close(&self, process: ProcessKey) -> Result<(), WatchError>;
     /// Stops every thread of the process until [`Self::resume`].

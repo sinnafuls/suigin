@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use async_trait::async_trait;
 use ram_core::instance::{ConnectionState, ProcessKey, RelaunchPolicy, RelaunchStatus, WindowRect};
 use ram_core::mock::{MemoryVault, MockApi, MockGuard, MockProcesses};
+use ram_core::privacy::{CleanOutcome, CleanReport, FileClean, RobloxOpen};
 use ram_core::roblox::{Game, GameServer};
 use ram_core::traits::{ClientLauncher, LaunchRequest, ProcessSample, SingletonGuard};
 use ram_core::{
@@ -23,6 +24,7 @@ mod group_rejoin;
 mod helper;
 mod memory;
 mod place_files;
+mod privacy;
 mod reports;
 mod rotation;
 mod schedules;
@@ -52,10 +54,32 @@ struct FakeLauncher {
     targets: Mutex<Vec<JoinTarget>>,
     /// Hands the launch to Windows, and no client ever shows up.
     lost: AtomicBool,
+    /// Every cleanup, and whether install IDs were part of it.
+    cleans: Mutex<Vec<bool>>,
+    clean_fails: AtomicBool,
 }
 
 #[async_trait]
 impl ClientLauncher for FakeLauncher {
+    fn clean_traces(&self, install_ids: bool, open: &dyn Fn() -> RobloxOpen) -> CleanOutcome {
+        match open() {
+            RobloxOpen::Client => return CleanOutcome::ClientOpen,
+            RobloxOpen::Tray => return CleanOutcome::TrayOpen,
+            RobloxOpen::Nothing => {}
+        }
+        self.cleans.lock().unwrap().push(install_ids);
+        let done = if self.clean_fails.load(Ordering::SeqCst) {
+            FileClean::Failed
+        } else {
+            FileClean::Cleaned
+        };
+        CleanOutcome::Done(CleanReport {
+            cookies: done,
+            storage: done,
+            removed: 1,
+        })
+    }
+
     async fn launch(&self, request: LaunchRequest) -> Result<Option<ProcessKey>, LaunchError> {
         let mut launched = self.launched.lock().unwrap();
         launched.push((request.account, request.tracker));
@@ -124,6 +148,8 @@ impl Rig {
             launched: Mutex::default(),
             targets: Mutex::default(),
             lost: AtomicBool::new(false),
+            cleans: Mutex::default(),
+            clean_fails: AtomicBool::new(false),
         });
         let guard = Arc::new(MockGuard::default());
         let logs = tempfile::tempdir().unwrap();

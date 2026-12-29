@@ -3617,6 +3617,7 @@ dependencies = [
  "async-trait",
  "percent-encoding",
  "ram-core",
+ "serde",
  "serde_json",
  "tempfile",
  "time",

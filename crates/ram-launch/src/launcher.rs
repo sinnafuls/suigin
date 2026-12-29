@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use ram_core::instance::{ProcessKey, ProcessPriority};
+use ram_core::privacy::{CleanOutcome, RobloxOpen};
 use ram_core::settings::LaunchSettings;
 use ram_core::traits::{ClientLauncher, LaunchRequest};
 use ram_core::{BrowserTrackerId, LaunchError, SecretString};
@@ -27,7 +28,7 @@ use windows_sys::Win32::System::Threading::{
 
 use crate::env::{Confined, Environment, Windows};
 use crate::fps::{self, AppliedCap};
-use crate::{discover, files, uri, win};
+use crate::{discover, files, privacy, uri, win};
 
 const FPS_RANGE: std::ops::RangeInclusive<u16> = 5..=240;
 /// How long a client gets to read the shared settings file.
@@ -276,6 +277,25 @@ impl ClientLauncher for WindowsLauncher {
         if let Err(error) = done {
             tracing::warn!(%error, "an earlier frame-rate cap was not restored");
         }
+    }
+
+    fn clean_traces(&self, install_ids: bool, open: &dyn Fn() -> RobloxOpen) -> CleanOutcome {
+        // Held to the end, so that no client starts in the middle.
+        let Ok(_alone) = self.settings_file.try_write() else {
+            return CleanOutcome::Busy;
+        };
+        match open() {
+            RobloxOpen::Client => return CleanOutcome::ClientOpen,
+            RobloxOpen::Tray => return CleanOutcome::TrayOpen,
+            RobloxOpen::Nothing => {}
+        }
+        let Some(base) = self.env.local_app_data() else {
+            return CleanOutcome::Busy;
+        };
+        *lock(&self.cookie_file) = None;
+        let report = privacy::clean(&base.join(r"Roblox\LocalStorage"), install_ids);
+        self.update_cookie_hold();
+        CleanOutcome::Done(report)
     }
 
     /// Returns once the program has started. The frame-rate cap is restored in
@@ -564,6 +584,10 @@ mod tests {
         std::fs::write(&cookies, "y").unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "clean_tests.rs"]
+mod clean_tests;
 
 #[cfg(test)]
 #[path = "settle_tests.rs"]

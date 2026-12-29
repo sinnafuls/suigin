@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use ram_core::error::WatchError;
 use ram_core::instance::{ProcessKey, ProcessPriority, WindowRect};
+use ram_core::privacy::RobloxOpen;
 use ram_core::traits::{ProcessControl, ProcessSample};
 
 use crate::win::{self, Access, Process, Window};
@@ -95,6 +96,11 @@ pub(crate) fn main_window(key: ProcessKey) -> Result<Window, WatchError> {
     window.ok_or(WatchError::NoWindow)
 }
 
+/// Whether this process is Roblox's idle one. Any doubt says no.
+fn surely_tray(process: &Process) -> bool {
+    process.command_line_contains(TRAY_FLAG).unwrap_or(false)
+}
+
 fn has_exited(key: ProcessKey) -> Result<bool, WatchError> {
     match open(key, Access::Query) {
         Ok(_) => Ok(false),
@@ -114,6 +120,32 @@ impl WindowsProcesses {
             close_timeout,
             samples: Mutex::default(),
         }
+    }
+
+    /// The tray processes, or `None` when anything else of Roblox runs.
+    fn only_tray(&self) -> Result<Option<Vec<ProcessKey>>, WatchError> {
+        let mut tray = Vec::new();
+        for (pid, name) in win::processes().map_err(watch_error)? {
+            if !name.eq_ignore_ascii_case(&self.image) {
+                continue;
+            }
+            let process = match Process::open(pid, Access::Query).map_err(watch_error) {
+                Ok(process) => process,
+                Err(WatchError::Gone) => continue,
+                Err(_) => return Ok(None),
+            };
+            if !process.is_running() {
+                continue;
+            }
+            match process.times() {
+                Ok(times) if surely_tray(&process) => tray.push(ProcessKey {
+                    pid,
+                    started: times.created,
+                }),
+                _ => return Ok(None),
+            }
+        }
+        Ok(Some(tray))
     }
 }
 
@@ -165,6 +197,31 @@ impl ProcessControl for WindowsProcesses {
         }
         *previous = current;
         Ok(found)
+    }
+
+    fn roblox_open(&self) -> Result<RobloxOpen, WatchError> {
+        Ok(match self.only_tray()? {
+            None => RobloxOpen::Client,
+            Some(tray) if tray.is_empty() => RobloxOpen::Nothing,
+            Some(_) => RobloxOpen::Tray,
+        })
+    }
+
+    fn close_tray(&self) -> Result<(), WatchError> {
+        for key in self.only_tray()?.unwrap_or_default() {
+            let ended =
+                open(key, Access::Terminate).and_then(|p| p.terminate().map_err(watch_error));
+            if let Err(error) = ended
+                && !has_exited(key).unwrap_or(false)
+            {
+                return Err(error);
+            }
+            let deadline = Instant::now() + self.close_timeout;
+            while !has_exited(key)? && Instant::now() < deadline {
+                thread::sleep(CLOSE_POLL);
+            }
+        }
+        Ok(())
     }
 
     fn close(&self, key: ProcessKey) -> Result<(), WatchError> {
@@ -511,5 +568,24 @@ mod tests {
         assert_eq!(cpu_percent(10_000_000, second, 4), 25.0);
         assert_eq!(cpu_percent(10_000_000, Duration::ZERO, 4), 0.0);
         assert_eq!(cpu_percent(u64::MAX, second, 1), 100.0);
+    }
+
+    #[test]
+    fn the_tray_process_is_ended_only_when_nothing_else_runs() {
+        let mut stub = Stub::new("only-tray");
+        assert_eq!(stub.control.roblox_open().unwrap(), RobloxOpen::Nothing);
+        stub.start(&["--no-window", TRAY_FLAG]);
+        assert_eq!(stub.control.roblox_open().unwrap(), RobloxOpen::Tray);
+        // Without a window, but not surely the tray process.
+        let other = stub.start(&["--no-window"]);
+        assert_eq!(stub.control.roblox_open().unwrap(), RobloxOpen::Client);
+        stub.control.close_tray().unwrap();
+        assert_eq!(stub.control.list().unwrap().len(), 2);
+
+        let ended = stub.children.iter_mut().find(|c| c.id() == other.pid);
+        ended.unwrap().kill().unwrap();
+        wait_for(|| (stub.control.roblox_open().unwrap() == RobloxOpen::Tray).then_some(()));
+        stub.control.close_tray().unwrap();
+        assert_eq!(stub.control.roblox_open().unwrap(), RobloxOpen::Nothing);
     }
 }

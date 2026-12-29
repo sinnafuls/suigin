@@ -12,6 +12,7 @@ use async_trait::async_trait;
 use ram_api::{Endpoints, RobloxClient};
 use ram_core::instance::{ConnectionState, ProcessKey, ProcessPriority, WindowRect};
 use ram_core::mock::MockGuard;
+use ram_core::privacy::RobloxOpen;
 use ram_core::quick_login::QuickLoginCode;
 use ram_core::settings::LaunchSettings;
 use ram_core::traits::{ClientLauncher, LaunchRequest, ProcessControl, ProcessSample, VaultKey};
@@ -67,6 +68,13 @@ impl ProcessControl for OwnOnly {
         let mut all = self.0.list()?;
         all.retain(|sample| self.own(sample.key).is_ok());
         Ok(all)
+    }
+    fn roblox_open(&self) -> Result<RobloxOpen, WatchError> {
+        // Whatever runs on this PC is not the test's to judge or close.
+        Ok(RobloxOpen::Client)
+    }
+    fn close_tray(&self) -> Result<(), WatchError> {
+        Err(WatchError::Gone)
     }
     fn close(&self, process: ProcessKey) -> Result<(), WatchError> {
         self.own(process)?.close(process)

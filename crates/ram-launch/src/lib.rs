@@ -9,6 +9,7 @@ mod files;
 mod fps;
 mod guard;
 mod launcher;
+mod privacy;
 pub mod queue;
 #[cfg(test)]
 mod testing;
