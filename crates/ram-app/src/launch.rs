@@ -88,6 +88,13 @@ pub(crate) fn game_target(game: &str, server: &str) -> Result<Option<JoinTarget>
     Ok(Some(private(place, server)))
 }
 
+/// Whether the server field holds a private server link or code, which is
+/// anything but a server ID.
+pub(crate) fn private_server(server: &str) -> bool {
+    let server = server.trim();
+    !server.is_empty() && uuid::Uuid::parse_str(server).is_err()
+}
+
 /// A user ID or a profile link.
 pub(crate) fn user_target(text: &str) -> Result<JoinTarget, &'static str> {
     let user = number(text, "/users/").ok_or("Enter the user ID or profile link to follow.")?;

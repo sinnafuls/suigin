@@ -17,7 +17,7 @@ use crate::app::App;
 use crate::background::update;
 use crate::dialog::Dialog;
 use crate::icons::Icon;
-use crate::launch::game_target;
+use crate::launch::{game_target, private_server};
 use crate::theme::{self, Type};
 use crate::view::PageDef;
 use crate::view::ScheduleDialog;
@@ -1647,7 +1647,10 @@ pub(super) fn dialog(ui: &mut Ui, dialog: &mut GameDialog) -> Option<fn(&mut App
     let creating = matches!(dialog, GameDialog::CreateServer { .. });
     let mut submit = false;
     let mut entry = |ui: &mut Ui, label: &str, text: &mut String, hint: &str| {
+        // A private server link or code lets anyone in, so it is not shown.
+        let secret = label == "Server" && private_server(text);
         let edit = egui::TextEdit::singleline(text)
+            .password(secret)
             .hint_text(hint)
             .desired_width(f32::INFINITY);
         let field = widgets::labelled(ui, label, edit);
@@ -1663,7 +1666,7 @@ pub(super) fn dialog(ui: &mut Ui, dialog: &mut GameDialog) -> Option<fn(&mut App
             widgets::dialog_title(ui, "Add a favourite");
             entry(ui, "Name", name, "Optional");
             entry(ui, "Game", game, "Game link or place ID");
-            entry(ui, "Private server", server, "Private link, or empty");
+            entry(ui, "Server", server, "Server ID, private link, or empty");
             if let Some(why) = error {
                 widgets::remark(ui, Icon::Error, Tone::Error, why);
             }

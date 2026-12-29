@@ -3,9 +3,11 @@
 use eframe::egui::{self, Key, Ui, vec2};
 
 use crate::app::{App, Zone};
+use crate::dialog::Dialog;
 use crate::icons::Icon;
-use crate::launch::Mode;
+use crate::launch::{LaunchForm, Mode, game_target, private_server};
 use crate::theme;
+use crate::view::GameDialog;
 use crate::widgets::{self, Button, Item};
 
 /// A field with an accessible name instead of a visible one. True on Enter.
@@ -96,9 +98,7 @@ fn contents(app: &mut App, ui: &mut Ui) {
                 false,
                 focus,
             );
-            // Anything but a server ID is a private server link or code.
-            let server = app.launch.server.trim();
-            let private = !server.is_empty() && uuid::Uuid::parse_str(server).is_err();
+            let private = private_server(&app.launch.server);
             launch |= entry(
                 ui,
                 &mut app.launch.server,
@@ -148,10 +148,32 @@ fn contents(app: &mut App, ui: &mut Ui) {
         if let Some(target) = picked {
             app.pick_game(&target);
         }
+        save_typed(app, ui);
     });
 
     launch |= ui.add(button).clicked();
     if launch {
         app.launch_selected();
+    }
+}
+
+/// Offers to name what is typed, unless it is saved already.
+fn save_typed(app: &mut App, ui: &mut Ui) {
+    let LaunchForm { game, server, .. } = &app.launch;
+    let typed = (app.launch.mode == Mode::Game)
+        .then(|| game_target(game, server).ok().flatten())
+        .flatten();
+    if typed.is_none_or(|t| app.favourites.iter().any(|f| f.target == t)) {
+        return;
+    }
+    ui.separator();
+    let save = Item::new("Save as favourite\u{2026}").icon(Icon::Plus);
+    if widgets::menu_item(ui, save).clicked() {
+        app.dialog = Some(Dialog::Game(GameDialog::AddFavourite {
+            name: String::new(),
+            game: app.launch.game.clone(),
+            server: app.launch.server.clone(),
+            error: None,
+        }));
     }
 }
