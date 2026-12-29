@@ -54,6 +54,7 @@ struct Typed {
     group: String,
     place: String,
     done: String,
+    rules: crate::draft::Rules,
 }
 
 pub(crate) enum GroupDialog {
@@ -209,6 +210,16 @@ impl App {
         } else {
             config.rotation.done_group = (!done.is_empty()).then(|| done.to_owned());
         }
+        match typed.rules.policy() {
+            Ok(policy) => {
+                // The switch is saved at once; only the typed numbers are saved here.
+                config.relaunch = ram_core::instance::RelaunchPolicy {
+                    enabled: config.relaunch.enabled,
+                    ..policy
+                };
+            }
+            Err(why) => self.warn(&why, "The rejoin rules of the group were not changed."),
+        }
         self.save_group(config);
     }
 
@@ -311,6 +322,7 @@ fn group(app: &mut App, ui: &mut Ui) {
             .default_place
             .map_or_else(String::new, |p: PlaceId| p.to_string()),
         done: config.rotation.done_group.clone().unwrap_or_default(),
+        rules: crate::draft::Rules::of(&config.relaunch),
     });
     let (mut editing, mut changed) = (false, false);
     let mut field = |ui: &mut Ui, label: egui::Id, hint: &str, text: &mut String| {
@@ -341,6 +353,54 @@ fn group(app: &mut App, ui: &mut Ui) {
             let choices: Vec<_> = pools.map(|p| (p.id, p.name.as_str())).collect();
             id_select(ui, "Server pool", &mut config.pool, &choices);
         });
+    });
+    section(ui, "Rejoin", |ui| {
+        setting_row(
+            ui,
+            "Rejoin",
+            "Start an account again when its Roblox closes unexpectedly.",
+            |ui, _| {
+                let name = "Auto-rejoin";
+                switch(ui, &mut config.relaunch.enabled, name);
+            },
+        );
+        for (name, hint, value, salt) in [
+            ("Attempts", "5", &mut typed.rules.attempts, "group attempts"),
+            (
+                "Wait (s)",
+                "60",
+                &mut typed.rules.cooldown_secs,
+                "group cooldown",
+            ),
+            (
+                "Reset (min)",
+                "10",
+                &mut typed.rules.reset_mins,
+                "group reset",
+            ),
+            (
+                "Quiet from",
+                "23:00",
+                &mut typed.rules.quiet_from,
+                "group quiet from",
+            ),
+            (
+                "Quiet until",
+                "07:00",
+                &mut typed.rules.quiet_until,
+                "group quiet until",
+            ),
+        ] {
+            let _ = salt;
+            setting_row(
+                ui,
+                name,
+                "For accounts that follow the group.",
+                |ui, label| {
+                    field(ui, label, hint, value);
+                },
+            );
+        }
     });
     section(ui, "Finished accounts", |ui| {
         setting_row(

@@ -644,6 +644,18 @@ impl Form<'_> {
             widgets::switch(ui, &mut rules.enabled, "Relaunch after a disconnect");
             ui.label("After a disconnect");
         });
+        form_row(ui, "Group rules", LABEL, |ui, _| {
+            widgets::switch(
+                ui,
+                &mut self.values.follow_group_relaunch,
+                "Follow the rejoin rules of the account's group",
+            );
+            ui.label("Follow the group");
+        });
+        widgets::hint(
+            ui,
+            "When the group has rejoin rules on and this follows the group, the group's rules are used instead of these.",
+        );
         for (name, value, hint, salt) in [
             ("Attempts", &mut rules.attempts, "5", "attempts"),
             ("Wait (s)", &mut rules.cooldown_secs, "60", "cooldown"),

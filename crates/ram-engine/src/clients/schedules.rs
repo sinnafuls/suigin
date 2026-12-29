@@ -500,9 +500,10 @@ impl Engine {
                 .collect::<Vec<_>>()
         });
         let quiet = |id: AccountId| {
-            let hours = self
-                .store
-                .read(|data| store::find(data, id)?.account.relaunch.quiet_hours);
+            let hours = self.store.read(|data| {
+                let account = &store::find(data, id)?.account;
+                data.grouping.relaunch_for(account).quiet_hours
+            });
             hours.ok().flatten().is_some_and(|q| q.contains(now))
         };
         let candidates: Vec<_> = {

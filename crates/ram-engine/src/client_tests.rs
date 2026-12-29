@@ -18,6 +18,7 @@ mod ban;
 mod challenges;
 mod chaos;
 mod finished;
+mod group_rejoin;
 mod helper;
 mod memory;
 mod place_files;

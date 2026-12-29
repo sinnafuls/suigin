@@ -136,6 +136,8 @@ pub struct Account {
     pub state: AccountState,
     pub last_check: Option<SessionCheck>,
     pub relaunch: RelaunchPolicy,
+    /// Use the group's rejoin rules instead of `relaunch`.
+    pub follow_group_relaunch: bool,
     pub restart: RestartOverride,
     pub fps_cap: Option<u16>,
     pub priority: ProcessPriority,
@@ -167,6 +169,7 @@ impl Default for Account {
             state: AccountState::default(),
             last_check: None,
             relaunch: RelaunchPolicy::default(),
+            follow_group_relaunch: true,
             restart: RestartOverride::Global,
             fps_cap: None,
             priority: ProcessPriority::Normal,

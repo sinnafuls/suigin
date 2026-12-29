@@ -9,6 +9,8 @@ use std::collections::{BTreeMap, HashSet};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::account::Account;
+use crate::instance::RelaunchPolicy;
 use crate::settings::Session;
 use crate::{AccountId, JoinTarget, PlaceId};
 
@@ -103,6 +105,8 @@ pub struct GroupConfig {
     /// The server of each account in [`JoinMode::Assigned`].
     pub assigned: BTreeMap<AccountId, Uuid>,
     pub rotation: GroupRotation,
+    /// Rejoin rules for the group's accounts that follow the group. Off by default.
+    pub relaunch: RelaunchPolicy,
 }
 
 /// Everything about pools and groups that is kept in the vault.
@@ -177,10 +181,23 @@ impl Grouping {
         Some(pooled.unwrap_or_else(|| entry.target.clone()))
     }
 
+    /// The relaunch rules that apply to `account`: the group's when the account
+    /// follows its group and the group's rules are on; otherwise its own.
+    pub fn relaunch_for(&self, account: &Account) -> RelaunchPolicy {
+        if account.follow_group_relaunch
+            && let Some(config) = self.config(&account.group)
+            && config.relaunch.enabled
+        {
+            return config.relaunch.clone();
+        }
+        account.relaunch.clone()
+    }
+
     /// Nothing runs until the user turns it on again.
     pub fn switch_off(&mut self) {
         for config in &mut self.configs {
             config.rotation.enabled = false;
+            config.relaunch.enabled = false;
         }
     }
 

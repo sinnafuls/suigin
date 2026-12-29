@@ -366,9 +366,10 @@ impl Engine {
     /// With relaunching on, its limits take over. Without it nothing tries
     /// again, so the user has to hear that the account is not running.
     fn restart_failed(&self, account: AccountId) {
-        let retried = self
-            .store
-            .read(|data| store::find(data, account).is_some_and(|r| r.account.relaunch.enabled));
+        let retried = self.store.read(|data| {
+            store::find(data, account)
+                .is_some_and(|r| data.grouping.relaunch_for(&r.account).enabled)
+        });
         if retried.unwrap_or(false) {
             return;
         }
@@ -914,7 +915,7 @@ impl Engine {
         let (settings, accounts) = self.store.read(|data| {
             let watched = data.accounts.iter().map(|record| Watched {
                 id: record.account.id,
-                policy: record.account.relaunch.clone(),
+                policy: data.grouping.relaunch_for(&record.account),
                 tracker: record.account.browser_tracker_id,
                 held: record.account.state.blocks_relaunch(),
                 exempt: record.account.watch.skip_rules,

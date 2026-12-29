@@ -191,6 +191,7 @@ fn grouping(data: &mut VaultData) {
             enabled: true,
             done_group: Some("Done".to_owned()),
         },
+        ..GroupConfig::default()
     }];
 }
 

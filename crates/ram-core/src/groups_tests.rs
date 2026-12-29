@@ -138,6 +138,47 @@ fn old_data_opens_with_everything_off() {
     assert_eq!(session.entries[0].server, None);
     let config: GroupConfig = serde_json::from_str(r#"{"group":"A"}"#).unwrap();
     assert!(!config.rotation.enabled);
+    assert!(!config.relaunch.enabled);
+}
+
+#[test]
+fn group_rejoin_applies_to_following_accounts_only() {
+    let mut grouping = Grouping::default();
+    let own = RelaunchPolicy {
+        enabled: true,
+        max_attempts: 2,
+        ..RelaunchPolicy::default()
+    };
+    let group = RelaunchPolicy {
+        enabled: true,
+        max_attempts: 7,
+        ..RelaunchPolicy::default()
+    };
+    let mut account = Account {
+        group: "Farm".to_owned(),
+        relaunch: own.clone(),
+        ..Account::default()
+    };
+    // No group rules: the account's own rules apply.
+    assert_eq!(grouping.relaunch_for(&account), own);
+    grouping.configs.push(GroupConfig {
+        group: "Farm".to_owned(),
+        relaunch: group.clone(),
+        ..GroupConfig::default()
+    });
+    // Following the group: the group's rules win.
+    assert_eq!(grouping.relaunch_for(&account), group);
+    // Opting out keeps the account's own rules.
+    account.follow_group_relaunch = false;
+    assert_eq!(grouping.relaunch_for(&account), own);
+    // A group with rejoin off falls back to the account's own rules.
+    account.follow_group_relaunch = true;
+    grouping.configs[0].relaunch.enabled = false;
+    assert_eq!(grouping.relaunch_for(&account), own);
+    // Switching off turns group rejoin off too.
+    grouping.configs[0].relaunch.enabled = true;
+    grouping.switch_off();
+    assert!(!grouping.configs[0].relaunch.enabled);
 }
 
 #[test]

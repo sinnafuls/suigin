@@ -28,6 +28,7 @@ pub(crate) struct Values {
     pub fps_cap: String,
     pub priority: ProcessPriority,
     pub rules: Rules,
+    pub follow_group_relaunch: bool,
     pub restart: RestartMode,
     /// Hours, as typed. Used with [`RestartMode::Hours`].
     pub restart_hours: String,
@@ -58,7 +59,7 @@ pub(crate) struct Rules {
 }
 
 impl Rules {
-    fn of(policy: &RelaunchPolicy) -> Self {
+    pub(crate) fn of(policy: &RelaunchPolicy) -> Self {
         let clock = |t: Time| format!("{:02}:{:02}", t.hour(), t.minute());
         Self {
             enabled: policy.enabled,
@@ -74,7 +75,7 @@ impl Rules {
         }
     }
 
-    fn policy(&self) -> Result<RelaunchPolicy, String> {
+    pub(crate) fn policy(&self) -> Result<RelaunchPolicy, String> {
         let whole = |text: &str, what: &str| {
             text.trim()
                 .parse::<u32>()
@@ -122,6 +123,7 @@ impl Values {
                 .map_or_else(String::new, |cap| cap.to_string()),
             priority: account.priority,
             rules: Rules::of(&account.relaunch),
+            follow_group_relaunch: account.follow_group_relaunch,
             restart: match account.restart {
                 RestartOverride::Global => RestartMode::Global,
                 RestartOverride::Off => RestartMode::Off,
@@ -164,6 +166,7 @@ pub(crate) struct Edit {
     fps_cap: Option<Option<u16>>,
     priority: Option<ProcessPriority>,
     relaunch: Option<RelaunchPolicy>,
+    follow_group_relaunch: Option<bool>,
     restart: Option<RestartOverride>,
     client: Option<ClientOverride>,
     watch: Option<WatchOverride>,
@@ -197,6 +200,9 @@ impl Edit {
         }
         if let Some(relaunch) = self.relaunch {
             account.relaunch = relaunch;
+        }
+        if let Some(follow) = self.follow_group_relaunch {
+            account.follow_group_relaunch = follow;
         }
         if let Some(restart) = self.restart {
             account.restart = restart;
@@ -292,6 +298,9 @@ impl Draft {
         }
         if new.rules != old.rules {
             edit.relaunch = Some(new.rules.policy()?);
+        }
+        if new.follow_group_relaunch != old.follow_group_relaunch {
+            edit.follow_group_relaunch = Some(new.follow_group_relaunch);
         }
         if (new.restart, &new.restart_hours) != (old.restart, &old.restart_hours) {
             edit.restart = Some(match new.restart {
