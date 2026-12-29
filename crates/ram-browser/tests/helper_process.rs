@@ -55,6 +55,10 @@ fn stub(mode: &str, exe: &Path) {
     let mut seen: Vec<String> = env::args().collect();
     seen.extend(env::vars().map(|(name, value)| format!("{name}={value}")));
     fs::write(exe.with_extension("seen"), seen.join("\n")).unwrap();
+    // Stands in for what WebView2 keeps.
+    let request: serde_json::Value = serde_json::from_slice(&request).unwrap();
+    let profile = request["profile"].as_str().unwrap();
+    fs::create_dir_all(Path::new(profile).join("EBWebView")).unwrap();
 
     let mut out = std::io::stdout().lock();
     let mut raw = |bytes: &[u8]| {
@@ -245,5 +249,63 @@ async fn tests() {
     );
     stubs.assert_gone("obeys").await;
     assert!(closed.exists());
+    profiles(&stubs, &cookie).await;
     println!("helper process tests passed");
+}
+
+/// Which profiles are kept, and which go when their window has ended.
+async fn profiles(stubs: &Stubs, cookie: &SecretString) {
+    let base = stubs.dir.path().join("profiles");
+    let left = || {
+        let entries = fs::read_dir(&base).unwrap().map(|e| e.unwrap());
+        let folders = entries.filter(|e| e.file_type().unwrap().is_dir());
+        let mut names: Vec<_> = folders.map(|e| e.file_name()).collect();
+        names.sort();
+        names
+    };
+    fs::remove_dir_all(&base).unwrap();
+    let (first, second) = (AccountId::random(), AccountId::random());
+    for account in [first, second] {
+        let window = stubs.host("obeys").open_as(account, cookie, PAGE).await;
+        window.unwrap().close().await;
+    }
+    stubs.host("signs-in").sign_in().await.unwrap();
+    let kept = left();
+    assert_eq!(kept.len(), 3, "one each and the shared one: {kept:?}");
+
+    // Fresh: gone after success, failure and cancelling. The others stay.
+    let fresh = |mode| stubs.host(mode).with_profiles(true, false);
+    let signed_in = fresh("signs-in").sign_in().await.unwrap();
+    assert!(matches!(signed_in, SignIn::Cookie(_)));
+    assert_eq!(left(), kept);
+    fresh("ready-then-exits").sign_in().await.unwrap_err();
+    assert_eq!(left(), kept);
+    let host = fresh("obeys").with_timeouts(Duration::from_secs(60), Duration::from_secs(60));
+    let cancelled = timeout(Duration::from_secs(2), host.sign_in()).await;
+    assert!(cancelled.is_err());
+    for _ in 0..100 {
+        if left() == kept {
+            break;
+        }
+        sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(left(), kept);
+
+    let window = stubs.host("obeys").open_temporary(cookie, PAGE).await;
+    let window = window.unwrap();
+    assert_eq!(left().len(), kept.len() + 1);
+    window.close().await;
+    assert_eq!(left(), kept);
+
+    let clearing = stubs.host("obeys").with_profiles(false, true);
+    let window = clearing.open_as(first, cookie, PAGE).await.unwrap();
+    window.close().await;
+    assert!(!base.join(first.to_string()).exists());
+    assert!(base.join(second.to_string()).exists());
+
+    let host = stubs.host("obeys");
+    assert_eq!(host.count_leftovers(vec![second]).await, Ok(0));
+    assert_eq!(host.delete_leftovers(vec![]).await, Ok((1, 0)));
+    host.clear_sign_in().await.unwrap();
+    assert!(left().is_empty());
 }

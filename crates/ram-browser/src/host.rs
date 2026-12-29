@@ -1,7 +1,7 @@
 //! The app's side: starts a helper for each window and follows it.
 
 use std::io::ErrorKind;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -44,6 +44,8 @@ pub struct BrowserHost {
     profiles: PathBuf,
     startup: Duration,
     silence: Duration,
+    fresh_sign_in: bool,
+    clear_on_close: bool,
 }
 
 impl BrowserHost {
@@ -56,7 +58,18 @@ impl BrowserHost {
             profiles: profiles.into(),
             startup: STARTUP,
             silence: SILENCE,
+            fresh_sign_in: false,
+            clear_on_close: false,
         }
+    }
+
+    /// With `fresh_sign_in`, each sign-in window has an empty profile that is
+    /// deleted after it. With `clear_on_close`, so is an account's profile when
+    /// its window ends. Otherwise profiles are kept.
+    pub fn with_profiles(mut self, fresh_sign_in: bool, clear_on_close: bool) -> Self {
+        self.fresh_sign_in = fresh_sign_in;
+        self.clear_on_close = clear_on_close;
+        self
     }
 
     /// How long to wait for a window to open. An open window's helper is given
@@ -94,7 +107,12 @@ impl BrowserHost {
         fill: Option<Fill>,
         unfilled: impl Fn() + Send,
     ) -> Result<SignIn, BrowserError> {
-        let mut session = self.start(profile::SIGN_IN, Task::SignIn { fill })?;
+        let task = Task::SignIn { fill };
+        let mut session = if self.fresh_sign_in {
+            self.start_temporary(task).await?
+        } else {
+            self.start(profile::SIGN_IN, task, false)?
+        };
         loop {
             match session.next().await? {
                 Step::Ready => {}
@@ -114,43 +132,89 @@ impl BrowserHost {
         cookie: &SecretString,
         url: &str,
     ) -> Result<BrowserWindow, BrowserError> {
-        if !policy::allows_page(url, false) {
-            return Err(BrowserError::UrlNotAllowed);
+        let task = browse(cookie, url)?;
+        let name = account.to_string();
+        if self.clear_on_close {
+            // The app may have ended before the last window's profile could go.
+            self.delete(name.clone()).await?;
         }
-        let value = cookie.expose();
-        if value.is_empty() || value.contains(|c: char| c == ';' || c.is_control()) {
-            return Err(BrowserError::InvalidCookie);
-        }
-        let task = Task::Browse {
-            cookie: cookie.clone(),
-            url: url.to_owned(),
-        };
-        let mut session = self.start(&account.to_string(), task)?;
-        let ended = match session.next().await? {
-            Step::Unfilled => return Err(BrowserError::Protocol("unexpected message")),
-            Step::Ready => None,
-            // Closed before it finished opening.
-            Step::Closed => Some(Ok(())),
-            Step::SignedIn(_) => return Err(BrowserError::Protocol("unexpected sign-in")),
-        };
-        Ok(BrowserWindow { session, ended })
+        opened(self.start(&name, task, self.clear_on_close)?).await
     }
 
-    /// Deletes the account's profile. Close its window first.
-    pub async fn delete_profile(&self, account: AccountId) -> Result<(), BrowserError> {
+    /// Opens `url` with a cookie that belongs to no account here, such as one
+    /// Roblox refused. No account's profile is touched.
+    pub async fn open_temporary(
+        &self,
+        cookie: &SecretString,
+        url: &str,
+    ) -> Result<BrowserWindow, BrowserError> {
+        let task = browse(cookie, url)?;
+        opened(self.start_temporary(task).await?).await
+    }
+
+    async fn start_temporary(&self, task: Task) -> Result<Session, BrowserError> {
+        self.blocking(|base| {
+            profile::sweep_temporary(base);
+            Ok(())
+        })
+        .await?;
+        self.start(&profile::temporary(), task, true)
+    }
+
+    async fn blocking<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Path) -> Result<T, BrowserError> + Send + 'static,
+    ) -> Result<T, BrowserError> {
         let base = self.profiles.clone();
-        tokio::task::spawn_blocking(move || profile::delete(&base, account))
+        tokio::task::spawn_blocking(move || work(&base))
             .await
             .unwrap_or(Err(BrowserError::Profile(ErrorKind::Interrupted)))
     }
 
-    fn start(&self, profile: &str, task: Task) -> Result<Session, BrowserError> {
+    async fn delete(&self, name: String) -> Result<(), BrowserError> {
+        self.blocking(move |base| profile::delete(base, &name))
+            .await
+    }
+
+    /// Deletes the account's profile. Close its window first.
+    pub async fn delete_profile(&self, account: AccountId) -> Result<(), BrowserError> {
+        self.delete(account.to_string()).await
+    }
+
+    /// Deletes the profile that sign-in windows share.
+    pub async fn clear_sign_in(&self) -> Result<(), BrowserError> {
+        self.delete(profile::SIGN_IN.to_owned()).await
+    }
+
+    /// How many profiles belong to no account in `known` and to no window.
+    pub async fn count_leftovers(&self, known: Vec<AccountId>) -> Result<usize, BrowserError> {
+        self.blocking(move |base| Ok(profile::leftovers(base, &known)?.len()))
+            .await
+    }
+
+    /// Deletes those, and returns how many went and how many could not.
+    pub async fn delete_leftovers(
+        &self,
+        known: Vec<AccountId>,
+    ) -> Result<(usize, usize), BrowserError> {
+        self.blocking(move |base| {
+            let found = profile::leftovers(base, &known)?;
+            let deleted = found.iter().filter(|n| profile::delete(base, n).is_ok());
+            let deleted = deleted.count();
+            Ok((deleted, found.len() - deleted))
+        })
+        .await
+    }
+
+    /// With `discard`, the profile is deleted once the helper has left.
+    fn start(&self, profile: &str, task: Task, discard: bool) -> Result<Session, BrowserError> {
         let helper = self
             .helper
             .as_deref()
             .ok_or_else(|| BrowserError::HelperMissing {
                 path: HELPER_NAME.into(),
             })?;
+        let (base, name) = (self.profiles.clone(), profile.to_owned());
         let folder = std::path::absolute(self.profiles.join(profile))
             .map_err(|error| BrowserError::Profile(error.kind()))?;
         let profile = folder
@@ -213,8 +277,16 @@ impl BrowserHost {
                 Err(BrowserError::HelperExited { .. }) => Err(BrowserError::HelperExited { code }),
                 end => end,
             });
-            // Sent only now, so the profile is free when the caller hears.
-            if let Some(end) = end {
+            let cleared = !discard
+                || tokio::task::spawn_blocking(move || profile::delete(&base, &name))
+                    .await
+                    .is_ok_and(|deleted| deleted.is_ok());
+            // Sent only now, so the profile is free when the caller hears. What
+            // else the end has to say, a cookie above all, comes first.
+            if let Some(end) = end.map(|end| match end {
+                Ok(Step::Closed) if !cleared => Err(BrowserError::NotCleared),
+                end => end,
+            }) {
                 let _ = steps.send(end).await;
             }
         });
@@ -223,6 +295,32 @@ impl BrowserHost {
             task,
         })
     }
+}
+
+fn browse(cookie: &SecretString, url: &str) -> Result<Task, BrowserError> {
+    if !policy::allows_page(url, false) {
+        return Err(BrowserError::UrlNotAllowed);
+    }
+    let value = cookie.expose();
+    if value.is_empty() || value.contains(|c: char| c == ';' || c.is_control()) {
+        return Err(BrowserError::InvalidCookie);
+    }
+    Ok(Task::Browse {
+        cookie: cookie.clone(),
+        url: url.to_owned(),
+    })
+}
+
+/// Waits until a browse window is open.
+async fn opened(mut session: Session) -> Result<BrowserWindow, BrowserError> {
+    let ended = match session.next().await? {
+        Step::Unfilled => return Err(BrowserError::Protocol("unexpected message")),
+        Step::Ready => None,
+        // Closed before it finished opening.
+        Step::Closed => Some(Ok(())),
+        Step::SignedIn(_) => return Err(BrowserError::Protocol("unexpected sign-in")),
+    };
+    Ok(BrowserWindow { session, ended })
 }
 
 /// The helper receives the cookie, so it is only ever the one beside the

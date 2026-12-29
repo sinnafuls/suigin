@@ -31,6 +31,8 @@ pub enum BrowserError {
     ProfileInUse,
     #[error("the browser profile folder could not be used ({0})")]
     Profile(ErrorKind),
+    #[error("the browser profile could not be cleared")]
+    NotCleared,
     #[error("refusing to delete a folder outside the browser profile folder")]
     OutsideProfileFolder,
     #[error("that address is not an https page on roblox.com")]
@@ -58,6 +60,10 @@ impl Explain for BrowserError {
                 "Install the WebView2 Runtime, then try again."
             }
             Self::ProfileInUse => "Close that browser window, then try again.",
+            Self::NotCleared => {
+                "It is tried again before the profile is next opened. You can also clear it in \
+                 Settings, Privacy or from the account's menu."
+            }
             Self::Profile(_) | Self::OutsideProfileFolder => {
                 "Check the browser folder in Suigin's data folder."
             }

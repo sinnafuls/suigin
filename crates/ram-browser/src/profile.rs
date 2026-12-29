@@ -1,5 +1,5 @@
-//! Profile folders under the caller's base folder: one per account and one
-//! shared by new sign-ins.
+//! Profile folders under the caller's base folder: one per account, one shared
+//! by new sign-ins, and temporary ones that are deleted after use.
 
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::ErrorKind;
@@ -12,6 +12,56 @@ use ram_core::AccountId;
 use crate::error::BrowserError;
 
 pub(crate) const SIGN_IN: &str = "sign-in";
+const TEMPORARY: &str = "temporary-";
+
+pub(crate) fn temporary() -> String {
+    format!("{TEMPORARY}{}", AccountId::random())
+}
+
+/// What a folder name says it is.
+fn account(name: &str) -> Option<AccountId> {
+    let id = name.parse().ok().map(AccountId)?;
+    // Other spellings of an ID are not ours.
+    (id.to_string() == name).then_some(id)
+}
+
+/// Profiles that no account in `known` has and no window uses, and temporary
+/// ones that were left behind.
+pub(crate) fn leftovers(base: &Path, known: &[AccountId]) -> Result<Vec<String>, BrowserError> {
+    let entries = match fs::read_dir(base) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        entries => entries.map_err(io)?,
+    };
+    let mut found = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(io)?;
+        // A link is not a folder here.
+        if !entry.file_type().map_err(io)?.is_dir() {
+            continue;
+        }
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let ours = match name.strip_prefix(TEMPORARY) {
+            Some(id) => account(id).is_some(),
+            None => account(&name).is_some_and(|id| !known.contains(&id)),
+        };
+        if ours && lock(&base.join(&name)).is_ok() {
+            found.push(name);
+        }
+    }
+    Ok(found)
+}
+
+/// Deletes the temporary profiles that an earlier run left behind.
+pub(crate) fn sweep_temporary(base: &Path) {
+    for name in leftovers(base, &[]).unwrap_or_default() {
+        if name.starts_with(TEMPORARY) {
+            // Still listed as a leftover when it fails.
+            let _ = delete(base, &name);
+        }
+    }
+}
 
 fn io(error: std::io::Error) -> BrowserError {
     BrowserError::Profile(error.kind())
@@ -36,10 +86,10 @@ pub(crate) fn lock(folder: &Path) -> Result<File, BrowserError> {
     }
 }
 
-/// Deletes `base/<account>`. Refused if that resolves to somewhere else, as
+/// Deletes the profile `name` in `base`. Refused if that resolves to somewhere else, as
 /// when it has been replaced by a link.
-pub(crate) fn delete(base: &Path, account: AccountId) -> Result<(), BrowserError> {
-    let folder: PathBuf = base.join(account.to_string());
+pub(crate) fn delete(base: &Path, name: &str) -> Result<(), BrowserError> {
+    let folder: PathBuf = base.join(name);
     match fs::symlink_metadata(&folder) {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(io(error)),
@@ -47,7 +97,7 @@ pub(crate) fn delete(base: &Path, account: AccountId) -> Result<(), BrowserError
     }
     let real_base = base.canonicalize().map_err(io)?;
     let real = folder.canonicalize().map_err(io)?;
-    if real != real_base.join(account.to_string()) {
+    if real != real_base.join(name) {
         return Err(BrowserError::OutsideProfileFolder);
     }
     let lock = lock(&folder)?;
@@ -80,14 +130,14 @@ mod tests {
         let held = lock(&folder).unwrap();
         assert_eq!(lock(&folder).unwrap_err(), BrowserError::ProfileInUse);
         assert_eq!(
-            delete(base.path(), account),
+            delete(base.path(), &account.to_string()),
             Err(BrowserError::ProfileInUse)
         );
         drop(held);
 
-        delete(base.path(), account).unwrap();
+        delete(base.path(), &account.to_string()).unwrap();
         assert!(!folder.exists());
-        delete(base.path(), account).unwrap();
+        delete(base.path(), &account.to_string()).unwrap();
     }
 
     #[cfg(windows)]
@@ -108,10 +158,39 @@ mod tests {
         assert!(made.status.success(), "mklink failed");
 
         assert_eq!(
-            delete(base.path(), account),
+            delete(base.path(), &account.to_string()),
             Err(BrowserError::OutsideProfileFolder)
         );
         assert!(outside.path().join("keep").exists());
         fs::remove_dir(&link).unwrap();
+    }
+
+    #[test]
+    fn only_profiles_without_an_account_or_a_window_are_leftovers() {
+        let base = tempfile::tempdir().unwrap();
+        assert_eq!(leftovers(&base.path().join("none"), &[]).unwrap(), [""; 0]);
+        let (known, gone, open) = (
+            AccountId::random(),
+            AccountId::random(),
+            AccountId::random(),
+        );
+        let old = temporary();
+        let names = [known, gone, open].map(|id| id.to_string());
+        for name in names.iter().map(String::as_str) {
+            fs::create_dir(base.path().join(name)).unwrap();
+        }
+        for name in [SIGN_IN, "something else", "temporary-mine", &old] {
+            fs::create_dir(base.path().join(name)).unwrap();
+        }
+        let _window = lock(&base.path().join(open.to_string())).unwrap();
+        let mut found = leftovers(base.path(), &[known]).unwrap();
+        found.sort();
+        let mut wanted = [gone.to_string(), old.clone()];
+        wanted.sort();
+        assert_eq!(found, wanted);
+
+        sweep_temporary(base.path());
+        assert!(!base.path().join(&old).exists());
+        assert!(base.path().join(gone.to_string()).exists());
     }
 }

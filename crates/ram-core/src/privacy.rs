@@ -17,6 +17,11 @@ pub struct PrivacySettings {
     pub close_tray: bool,
     /// Set when the user accepted the notice. Required for the above.
     pub close_tray_accepted: bool,
+    /// Each browser sign-in gets an empty profile, deleted afterwards. Our own
+    /// files, so it needs no notice.
+    pub fresh_sign_in: bool,
+    /// An account's browser profile is deleted when its window closes.
+    pub clear_browser_on_close: bool,
 }
 
 impl PrivacySettings {
