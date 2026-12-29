@@ -162,7 +162,7 @@ impl Engine {
     fn memory_left_out(&self) -> Result<HashSet<AccountId>, EngineError> {
         self.store.read(|data| {
             let accounts = data.accounts.iter().map(|record| &record.account);
-            let left_out = accounts.filter(|a| a.watch.skip_memory_scan);
+            let left_out = accounts.filter(|a| a.watch.skip_memory_scan || a.protected);
             left_out.map(|a| a.id).collect()
         })
     }

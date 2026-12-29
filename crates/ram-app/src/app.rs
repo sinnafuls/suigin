@@ -31,6 +31,7 @@ use crate::clipboard::{self, ClearSecret, CopySecret, SecretKind};
 use crate::dialog::{CookieEntry, Dialog, Gate, Import, ImportStep, Restore, Risk, SecretInput};
 use crate::draft::Draft;
 use crate::launch::{LaunchForm, Mode, fields_of, game_target, user_target};
+use crate::protect::Held;
 use crate::services::Services;
 pub(crate) use crate::view::Page;
 use crate::view::settings::scripts::ScriptsPage;
@@ -1058,8 +1059,16 @@ impl App {
         self.launch_jobs_now(jobs);
     }
 
-    /// Starts these clients, with the notice that leads to multi-instance.
+    /// Starts these clients, after asking when one of them is protected.
     pub fn launch_jobs_now(&mut self, jobs: Vec<(AccountId, JoinTarget)>) {
+        if jobs.iter().any(|job| self.is_protected(job.0)) {
+            return self.ask_protected(Held::Launch(jobs));
+        }
+        self.start_jobs(jobs);
+    }
+
+    /// With the notice that leads to multi-instance.
+    pub(crate) fn start_jobs(&mut self, jobs: Vec<(AccountId, JoinTarget)>) {
         let count = jobs.len();
         self.running.will_launch(&jobs);
         let engine = Arc::clone(&self.engine);

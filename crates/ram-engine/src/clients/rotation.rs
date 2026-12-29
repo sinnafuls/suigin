@@ -55,7 +55,11 @@ enum Step {
 
 /// The group that replaces the account when it is finished.
 fn scope(data: &VaultData, account: AccountId) -> Option<String> {
-    let mut groups = store::find(data, account)?.account.rule_groups();
+    let found = &store::find(data, account)?.account;
+    if found.protected {
+        return None;
+    }
+    let mut groups = found.rule_groups();
     let rotates = |g: &&str| data.grouping.config(g).is_some_and(|c| c.rotation.enabled);
     groups.find(rotates).map(str::to_owned)
 }
@@ -82,7 +86,9 @@ impl Engine {
             // A running account keeps its turn, so that the others do not
             // move onto its server.
             let turns = able.enumerate();
-            for (turn, record) in turns.filter(|(_, r)| !busy.contains(&r.account.id)) {
+            // A protected one keeps its turn too.
+            let free = turns.filter(|(_, r)| !r.account.protected && !busy.contains(&r.account.id));
+            for (turn, record) in free {
                 let account = &record.account;
                 let saved = account.saved_target.as_ref();
                 match data.grouping.group_target(group, account.id, turn, saved) {
@@ -115,7 +121,7 @@ impl Engine {
             } else {
                 (
                     "No account of the group can be started now.",
-                    "Finished, signed-out, restricted and running accounts are left out.",
+                    "Finished, signed-out, restricted, protected and running accounts are left out.",
                 )
             };
             self.emit(Event::Notice {
@@ -348,6 +354,7 @@ impl Engine {
             let able = order.filter(|r| {
                 let account = &r.account;
                 account.id != from
+                    && !account.protected
                     && account.is_in(source)
                     && r.cookie.is_some()
                     && may_switch_to(account.state.kind)

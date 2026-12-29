@@ -12,6 +12,7 @@ use crate::browser::BrowserSignIn;
 use crate::browser_at::BrowserAt;
 use crate::clipboard::SecretKind;
 use crate::paste::CookieLine;
+use crate::protect::Held;
 use crate::quick_login::{AddAccount, QuickLogin};
 use crate::signin_list::LoginWindow;
 use crate::view::{GameDialog, GroupDialog, PaletteState, ScheduleDialog, ToolDialog};
@@ -410,6 +411,8 @@ pub(crate) enum Dialog {
     /// The config page has changes, and the app is to close.
     ConfigUnsaved,
     CloseAll,
+    /// Asks before an action on a selection with a protected account.
+    Protected(Held),
     Game(GameDialog),
     Tool(ToolDialog),
     Schedule(ScheduleDialog),

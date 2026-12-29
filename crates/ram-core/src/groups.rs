@@ -290,10 +290,12 @@ impl Grouping {
     pub fn relaunch_for(&self, account: &Account) -> RelaunchPolicy {
         let mut groups = account.rule_groups().filter_map(|g| self.config(g));
         let rule = groups.find(|c| c.relaunch.enabled);
-        match rule.filter(|_| account.follow_group_relaunch) {
+        let mut policy = match rule.filter(|_| account.follow_group_relaunch) {
             Some(config) => config.relaunch.clone(),
             None => account.relaunch.clone(),
-        }
+        };
+        policy.enabled &= !account.protected;
+        policy
     }
 
     /// Nothing runs until the user turns it on again.

@@ -27,6 +27,7 @@ mod helper;
 mod memory;
 mod place_files;
 mod privacy;
+mod protected;
 mod reports;
 mod rotation;
 mod schedules;

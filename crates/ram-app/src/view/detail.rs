@@ -152,6 +152,7 @@ impl App {
             self.check_health(ids.clone());
         }
         self.done_item(ui, &ids);
+        self.protect_item(ui, &ids);
         let out = item("Sign out other sessions\u{2026}", Icon::Ban, one.is_some());
         if widgets::menu_item(ui, out).clicked()
             && let Some(id) = one

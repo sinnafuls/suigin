@@ -47,6 +47,7 @@ impl Engine {
                 let last = account.last_used.max(account.last_refresh_attempt);
                 record.cookie.is_some()
                     && !account.skip_auto_refresh
+                    && !account.protected
                     && account.state.kind == StateKind::Ok
                     && last.is_none_or(|at| now - at > DUE_AFTER)
             });

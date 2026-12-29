@@ -18,6 +18,7 @@ use super::*;
 use crate::refresh::{APART, DUE_AFTER, LOOK_EVERY};
 
 mod checks;
+mod protected;
 mod proxies;
 
 const NOW: OffsetDateTime = datetime!(2026-12-27 12:00 UTC);

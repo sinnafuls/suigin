@@ -15,6 +15,7 @@ use time::OffsetDateTime;
 use crate::account_list::{DropTarget, Row, ViewSort, aged, rows, shown_name};
 use crate::app::{App, Zone};
 use crate::icons::{self, Icon};
+use crate::protect;
 use crate::theme::{self, Type};
 use crate::widgets::{self, Button, Status, Tone, Width};
 
@@ -506,6 +507,9 @@ fn account_row(
     if !display.is_empty() {
         spoken.push(format!("Display name: {display}"));
     }
+    if account.protected {
+        spoken.push("Protected".to_owned());
+    }
     spoken.push(format!("Sign-in: {}", sign_in.words));
     let reason = app.state_reason(id).map(str::to_owned);
     spoken.extend(reason.clone());
@@ -534,6 +538,15 @@ fn account_row(
                     CornerRadius::same(5),
                 );
                 let left = face.right() + 8.0;
+                let mut cell = cell;
+                if account.protected {
+                    let area = Rect::from_center_size(
+                        Pos2::new(cell.right() - 7.0, y),
+                        egui::Vec2::splat(14.0),
+                    );
+                    protect::badge(ui, area, &main);
+                    cell.max.x -= 18.0;
+                }
                 let room = cell.right() - left;
                 let (short, name) = widgets::line(
                     ui.painter(),
@@ -673,7 +686,14 @@ fn face_tile(app: &mut App, ui: &mut Ui, rect: Rect, at: usize) -> egui::Respons
         vec2(width, 18.0),
     );
     let short = status.paint(ui, cell);
-    let spoken = format!("{main}, {}", status.words);
+    let mut spoken = format!("{main}, {}", status.words);
+    if app.accounts[at].protected {
+        let corner = Rect::from_center_size(face.right_top(), egui::Vec2::splat(18.0));
+        ui.painter()
+            .rect_filled(corner, theme::RADIUS_CONTROL, p.surface);
+        protect::badge(ui, corner, &main);
+        spoken.push_str(", Protected");
+    }
     response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, &spoken));
     if cut || short {
         response.on_hover_text(spoken)

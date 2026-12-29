@@ -10,6 +10,7 @@ use crate::account_list::ago_text;
 use crate::app::{App, NoticeAction};
 use crate::background::update;
 use crate::icons::Icon;
+use crate::protect::Held;
 use crate::view::form_row;
 use crate::widgets::{self, Button, Item, Status, Tone, switch};
 
@@ -89,9 +90,17 @@ impl App {
         };
         let item = Item::new(words).icon(Icon::Check).enabled(!ids.is_empty());
         if widgets::menu_item(ui, item).clicked() {
-            let (engine, ids) = (Arc::clone(&self.engine), ids.to_vec());
-            self.change(async move { engine.set_done(&ids, !marked).await });
+            let ids = ids.to_vec();
+            if !marked && self.protected_count(&ids) > 0 {
+                return self.ask_protected(Held::Done(ids));
+            }
+            self.set_done(ids, !marked);
         }
+    }
+
+    pub(crate) fn set_done(&mut self, ids: Vec<AccountId>, done: bool) {
+        let engine = Arc::clone(&self.engine);
+        self.change(async move { engine.set_done(&ids, done).await });
     }
 
     pub(crate) fn set_auto_refresh(&mut self, id: AccountId, on: bool) {

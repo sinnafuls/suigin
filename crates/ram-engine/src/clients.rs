@@ -952,8 +952,11 @@ impl Engine {
                     group: record.account.playing_in.clone(),
                 }),
                 held: record.account.state.blocks_relaunch(),
-                exempt: record.account.watch.skip_rules,
-                restart: record.account.restart,
+                exempt: record.account.watch.skip_rules || record.account.protected,
+                restart: match record.account.protected {
+                    true => ram_core::instance::RestartOverride::Off,
+                    false => record.account.restart,
+                },
                 name: crate::notify::shown_name(data, &record.account),
             });
             (data.settings.clone(), watched.collect::<Vec<_>>())

@@ -44,7 +44,7 @@ impl Failure {
             Exit::Failed,
             "nothing_to_start",
             "No account of that group can be started now.",
-            "Finished, signed-out, restricted and running accounts are left out, and one \
+            "Finished, signed-out, restricted, protected and running accounts are left out, and one \
              without a game needs a default place for the group.",
         )
     }

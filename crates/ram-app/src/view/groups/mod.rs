@@ -324,7 +324,7 @@ impl App {
             .filter(|a| a.is_in(&group) && may_switch_to(a.state.kind));
         let jobs: Vec<(AccountId, JoinTarget)> = able
             .enumerate()
-            .filter(|(_, a)| !self.instances.contains_key(&a.id))
+            .filter(|(_, a)| !a.protected && !self.instances.contains_key(&a.id))
             .filter_map(|(turn, a)| {
                 let saved = a.saved_target.as_ref();
                 let target = self.groups.data.group_target(&group, a.id, turn, saved)?;

@@ -8,6 +8,9 @@ use ram_engine::Store;
 
 use super::*;
 
+#[path = "remote_protected_tests.rs"]
+mod protected;
+
 struct NoImporter;
 
 impl LegacyImporter for NoImporter {

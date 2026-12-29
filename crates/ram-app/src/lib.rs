@@ -20,6 +20,7 @@ mod launch;
 mod launch_link;
 mod paste;
 mod pictures;
+mod protect;
 mod quick_login;
 mod report;
 #[cfg(test)]

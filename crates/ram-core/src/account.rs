@@ -140,6 +140,8 @@ pub struct Account {
     #[serde(with = "time::serde::rfc3339::option")]
     pub last_refresh_attempt: Option<OffsetDateTime>,
     pub skip_auto_refresh: bool,
+    /// Nothing done unattended closes, restarts, starts, renews or removes it.
+    pub protected: bool,
     pub state: AccountState,
     pub last_check: Option<SessionCheck>,
     pub relaunch: RelaunchPolicy,
@@ -176,6 +178,7 @@ impl Default for Account {
             last_used: None,
             last_refresh_attempt: None,
             skip_auto_refresh: false,
+            protected: false,
             state: AccountState::default(),
             last_check: None,
             relaunch: RelaunchPolicy::default(),

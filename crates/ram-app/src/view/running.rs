@@ -70,6 +70,12 @@ pub(crate) struct Totals {
 }
 
 impl Running {
+    /// How many of the running clients are of a protected account.
+    pub(crate) fn protected(&self, is: impl Fn(AccountId) -> bool) -> usize {
+        let accounts = self.clients.values().filter_map(|c| c.account);
+        accounts.filter(|&id| is(id)).count()
+    }
+
     pub fn on_event(&mut self, event: &Event) {
         match event {
             Event::Instance { instance } => {
@@ -269,8 +275,14 @@ impl App {
         self.client_call(move |engine| async move { engine.arrange_windows(spread).await });
     }
 
+    /// Leaves the clients of protected accounts open.
     pub(crate) fn close_all_clients(&self) {
-        let all: Vec<ProcessKey> = self.running.clients.keys().copied().collect();
+        let open = |c: &&InstanceSnapshot| !c.account.is_some_and(|id| self.is_protected(id));
+        let all = self.running.clients.values().filter(open);
+        self.close_each(all.map(|c| c.process).collect());
+    }
+
+    fn close_each(&self, all: Vec<ProcessKey>) {
         self.client_call(move |engine| async move {
             // One that stays open does not stop the others.
             let mut result = Ok(());

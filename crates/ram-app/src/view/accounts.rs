@@ -177,7 +177,9 @@ fn keys(app: &mut App, ctx: &egui::Context) {
     }
     let visible = app.visible();
     if pressed(Modifiers::CTRL, Key::A) {
-        app.selection.all(&visible);
+        let mut open = visible.clone();
+        open.retain(|&id| !app.is_protected(id));
+        app.selection.all(&open);
     }
     for (key, down) in [(Key::ArrowDown, true), (Key::ArrowUp, false)] {
         // The most specific first: `NONE` also matches with Shift or Alt.

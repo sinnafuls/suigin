@@ -654,3 +654,4 @@ mod config;
 mod groups;
 mod lag;
 mod members;
+mod protected;

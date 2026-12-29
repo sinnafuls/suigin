@@ -91,9 +91,11 @@ fn refused(why: &'static str) -> EngineError {
     ApiError::InvalidInput(why).into()
 }
 
-/// The accounts of a group, or all of them.
+/// The accounts of a group, or all of them, that may be closed and started by
+/// themselves: a protected one is not among them.
 fn members(data: &VaultData, group: Option<&str>) -> Vec<Member> {
     let of_group = data.accounts.iter();
+    let of_group = of_group.filter(|r| !r.account.protected);
     let of_group = of_group.filter(|r| group.is_none_or(|g| r.account.is_in(g)));
     of_group
         .map(|r| Member {
@@ -621,6 +623,8 @@ impl Engine {
             let watch = lock(&clients.watch);
             let running = |id: &AccountId| !watch.replaceable(*id).is_empty();
             let newest = |id: &AccountId| watch.replaceable(*id).iter().map(|k| k.started).max();
+            // One that was protected during its turn is not switched away from.
+            let active = active.filter(|id| all.iter().any(|m| m.id == *id));
             active.filter(running).or_else(|| {
                 let ids = all.iter().filter(|m| m.here).map(|m| m.id).filter(running);
                 ids.max_by_key(newest)
@@ -662,7 +666,7 @@ impl Engine {
     fn done_of(&self, ids: &[AccountId]) -> Result<Vec<AccountId>, EngineError> {
         self.store.read(|data| {
             let done = data.accounts.iter().map(|r| &r.account);
-            let done = done.filter(|a| a.state.kind == StateKind::Done);
+            let done = done.filter(|a| a.state.kind == StateKind::Done && !a.protected);
             done.map(|a| a.id).filter(|id| ids.contains(id)).collect()
         })
     }

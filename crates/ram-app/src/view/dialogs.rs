@@ -51,6 +51,7 @@ enum Act {
         save: bool,
     },
     CloseAll,
+    Protected,
     /// An action of a page's own dialog.
     Run(Box<dyn FnOnce(&mut App)>),
     Browser,
@@ -137,6 +138,18 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) -> Option<Rect> {
                 "Their sign-ins and notes are deleted from this app. The Roblox accounts \
                  themselves are not affected. Earlier backups still hold them.",
             );
+            match app.protected_count(ids) {
+                0 => {}
+                _ if ids.len() == 1 => {
+                    widgets::text(ui, "This account is protected.");
+                }
+                1 => {
+                    widgets::text(ui, "One of them is protected.");
+                }
+                count => {
+                    widgets::text(ui, &format!("{count} of them are protected."));
+                }
+            }
             buttons(
                 ui,
                 &mut act,
@@ -171,8 +184,11 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) -> Option<Rect> {
         }
         Dialog::Restore(d) => restore(ui, d, &mut act),
         Dialog::CloseAll => {
-            let title = match app.running.len() {
+            let kept = app.running.protected(|id| app.is_protected(id));
+            let title = match app.running.len().saturating_sub(kept) {
+                0 => "Nothing to close".to_owned(),
                 1 => "Close the running client?".to_owned(),
+                count if kept > 0 => format!("Close {count} clients?"),
                 count => format!("Close all {count} clients?"),
             };
             widgets::dialog_title(ui, &title);
@@ -181,8 +197,25 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) -> Option<Rect> {
                 "They are not relaunched. Queued launches still start; cancel those in the \
                  launch queue.",
             );
-            let close = Button::new("Close all").danger();
+            match kept {
+                0 => {}
+                1 => {
+                    widgets::text(ui, "One protected client stays open.");
+                }
+                _ => {
+                    widgets::text(ui, &format!("{kept} protected clients stay open."));
+                }
+            }
+            let close = Button::new("Close all")
+                .danger()
+                .enabled(app.running.len() > kept);
             buttons(ui, &mut act, close, Act::CloseAll);
+        }
+        Dialog::Protected(held) => {
+            let (title, note, yes) = app.held_words(held);
+            widgets::dialog_title(ui, &title);
+            widgets::text(ui, &note);
+            buttons(ui, &mut act, Button::new(yes).primary(), Act::Protected);
         }
         Dialog::Report(text) => {
             if super::report::show(app, ui, text) {
@@ -332,6 +365,11 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) -> Option<Rect> {
         Act::CloseAll => {
             app.dialog = None;
             app.close_all_clients();
+        }
+        Act::Protected => {
+            if let Some(Dialog::Protected(held)) = app.dialog.take() {
+                app.run_held(held);
+            }
         }
         Act::AcceptRisk => app.accept_risk(),
         Act::Browser => app.open_browser_sign_in(None),

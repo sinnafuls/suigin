@@ -417,6 +417,7 @@ impl RemoteHandler {
                 let ids: Vec<_> = self
                     .chosen(&command.user_ids)?
                     .iter()
+                    .filter(|a| !a.protected)
                     .map(|a| a.id)
                     .collect();
                 json!({ "removed": engine.remove_after_backup(&ids).await? })
@@ -425,7 +426,7 @@ impl RemoteHandler {
                 let ids: Vec<_> = engine
                     .accounts()?
                     .iter()
-                    .filter(|a| a.state.kind == StateKind::Moderated)
+                    .filter(|a| a.state.kind == StateKind::Moderated && !a.protected)
                     .map(|a| a.id)
                     .collect();
                 json!({ "removed": engine.remove_after_backup(&ids).await? })
@@ -444,7 +445,11 @@ impl RemoteHandler {
             }
             Action::CloseClients => {
                 engine.cancel_all_launches()?;
-                let clients = engine.instances()?;
+                // Nobody is here to ask about the protected ones.
+                let accounts = engine.accounts()?;
+                let open = |id| !accounts.iter().any(|a| a.protected && Some(a.id) == id);
+                let mut clients = engine.instances()?;
+                clients.retain(|c| open(c.account));
                 let mut failed = None;
                 // One that stays open does not stop the others.
                 for client in &clients {
