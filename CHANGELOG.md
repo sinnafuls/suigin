@@ -19,7 +19,8 @@ extra groups of accounts.
   seconds; warnings and errors stay until dismissed.
 - **Config** in Settings: the ordinary settings and those of every group as text, in an editor with colours, find and
   replace, a minimap and marks on what is wrong. Secrets and settings with a notice are not in it.
-- **Fit to screen** for a group: its windows are sized so that all of them fit, with a choice of rows and monitor.
+- **Fit to screen** for a group: its windows are square and fill the screen from left to right, then down, with a choice
+  of windows per row and monitor.
 - Groups can be made, renamed and deleted, also from the clients running now.
 - `suigin group list` and `suigin group launch <name>`.
 - `GET /v1/groups`, `POST /v1/groups/launch`, and `groups` on every account of the local API.

@@ -890,7 +890,11 @@ impl Group {
                 "Size its windows so that all fit",
                 &mut self.fitted,
             ),
-            field("fit_rows", "", maybe(&mut self.fit.rows, "auto", 1..=6)),
+            field(
+                "fit_per_row",
+                "Square windows side by side",
+                maybe(&mut self.fit.per_row, "auto", 1..=6),
+            ),
             field(
                 "fit_monitor",
                 "1 is the primary",

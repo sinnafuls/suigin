@@ -112,7 +112,7 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, group: &str) {
     let mut config = app.groups.data.config_or_default(group);
     let mut act = None;
     let monitors = app.monitors.clone();
-    fit_rows(ui, &mut config.fit, monitors.len());
+    fit_options(ui, &mut config.fit, monitors.len());
     app.save_group(config.clone());
     ui.add_space(10.0);
     if let Some(how) = config.fit {
@@ -222,11 +222,11 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, group: &str) {
 }
 
 /// The switch, and what it asks while it is on.
-fn fit_rows(ui: &mut Ui, fit: &mut Option<FitScreen>, monitors: usize) {
+fn fit_options(ui: &mut Ui, fit: &mut Option<FitScreen>, monitors: usize) {
     section(ui, "Windows", |ui| {
         let title = "Fit to screen";
-        let about = "Sizes this group's windows so that all of them fit. Ignores the window size \
-                     and saved positions.";
+        let about = "Square windows, left to right and then down. Ignores the window size and \
+                     saved positions.";
         setting_row(ui, title, about, |ui, _| {
             let mut on = fit.is_some();
             if switch(ui, &mut on, title).changed() {
@@ -236,15 +236,22 @@ fn fit_rows(ui: &mut Ui, fit: &mut Option<FitScreen>, monitors: usize) {
         let Some(fit) = fit else {
             return;
         };
-        setting_row(ui, "Rows per screen", "", |ui, _| {
-            let words = |rows: Option<u32>| rows.map_or("Automatic".to_owned(), |n| n.to_string());
-            widgets::select(ui, "Rows per screen", &words(fit.rows), Some(140.0), |ui| {
-                for rows in std::iter::once(None).chain((1..=6).map(Some)) {
-                    if widgets::menu_item(ui, Item::new(&words(rows))).clicked() {
-                        fit.rows = rows;
+        setting_row(ui, "Windows per row", "", |ui, _| {
+            let words =
+                |per_row: Option<u32>| per_row.map_or("Automatic".to_owned(), |n| n.to_string());
+            widgets::select(
+                ui,
+                "Windows per row",
+                &words(fit.per_row),
+                Some(140.0),
+                |ui| {
+                    for per_row in std::iter::once(None).chain((1..=6).map(Some)) {
+                        if widgets::menu_item(ui, Item::new(&words(per_row))).clicked() {
+                            fit.per_row = per_row;
+                        }
                     }
-                }
-            });
+                },
+            );
         });
         if monitors > 1 {
             setting_row(ui, "Monitor", "", |ui, _| {
@@ -280,7 +287,7 @@ fn fitted(app: &mut App, ui: &mut Ui, group: &str, monitors: &[WindowRect], how:
     }
     widgets::hint(
         ui,
-        "Shown with every account that can start. With fewer open, each window is larger. A \
+        "Shown with every account that can start. Windows shrink when the rows do not fit on the screen. A \
          window you move stays there until you press Fit again or another client opens or closes.",
     );
     if monitors.is_empty() {

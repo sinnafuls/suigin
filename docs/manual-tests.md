@@ -616,8 +616,9 @@ does what the session did. No other account is in those groups.
 ### 88. Fit to screen
 
 UNVERIFIED LIVE. In Groups, turn on **Fit to screen** for a group and launch it. Pass: when all clients are in game
-their windows fill the monitor without overlapping. Try 1, 2 and 3 rows, and a monitor scaled above 100 %. Note the
-smallest window Roblox accepts: below it the windows overlap. Close one: the others grow. Drag one: it stays.
+their windows are square, go from left to right and then down, and do not overlap. Try 1, 3 and 6 windows per row, and
+a monitor scaled above 100 %. Note the smallest window Roblox accepts: below it the windows overlap. With **Automatic**,
+close one: the others grow. Drag one: it stays.
 
 ### 60. WebShare residential session checks
 

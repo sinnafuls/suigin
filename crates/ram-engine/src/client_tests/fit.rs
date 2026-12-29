@@ -7,11 +7,12 @@ const HALF: WindowRect = WindowRect {
     x: 0,
     y: 0,
     width: 960,
-    height: 1040,
+    height: 960,
 };
 const RIGHT: WindowRect = WindowRect { x: 960, ..HALF };
 const FULL: WindowRect = WindowRect {
-    width: 1920,
+    width: 1040,
+    height: 1040,
     ..HALF
 };
 

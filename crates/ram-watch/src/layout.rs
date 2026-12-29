@@ -23,8 +23,6 @@ const MAX_GAP: u32 = 500;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Grid {
     pub per_row: Option<u32>,
-    /// Rows on a monitor. Wins over `per_row`.
-    pub rows: Option<u32>,
     pub gap: u32,
     /// Windows keep this size instead of filling their cell.
     pub size: Option<WindowSize>,
@@ -34,7 +32,6 @@ impl From<&SystemSettings> for Grid {
     fn from(settings: &SystemSettings) -> Self {
         Self {
             per_row: settings.per_row,
-            rows: None,
             gap: settings.gap,
             size: settings.window_size,
         }
@@ -57,11 +54,7 @@ fn tile(area: WindowRect, count: usize, how: Grid) -> Vec<WindowRect> {
     if let Some(size) = how.size {
         return fixed(area, count, how, size);
     }
-    let per_row = match how.rows.filter(|&n| n > 0) {
-        Some(rows) => u32::try_from(count.div_ceil(rows as usize)).ok(),
-        None => how.per_row,
-    };
-    let columns = match per_row.filter(|&n| n > 0) {
+    let columns = match how.per_row.filter(|&n| n > 0) {
         Some(n) => (n as usize).min(count),
         None => {
             let root = count.isqrt();
@@ -132,17 +125,29 @@ pub fn arrange_as(
     spread: Spread,
     how: Grid,
 ) -> Vec<WindowRect> {
+    share(monitors, count, spread, |area, count| {
+        tile(area, count, how)
+    })
+}
+
+/// `count` windows shared out over the monitors, each laid out by `tiles`.
+fn share(
+    monitors: &[WindowRect],
+    count: usize,
+    spread: Spread,
+    tiles: impl Fn(WindowRect, usize) -> Vec<WindowRect>,
+) -> Vec<WindowRect> {
     match spread {
         Spread::Monitor(index) => monitors
             .get(index)
             .or(monitors.first())
-            .map_or_else(Vec::new, |&area| tile(area, count, how)),
+            .map_or_else(Vec::new, |&area| tiles(area, count)),
         Spread::All => monitors
             .iter()
             .enumerate()
             .flat_map(|(i, &area)| {
                 let extra = usize::from(i < count % monitors.len());
-                tile(area, count / monitors.len() + extra, how)
+                tiles(area, count / monitors.len() + extra)
             })
             .collect(),
     }
@@ -151,12 +156,38 @@ pub fn arrange_as(
 /// The tiles of a group that fits its windows to the screen.
 pub fn fit(monitors: &[WindowRect], count: usize, how: FitScreen, gap: u32) -> Vec<WindowRect> {
     let spread = how.monitor.map_or(Spread::All, Spread::Monitor);
-    let grid = Grid {
-        rows: how.rows,
-        gap,
-        ..Grid::default()
+    let gap = gap.min(MAX_GAP);
+    share(monitors, count, spread, |area, count| {
+        squares(area, count, how.per_row, gap)
+    })
+}
+
+/// Squares from left to right, then down. A row holds `per_row` of them, also
+/// when there are fewer, and all shrink when the rows would not fit below each
+/// other.
+fn squares(area: WindowRect, count: usize, per_row: Option<u32>, gap: u32) -> Vec<WindowRect> {
+    let side = |columns: usize| {
+        let share = |room: u32, of: usize| {
+            ((u64::from(room) + u64::from(gap)) / of as u64).saturating_sub(gap.into())
+        };
+        share(area.width, columns)
+            .min(share(area.height, count.div_ceil(columns).max(1)))
+            .max(1) as u32
     };
-    arrange_as(monitors, count, spread, grid)
+    let columns = match per_row.filter(|&n| n > 0) {
+        Some(n) => n as usize,
+        None => (1..=count).max_by_key(|&n| side(n)).unwrap_or(1),
+    };
+    let side = side(columns);
+    let step = |index: usize| (u64::from(side) + u64::from(gap)) * index as u64;
+    (0..count)
+        .map(|i| WindowRect {
+            x: area.x.saturating_add_unsigned(step(i % columns) as u32),
+            y: area.y.saturating_add_unsigned(step(i / columns) as u32),
+            width: side,
+            height: side,
+        })
+        .collect()
 }
 
 fn overlap(a: WindowRect, b: WindowRect) -> u64 {

@@ -589,7 +589,7 @@ fn fit_to_screen_is_saved_with_the_group_and_replaces_the_presets() {
     rig.save_group("Tiles", &[0, 1], None);
     rig.open_group("Tiles");
     rig.wait(|app| !app.monitors.is_empty());
-    assert!(rig.shows("Saved positions") && !rig.shows("Rows per screen"));
+    assert!(rig.shows("Saved positions") && !rig.shows("Windows per row"));
     // The row's text has the same name.
     let switch = egui::accesskit::Role::CheckBox;
     let harness = &mut rig.harness;
@@ -600,7 +600,7 @@ fn fit_to_screen_is_saved_with_the_group_and_replaces_the_presets() {
     rig.settle();
     assert_eq!(rig.saved_group("Tiles").fit, Some(Default::default()));
     rig.turn();
-    assert!(rig.shows("Rows per screen") && rig.shows("Window of zz_one"));
+    assert!(rig.shows("Windows per row") && rig.shows("Window of zz_one"));
     assert!(!rig.shows("Saved positions"));
 }
 

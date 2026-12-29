@@ -28,7 +28,6 @@ fn every_window_stays_on_the_monitor_with_the_gap_between() {
             for (per_row, gap) in [(None, 0), (None, 8), (Some(5), 8), (Some(1), 0)] {
                 let how = Grid {
                     per_row,
-                    rows: None,
                     gap,
                     size: None,
                 };
@@ -63,7 +62,6 @@ fn every_window_stays_on_the_monitor_with_the_gap_between() {
 fn a_fixed_size_is_kept_and_windows_overlap_rather_than_leave() {
     let how = Grid {
         per_row: None,
-        rows: None,
         gap: 10,
         size: Some(WindowSize {
             width: 800,
@@ -111,23 +109,38 @@ fn only_a_window_on_a_monitor_is_resized() {
 }
 
 #[test]
-fn fitted_windows_fill_the_rows_asked_for() {
-    let area = screen(1920, 1080);
-    let rows_of = |count, rows| {
-        let how = FitScreen {
-            monitor: Some(0),
-            rows,
-        };
-        let tiles = fit(&[area], count, how, 4);
-        assert_eq!(tiles.len(), count);
-        assert!(tiles.iter().all(|&t| inside(area, t)));
-        let tops: std::collections::BTreeSet<_> = tiles.iter().map(|t| t.y).collect();
-        tops.len()
+fn fitted_windows_are_square_and_fill_a_row_first() {
+    for area in [screen(1920, 1080), screen(3840, 2160)] {
+        for count in 1..=30 {
+            for per_row in [None, Some(1), Some(3), Some(6)] {
+                let how = FitScreen {
+                    monitor: Some(0),
+                    per_row,
+                };
+                let tiles = fit(&[area], count, how, 4);
+                assert_eq!(tiles.len(), count);
+                for (at, tile) in tiles.iter().enumerate() {
+                    assert_eq!(tile.width, tile.height);
+                    assert!(inside(area, *tile), "{count} {per_row:?} {tile:?}");
+                    assert!(tiles[at + 1..].iter().all(|b| overlap(*tile, *b) == 0));
+                }
+                if let Some(n) = per_row {
+                    let top = tiles.iter().filter(|t| t.y == area.y).count();
+                    assert_eq!(top, count.min(n as usize));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn six_in_a_row_go_left_to_right_then_down() {
+    let how = FitScreen {
+        monitor: None,
+        per_row: Some(6),
     };
-    assert_eq!(rows_of(6, Some(1)), 1);
-    assert_eq!(rows_of(6, Some(2)), 2);
-    assert_eq!(rows_of(6, Some(3)), 3);
-    assert_eq!(rows_of(6, None), 2);
-    // Never more rows than windows.
-    assert_eq!(rows_of(2, Some(5)), 2);
+    let tiles = fit(&[screen(1920, 1080)], 7, how, 0);
+    let at: Vec<_> = tiles.iter().map(|t| (t.x, t.y, t.width)).collect();
+    assert_eq!(at[..2], [(0, 0, 320), (320, 0, 320)]);
+    assert_eq!(at[5..], [(1600, 0, 320), (0, 320, 320)]);
 }

@@ -95,14 +95,16 @@ pub struct GroupRotation {
     pub done_group: Option<String>,
 }
 
-/// Sizes the windows of a group so that all of them fit on the screen.
+/// Makes the windows of a group square, so that all of them fit on the screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FitScreen {
     /// The monitor, primary first. `None` shares them out over all monitors.
     pub monitor: Option<usize>,
-    /// Rows on each monitor. `None` goes by how many windows there are.
-    pub rows: Option<u32>,
+    /// Windows side by side on each monitor. `None` makes them as large as
+    /// fits.
+    #[serde(alias = "rows")]
+    pub per_row: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
