@@ -5,6 +5,8 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-29
+
 Saved sessions are now part of Groups. Old sessions become groups of the same name when the account file opens
 (`Name 2` if a group of that name holds other accounts).
 
