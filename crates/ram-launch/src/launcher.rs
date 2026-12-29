@@ -127,7 +127,11 @@ impl WindowsLauncher {
         settings: &LaunchSettings,
         uri: &SecretString,
     ) -> Result<(Command, Option<PathBuf>), LaunchError> {
-        let client = discover::client(self.env.as_ref());
+        // A handler picks its own client, so a chosen one would not be started.
+        let chosen = settings.client_path.as_deref();
+        let chosen =
+            chosen.filter(|_| settings.client_path_accepted && !settings.use_protocol_handler);
+        let client = discover::client_or(self.env.as_ref(), chosen);
         let (exe, mut command) = if settings.use_protocol_handler {
             let handler =
                 discover::handler(self.env.as_ref()).ok_or(LaunchError::ClientNotFound)?;
@@ -400,6 +404,27 @@ mod tests {
             inspect(process.pid),
             (process.started, BELOW_NORMAL_PRIORITY_CLASS)
         );
+    }
+
+    #[tokio::test]
+    async fn the_chosen_client_is_started_once_accepted() {
+        let env = FakeEnv::new();
+        let chosen = env.stub_at("Own", "RobloxPlayerBeta.exe");
+        let mut settings = LaunchSettings {
+            client_path: Some(chosen.clone()),
+            ..LaunchSettings::default()
+        };
+        let error = launcher(&env, settings.clone())
+            .launch(request(None))
+            .await
+            .unwrap_err();
+        assert!(matches!(error, LaunchError::ClientNotFound), "{error:?}");
+        settings.client_path_accepted = true;
+        launcher(&env, settings)
+            .launch(request(None))
+            .await
+            .unwrap();
+        assert_eq!(stable(&received_arguments(&chosen)[0]), expected_uri());
     }
 
     #[tokio::test]

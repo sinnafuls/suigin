@@ -19,6 +19,7 @@ mod arrange;
 mod ban;
 mod challenges;
 mod chaos;
+mod client_path;
 mod finished;
 mod fit;
 mod group_rejoin;

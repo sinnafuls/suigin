@@ -85,6 +85,8 @@ impl Settings {
         self.launch.suspend_after_launch = None;
         // A program named by a file from elsewhere is not one to offer to run.
         self.launch.multi_instance_helper = None;
+        self.launch.client_path = None;
+        self.launch.client_path_accepted = false;
         self.launch.check_experience_ban = false;
         self.regions.enabled = false;
         self.regions.notice_accepted = false;
@@ -380,6 +382,11 @@ pub struct LaunchSettings {
     /// A multi-instance program of another maker that the user runs. It is
     /// checked for and started when asked, never otherwise.
     pub multi_instance_helper: Option<PathBuf>,
+    /// A `RobloxPlayerBeta.exe` of the user's choice, started instead of the
+    /// one found on this PC.
+    pub client_path: Option<PathBuf>,
+    /// Set when the user accepted the notice. Required for the above.
+    pub client_path_accepted: bool,
     /// Beta: asks before a launch whether the experience banned the account.
     pub check_experience_ban: bool,
 }
@@ -407,6 +414,8 @@ impl Default for LaunchSettings {
             min_launch_gap: None,
             suspend_after_launch: None,
             multi_instance_helper: None,
+            client_path: None,
+            client_path_accepted: false,
             check_experience_ban: false,
         }
     }
@@ -615,6 +624,8 @@ mod tests {
         assert_eq!(settings.captcha.provider, CaptchaProvider::None);
         assert!(settings.launch.suspend_after_launch.is_none());
         assert!(settings.launch.multi_instance_helper.is_none());
+        assert!(settings.launch.client_path.is_none());
+        assert!(!settings.launch.client_path_accepted);
         assert!(!settings.launch.check_experience_ban);
         assert_eq!(settings.regions.lookup_address, "");
         assert_eq!(settings.unlocker, UnlockerSettings::default());
@@ -657,6 +668,8 @@ mod tests {
         settings.launch.suspend_after_launch = Some(Duration::from_secs(10));
         settings.launch.check_experience_ban = true;
         settings.launch.multi_instance_helper = Some(PathBuf::from(r"C:\fake\helper.exe"));
+        settings.launch.client_path = Some(PathBuf::from(r"C:\fake\RobloxPlayerBeta.exe"));
+        settings.launch.client_path_accepted = true;
         settings.captcha.enabled = true;
         settings.captcha.notice_accepted = true;
         settings.captcha.third_party = true;

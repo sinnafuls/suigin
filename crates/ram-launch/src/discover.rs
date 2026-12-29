@@ -1,9 +1,10 @@
 //! Finding the installed client and the registered protocol handler.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::time::SystemTime;
 
 use crate::env::{Environment, Hive};
+use crate::win;
 
 pub(crate) const CLIENT_EXE: &str = "RobloxPlayerBeta.exe";
 
@@ -59,6 +60,32 @@ fn usable(exe: &Path) -> bool {
         .components()
         .any(|part| part.as_os_str().eq_ignore_ascii_case("WindowsApps"));
     is_client && !is_store && exe.is_file()
+}
+
+/// An absolute path on a disk of this PC, not on a share.
+fn on_this_pc(path: &Path) -> bool {
+    let Some(Component::Prefix(prefix)) = path.components().next() else {
+        return false;
+    };
+    match prefix.kind() {
+        Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
+            path.is_absolute() && !win::is_network_drive(letter)
+        }
+        _ => false,
+    }
+}
+
+/// Whether a program the user names can be started as the client: an existing
+/// `RobloxPlayerBeta.exe` on this PC, links followed.
+pub fn usable_client(path: &Path) -> bool {
+    // As written first, so that a share is never contacted.
+    on_this_pc(path) && usable(path) && path.canonicalize().is_ok_and(|real| on_this_pc(&real))
+}
+
+/// `chosen` when it can be used, else the client found on this PC.
+pub(crate) fn client_or(env: &dyn Environment, chosen: Option<&Path>) -> Option<PathBuf> {
+    let chosen = chosen.filter(|path| usable_client(path));
+    chosen.map(Path::to_owned).or_else(|| client(env))
 }
 
 /// The client to start directly.
@@ -141,6 +168,32 @@ mod tests {
         assert_eq!(found.exe, bootstrapper);
         assert_eq!(found.arguments, "-player %1");
         assert_eq!(client(&env), None);
+    }
+
+    #[test]
+    fn a_chosen_client_comes_first_only_when_usable() {
+        let env = FakeEnv::new();
+        let found = env.install("Roblox", "version-a", 200);
+        let chosen = env.path().join("Own").join(CLIENT_EXE);
+        std::fs::create_dir_all(chosen.parent().unwrap()).unwrap();
+        assert_eq!(
+            client_or(&env, Some(&chosen)),
+            Some(found.clone()),
+            "missing"
+        );
+        std::fs::write(&chosen, b"x").unwrap();
+        assert_eq!(client_or(&env, Some(&chosen)), Some(chosen.clone()));
+        let other = chosen.with_file_name("Other.exe");
+        std::fs::write(&other, b"x").unwrap();
+        assert_eq!(client_or(&env, Some(&other)), Some(found));
+        for bad in [
+            r"RobloxPlayerBeta.exe",
+            r"C:RobloxPlayerBeta.exe",
+            r"\\FAKE-HOST\share\RobloxPlayerBeta.exe",
+            r"\\?\UNC\FAKE-HOST\share\RobloxPlayerBeta.exe",
+        ] {
+            assert!(!usable_client(Path::new(bad)), "{bad}");
+        }
     }
 
     #[test]

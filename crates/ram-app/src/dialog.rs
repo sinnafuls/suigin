@@ -134,6 +134,8 @@ pub(crate) enum Risk {
     MemoryScan,
     Proxies,
     Unlocker,
+    /// A Roblox client the user picked.
+    ClientPath,
     Reports,
     Remote,
     RemoteScripts,
@@ -162,6 +164,7 @@ impl Risk {
             Self::MemoryScan => "Read the memory of clients?",
             Self::Proxies => "Check sessions through proxies?",
             Self::Unlocker => "Start an FPS unlocker of another maker?",
+            Self::ClientPath => "Start your own Roblox client?",
             Self::Reports => "Send error reports to your address?",
             Self::Remote => "Let a server send commands to this app?",
             Self::RemoteScripts => "Let the server write scripts?",
@@ -280,6 +283,15 @@ impl Risk {
                 "Lets the server restart or shut down this PC. Windows gives 60 seconds of \
                  notice, in which you can cancel.",
                 &["Programs are closed by force. Unsaved work in any of them is lost."],
+            ),
+            Self::ClientPath => (
+                "Launches start the program you chose instead of the Roblox client found on \
+                 this PC.",
+                &[
+                    "Suigin checks only its file name and that it is on this PC, not what it \
+                     is or does.",
+                    "It is given the launch ticket, which signs in as the account.",
+                ],
             ),
             Self::Unlocker => (
                 "While clients run, Suigin starts the program you choose if it is not running. \

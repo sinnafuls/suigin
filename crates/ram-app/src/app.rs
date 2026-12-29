@@ -1705,6 +1705,7 @@ fn set_risky(settings: &mut Settings, risk: Risk, on: bool) {
             settings.privacy.close_tray = on;
             settings.privacy.close_tray_accepted |= on;
         }
+        Risk::ClientPath => settings.launch.client_path_accepted = on,
         Risk::Unlocker => {
             settings.unlocker.enabled = on;
             settings.unlocker.notice_accepted |= on;

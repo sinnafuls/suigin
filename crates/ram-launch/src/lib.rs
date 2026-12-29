@@ -16,5 +16,6 @@ mod testing;
 mod uri;
 mod win;
 
+pub use discover::usable_client;
 pub use guard::NamedObjectGuard;
 pub use launcher::WindowsLauncher;

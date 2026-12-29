@@ -28,6 +28,7 @@ use uuid::Uuid;
 
 mod arrange;
 mod ban;
+mod client_path;
 mod finished;
 mod fit;
 pub(crate) mod helper;
@@ -76,6 +77,8 @@ pub(crate) struct Clients {
     arranging: Mutex<arrange::Pending>,
     rotation: Mutex<rotation::State>,
     said_no_server: AtomicBool,
+    /// The chosen client that was reported as unusable.
+    said_client_path: Mutex<Option<PathBuf>>,
     bans: Mutex<ban::State>,
     frozen: suspend::Frozen,
     helper: Mutex<helper::State>,
@@ -157,6 +160,7 @@ impl Clients {
             arranging: Mutex::default(),
             rotation: Mutex::default(),
             said_no_server: AtomicBool::new(false),
+            said_client_path: Mutex::default(),
             bans: Mutex::default(),
             frozen: Arc::default(),
             helper: Mutex::default(),
@@ -484,6 +488,7 @@ impl Engine {
                 }
             }
         }
+        self.check_client_path(clients, &settings);
         self.clean_before_launch(clients).await;
         // Read again: the cookie may have been replaced meanwhile. The ticket
         // comes last because it is short-lived.

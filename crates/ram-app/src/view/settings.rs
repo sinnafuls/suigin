@@ -2,6 +2,7 @@
 
 mod about;
 pub(crate) mod captcha;
+mod client_path;
 pub(crate) mod config;
 mod launching;
 mod local_api;
@@ -114,7 +115,10 @@ fn show(app: &mut App, ui: &mut Ui) {
                             ui.label(Type::Dialog.text(name));
                             match tab {
                                 Tab::General => general(app, ui),
-                                Tab::Launching => launching::show(app, ui),
+                                Tab::Launching => {
+                                    launching::show(app, ui);
+                                    client_path::show(app, ui);
+                                }
                                 Tab::MultiInstance => multi_instance(app, ui),
                                 Tab::Watcher => watcher::show(app, ui),
                                 Tab::Scripts => scripts::show(app, ui),

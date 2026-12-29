@@ -125,6 +125,7 @@ pub(crate) struct Services {
     pub pick_places: Option<PickFile>,
     pub save_places: Option<PickFile>,
     pub pick_helper: Option<PickFile>,
+    pub pick_client: Option<PickFile>,
     pub data_folder: Option<PathBuf>,
     /// Start the program again after it closed.
     pub restart: Arc<AtomicBool>,
@@ -250,6 +251,12 @@ impl App {
         self.services.pick_helper = Some(Arc::new(|| {
             rfd::FileDialog::new()
                 .set_title("Choose the multi-instance helper program")
+                .add_filter("Programs", &["exe"])
+                .pick_file()
+        }));
+        self.services.pick_client = Some(Arc::new(|| {
+            rfd::FileDialog::new()
+                .set_title("Choose RobloxPlayerBeta.exe")
                 .add_filter("Programs", &["exe"])
                 .pick_file()
         }));
@@ -854,6 +861,31 @@ impl App {
                     app.editing.launch.multi_instance_helper = Some(path);
                     app.commit_settings();
                 }
+            })
+        });
+    }
+
+    pub(crate) fn choose_client(&mut self) {
+        let Some(pick) = self.services.pick_client.clone() else {
+            return;
+        };
+        self.background.read(async move {
+            let picked = tokio::task::spawn_blocking(move || {
+                let path = pick()?;
+                let usable = ram_launch::usable_client(&path);
+                Some((path, usable))
+            });
+            let picked = picked.await;
+            apply(move |app| match picked {
+                Ok(Some((path, true))) => {
+                    app.editing.launch.client_path = Some(path);
+                    app.commit_settings();
+                }
+                Ok(Some((_, false))) => app.warn(
+                    "That file cannot be used as the Roblox client.",
+                    "Choose a RobloxPlayerBeta.exe on this PC.",
+                ),
+                _ => {}
             })
         });
     }

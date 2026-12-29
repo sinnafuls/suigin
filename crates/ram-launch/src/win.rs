@@ -9,10 +9,20 @@ use std::process::Child;
 use windows_sys::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_INVALID_HANDLE, FILETIME, GetLastError, HANDLE,
 };
+use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
 use windows_sys::Win32::System::Threading::{CreateMutexW, GetProcessTimes};
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
+}
+
+/// Whether the drive with this letter is on another computer.
+pub(crate) fn is_network_drive(letter: u8) -> bool {
+    /// `DRIVE_REMOTE`, for which windows-sys wants another feature.
+    const REMOTE: u32 = 4;
+    let root = [u16::from(letter), u16::from(b':'), u16::from(b'\\'), 0];
+    // SAFETY: `root` is a NUL-terminated string that outlives the call.
+    unsafe { GetDriveTypeW(root.as_ptr()) == REMOTE }
 }
 
 /// Creates a named mutex without owning it. `Ok(None)` when the name is taken,
