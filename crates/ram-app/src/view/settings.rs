@@ -253,6 +253,12 @@ fn general(app: &mut App, ui: &mut Ui) {
     section(ui, "App", |ui| {
         flag(
             ui,
+            "Keep an activity history",
+            "Launches, disconnects and the like, for 14 days. Shown under Running.",
+            &mut general.keep_history,
+        );
+        flag(
+            ui,
             "Start with Windows",
             "Only for your Windows user.",
             &mut general.start_with_windows,

@@ -4,6 +4,7 @@
 use std::io::{self, Write};
 
 use ram_core::groups::Grouping;
+use ram_core::history::History;
 use ram_core::schedule::Schedules;
 use ram_core::settings::{AppSecrets, FavouriteGame, RecentGame, Settings};
 use ram_core::traits::VaultData;
@@ -42,6 +43,7 @@ struct DataOut<'a> {
     companion_endpoint: Option<&'a str>,
     schedules: &'a Schedules,
     grouping: &'a Grouping,
+    history: &'a History,
 }
 
 #[derive(Serialize)]
@@ -94,6 +96,10 @@ struct DataIn {
     schedules: Schedules,
     #[serde(default)]
     grouping: Grouping,
+    /// Read one by one, so that an entry this version does not know never
+    /// stops the file from opening.
+    #[serde(default)]
+    history: Vec<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -157,6 +163,7 @@ pub(crate) fn encode(data: &VaultData) -> Result<Zeroizing<Vec<u8>>, VaultError>
         companion_endpoint: data.secrets.companion_endpoint.as_deref(),
         schedules: &data.schedules,
         grouping: &data.grouping,
+        history: &data.history,
     };
     let fail = |_| VaultError::Corrupt("the data could not be serialised");
     // Measured first so the buffer never grows and leaves copies of secrets
@@ -204,11 +211,20 @@ pub(crate) fn decode(plain: &[u8]) -> Result<VaultData, VaultError> {
         },
         schedules: data.schedules,
         grouping: data.grouping,
+        history: data
+            .history
+            .into_iter()
+            .filter_map(|entry| serde_json::from_value(entry).ok())
+            .collect(),
         converted: !data.sessions.is_empty(),
     };
     sessions::into_groups(data.sessions, &mut opened);
     Ok(opened)
 }
+
+#[cfg(test)]
+#[path = "history_disk_tests.rs"]
+mod history_tests;
 
 #[cfg(test)]
 #[path = "disk_tests.rs"]

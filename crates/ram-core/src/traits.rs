@@ -13,6 +13,7 @@ use crate::account::{
 use crate::challenge::{ChallengePass, ContinueResult, PowPuzzle, TicketReply};
 use crate::error::{ApiError, LaunchError, VaultError, WatchError};
 use crate::groups::Grouping;
+use crate::history::History;
 use crate::instance::{ConnectionState, ProcessKey, ProcessPriority, WindowRect};
 use crate::privacy::{CleanOutcome, RobloxOpen};
 use crate::quick_login::{LoginOffer, OfferStatus, PendingApproval, QuickLoginCode};
@@ -251,6 +252,7 @@ pub struct VaultData {
     pub secrets: AppSecrets,
     pub schedules: Schedules,
     pub grouping: Grouping,
+    pub history: History,
     /// Read from an older layout that the next save replaces. Not saved.
     pub converted: bool,
 }

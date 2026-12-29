@@ -10,6 +10,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use ram_core::groups::{JoinMode, pool_target};
+use ram_core::history::HistoryKind;
 use ram_core::instance::WindowRect;
 use ram_core::schedule::may_switch_to;
 use ram_core::traits::VaultData;
@@ -313,6 +314,7 @@ impl Engine {
             as_one_of_several: multi,
             switched: true,
         };
+        self.note(account, HistoryKind::Rotated { to: next });
         self.queue_start(clients, next, goal, start);
         Step::Finished
     }

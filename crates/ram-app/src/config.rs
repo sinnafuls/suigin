@@ -408,6 +408,11 @@ fn sections(settings: &mut Settings) -> Vec<Section<'_>> {
             &mut general.hide_usernames,
         ),
         flag(
+            "keep_history",
+            "The activity history under Running",
+            &mut general.keep_history,
+        ),
+        flag(
             "show_images",
             "Faces and game icons",
             &mut general.show_images,

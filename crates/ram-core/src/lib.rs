@@ -9,6 +9,7 @@ pub mod error;
 pub mod event;
 pub mod goals;
 pub mod groups;
+pub mod history;
 pub mod instance;
 pub mod memory;
 #[cfg(any(test, feature = "mock"))]

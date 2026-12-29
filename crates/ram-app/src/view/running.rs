@@ -18,7 +18,7 @@ use crate::background::update;
 use crate::dialog::Dialog;
 use crate::icons::{self, Icon};
 use crate::theme::{self, Type};
-use crate::view::PageDef;
+use crate::view::{PageDef, history};
 use crate::widgets::{self, Button, Status, Tone, Width};
 
 pub(super) const PAGE: PageDef = PageDef {
@@ -317,6 +317,13 @@ impl App {
 }
 
 fn actions(app: &mut App, ui: &mut Ui) {
+    if app.history.open {
+        history::actions(app, ui);
+        return;
+    }
+    if ui.add(Button::new("History").icon(Icon::Running)).clicked() {
+        app.history.open = true;
+    }
     let any = app.running.len() > 0;
     let arrange = Button::new("Arrange windows").icon(Icon::Grid).enabled(any);
     if ui.add(arrange).clicked() {
@@ -333,6 +340,10 @@ fn actions(app: &mut App, ui: &mut Ui) {
 }
 
 fn show(app: &mut App, ui: &mut Ui) {
+    if app.history.open {
+        history::show(app, ui);
+        return;
+    }
     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
     queue_panel(app, ui);
     let lines = app.running.lines();

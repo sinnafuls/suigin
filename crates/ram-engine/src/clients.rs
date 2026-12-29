@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
 use ram_core::clock::Now;
+use ram_core::history::{ClosedFor, HistoryKind, LaunchFailure};
 use ram_core::instance::{InstanceSnapshot, ProcessKey, RelaunchStatus, WatchRules, WindowRect};
 use ram_core::roblox::ServerOrder;
 use ram_core::settings::{LaunchSettings, RecentGame};
@@ -22,6 +23,7 @@ use ram_core::{
 use ram_launch::queue::{LaunchQueue, Progress};
 use ram_watch::layout::{self, Spread, WindowSeen};
 use ram_watch::logs::{LogSnapshot, LogTracker};
+use ram_watch::rules::CloseReason;
 use time::OffsetDateTime;
 use tokio::sync::broadcast;
 use uuid::Uuid;
@@ -223,6 +225,21 @@ impl Clients {
     }
 }
 
+fn closed_for(reason: CloseReason) -> ClosedFor {
+    match reason {
+        CloseReason::AtHome => ClosedFor::AtHome,
+        CloseReason::Disconnected { .. } => ClosedFor::Disconnected,
+        CloseReason::LowMemory { .. } => ClosedFor::LowMemory,
+        CloseReason::WrongTitle => ClosedFor::WrongTitle,
+        CloseReason::TooMany { .. } => ClosedFor::TooMany,
+        CloseReason::NotResponding => ClosedFor::NotResponding,
+        CloseReason::NeverJoined { .. } => ClosedFor::NeverJoined,
+        CloseReason::MemoryLoad { .. } => ClosedFor::MemoryLoad,
+        CloseReason::TimedClose { .. } => ClosedFor::TimedClose,
+        CloseReason::TimedRestart { .. } => ClosedFor::TimedRestart,
+    }
+}
+
 /// How a launch came to be queued.
 #[derive(Clone, Copy)]
 struct Start {
@@ -275,6 +292,9 @@ impl Engine {
             return Err(LaunchError::NeedsMultiInstance.into());
         }
         for (account, error) in refused {
+            let why = LaunchFailure::from(&error);
+            let relaunch = false;
+            self.note(account, HistoryKind::LaunchFailed { why, relaunch });
             clients.queue.refuse(account, error.explain());
         }
         let mut accepted = 0;
@@ -332,13 +352,18 @@ impl Engine {
     ) -> bool {
         let engine = Arc::downgrade(self);
         self.say_if_held(clients, account);
-        clients.queue.enqueue(account, move |progress| {
+        let queued = clients.queue.enqueue(account, move |progress| {
             let (engine, goal) = (Weak::clone(&engine), goal.clone());
             async move {
                 let engine = engine.upgrade().ok_or(LaunchError::Cancelled)?;
                 engine.start_client(goal, start, progress).await
             }
-        })
+        });
+        if queued {
+            let relaunch = start.automatic;
+            self.note(account, HistoryKind::LaunchQueued { relaunch });
+        }
+        queued
     }
 
     async fn start_client(
@@ -360,6 +385,15 @@ impl Engine {
                 EngineError::NoSuchAccount | EngineError::Locked => LaunchError::Cancelled,
                 other => LaunchError::Spawn(std::io::Error::other(other.explain().message)),
             });
+        let relaunch = start.automatic;
+        match &result {
+            Ok(_) => self.note(account, HistoryKind::LaunchStarted { relaunch }),
+            Err(LaunchError::Cancelled) => {}
+            Err(error) => {
+                let why = LaunchFailure::from(error);
+                self.note(account, HistoryKind::LaunchFailed { why, relaunch });
+            }
+        }
         if let Err(error) = &result {
             self.schedule_launch_failed(account, error).await;
             if start.automatic && !matches!(error, LaunchError::Cancelled) {
@@ -394,6 +428,13 @@ impl Engine {
                 self.warn(Severity::Warning, &error);
                 false
             }
+        }
+    }
+
+    fn note_closed(&self, rules: &[(ProcessKey, AccountId, CloseReason)], process: ProcessKey) {
+        if let Some((_, account, reason)) = rules.iter().find(|(key, ..)| *key == process) {
+            let rule = closed_for(*reason);
+            self.note(*account, HistoryKind::WatcherClosed { rule });
         }
     }
 
@@ -967,6 +1008,7 @@ impl Engine {
             (plan, watch.awake())
         };
         if plan.sign_in_refused {
+            self.note(None, HistoryKind::RateLimited);
             clients.queue.slow_down(SIGN_INS_APART, SIGN_INS_SLOW_FOR);
             self.emit(Event::Notice {
                 severity: Severity::Warning,
@@ -979,15 +1021,21 @@ impl Engine {
                 ),
             });
         }
+        self.note_seen(&plan.events);
         self.schedule_disconnects(&plan.events).await;
         for event in plan.events {
             self.emit(event);
         }
         for (process, said) in plan.close {
-            self.close_by_rule(clients, process, said).await;
+            if self.close_by_rule(clients, process, said).await {
+                self.note_closed(&plan.rules, process);
+            }
         }
         for (process, said, account, goal) in plan.restart {
             let closed = self.close_by_rule(clients, process, said).await;
+            if closed {
+                self.note_closed(&plan.rules, process);
+            }
             if lock(&clients.watch).take_restart(account) && closed {
                 self.enqueue(clients, account, goal, true, true);
             }
@@ -1022,6 +1070,7 @@ impl Engine {
         self.arrange_launched(clients, &plan.settled).await?;
         // After the switches: a finished account's turn passes on first.
         self.remove_done(clients).await;
+        self.save_history_if_due().await;
         Ok(())
     }
 }

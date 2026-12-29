@@ -52,6 +52,7 @@ enum Act {
     },
     CloseAll,
     Protected,
+    ClearHistory,
     /// An action of a page's own dialog.
     Run(Box<dyn FnOnce(&mut App)>),
     Browser,
@@ -217,6 +218,15 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) -> Option<Rect> {
             widgets::text(ui, &note);
             buttons(ui, &mut act, Button::new(yes).primary(), Act::Protected);
         }
+        Dialog::ClearHistory => {
+            widgets::dialog_title(ui, "Clear the activity history?");
+            widgets::text(
+                ui,
+                "Every entry is removed. Backups made earlier still hold what they held.",
+            );
+            let clear = Button::new("Clear history").danger();
+            buttons(ui, &mut act, clear, Act::ClearHistory);
+        }
         Dialog::Report(text) => {
             if super::report::show(app, ui, text) {
                 act = Some(Act::Close);
@@ -363,6 +373,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) -> Option<Rect> {
             app.sort_by_name();
         }
         Act::Restore => app.restore(),
+        Act::ClearHistory => app.clear_history(),
         Act::CloseAll => {
             app.dialog = None;
             app.close_all_clients();

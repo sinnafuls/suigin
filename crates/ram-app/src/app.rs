@@ -37,8 +37,8 @@ pub(crate) use crate::view::Page;
 use crate::view::settings::scripts::ScriptsPage;
 use crate::view::settings::search::SearchState;
 use crate::view::{
-    ConfigPage, GameTab, Games, GroupDialog, GroupTab, GroupsPage, Running, ScheduleDialog,
-    SchedulePage, ServerForm, Tools,
+    ConfigPage, GameTab, Games, GroupDialog, GroupTab, GroupsPage, HistoryView, Running,
+    ScheduleDialog, SchedulePage, ServerForm, Tools,
 };
 use crate::widgets::Face;
 use crate::{FrameReport, Probe, Scene, theme, win};
@@ -257,6 +257,7 @@ pub(crate) struct App {
     pub monitors: Vec<WindowRect>,
     pub launch: LaunchForm,
     pub running: Running,
+    pub history: HistoryView,
 
     pub search: String,
     pub collapsed: HashSet<String>,
@@ -370,6 +371,7 @@ impl App {
             monitors: Vec::new(),
             launch: LaunchForm::default(),
             running: Running::default(),
+            history: HistoryView::default(),
             search: String::new(),
             collapsed: HashSet::new(),
             sort: ViewSort::Manual,
@@ -974,6 +976,11 @@ impl App {
         self.change(async move { engine.reorder_accounts(&order).await });
     }
 
+    pub fn clear_history(&mut self) {
+        let engine = Arc::clone(&self.engine);
+        self.change(async move { engine.clear_history().await });
+    }
+
     pub fn ask_remove(&mut self) {
         let ids = self.selected();
         if !ids.is_empty() {
@@ -1271,6 +1278,7 @@ impl App {
         self.commit_settings();
         self.commit_group();
         self.page = page;
+        self.history.open = false;
         self.games.regions.leave();
         self.groups.recording = false;
         self.row_menu = false;

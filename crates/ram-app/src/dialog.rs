@@ -415,6 +415,7 @@ pub(crate) enum Dialog {
     /// Asks before an action on a selection with a protected account.
     Protected(Held),
     Batch(BatchDialog),
+    ClearHistory,
     Game(GameDialog),
     Tool(ToolDialog),
     Schedule(ScheduleDialog),

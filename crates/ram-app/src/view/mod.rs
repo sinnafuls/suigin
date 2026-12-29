@@ -14,6 +14,7 @@ mod games;
 mod gate;
 pub(crate) mod goals;
 mod groups;
+mod history;
 mod launch_bar;
 mod list;
 mod palette;
@@ -43,6 +44,7 @@ use crate::theme::{self, Type};
 use crate::widgets::{self, Button};
 use crate::win;
 
+pub(crate) use history::HistoryView;
 pub(crate) use running::Running;
 pub(crate) use schedules::{ScheduleDialog, SchedulePage};
 

@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 
+use ram_core::history::HistoryKind;
 use ram_core::roblox::NewLogin;
 use ram_core::schedule::stops_schedule;
 use ram_core::{
@@ -80,6 +81,9 @@ impl Engine {
             return Ok(false);
         };
         if let Some(state) = state {
+            if state.kind == StateKind::NeedsSecurityCheck {
+                self.note(id, HistoryKind::SecurityCheck);
+            }
             self.emit(Event::AccountState { account: id, state });
         }
         Ok(true)
@@ -162,6 +166,12 @@ impl Engine {
             .await?;
         for (account, state) in changed {
             if state.kind == StateKind::Done {
+                let kind = if reason == "goal_met" {
+                    HistoryKind::GoalMet
+                } else {
+                    HistoryKind::Done
+                };
+                self.note(account, kind);
                 self.report("account_done", account, reason);
             }
             self.emit(Event::AccountState { account, state });
@@ -240,6 +250,10 @@ impl Engine {
                     SessionHealth::Unknown
                 }
             };
+            // Of many, only the problems: they would push out everything else.
+            if total == 1 || health != SessionHealth::Healthy {
+                self.note(id, HistoryKind::SignInCheck { health });
+            }
             pauses = 0;
             done += 1;
             self.emit(Event::Health {

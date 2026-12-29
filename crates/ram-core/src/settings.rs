@@ -318,6 +318,8 @@ pub struct General {
     pub remove_finished: bool,
     /// A double click on an account launches it instead of editing its alias.
     pub double_click_launch: bool,
+    /// Note what happened in the activity history.
+    pub keep_history: bool,
 }
 
 impl Default for General {
@@ -341,6 +343,7 @@ impl Default for General {
             developer_mode: false,
             remove_finished: false,
             double_click_launch: false,
+            keep_history: true,
         }
     }
 }

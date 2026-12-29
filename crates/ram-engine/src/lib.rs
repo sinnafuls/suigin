@@ -11,6 +11,7 @@ mod clients;
 mod error;
 mod groups;
 mod health;
+mod history;
 mod notify;
 mod place_files;
 mod proxies;
@@ -106,6 +107,7 @@ pub struct Engine {
     scripted: clients::scripts::State,
     /// Which proxy session checks use next.
     proxy_state: std::sync::Mutex<proxies::State>,
+    history_state: history::State,
     /// The task that renews old sign-ins.
     refresher: OnceLock<AbortHandle>,
 }
@@ -165,6 +167,7 @@ impl Engine {
             scheduled: Default::default(),
             scripted: Default::default(),
             proxy_state: Default::default(),
+            history_state: Default::default(),
             refresher: OnceLock::new(),
         });
         tokio::spawn(save_rotated_cookies(
@@ -250,6 +253,8 @@ impl Engine {
     /// Opens the vault, or creates it on first run.
     pub async fn unlock(&self, key: VaultKey) -> Result<(), EngineError> {
         self.store.unlock(key).await?;
+        let now = self.clock.wall();
+        self.store.stage_progress(|data| data.history.prune(now));
         self.apply_settings();
         self.emit(Event::DataChanged);
         Ok(())
@@ -313,7 +318,10 @@ impl Engine {
             .await??;
         self.change(|current| {
             let written_to = current.settings.scripts.written_to();
+            // A record of what happened is not rolled back.
+            let history = std::mem::take(&mut current.history);
             *current = data;
+            current.history = history;
             make_quiet(current);
             current.settings.scripts.retire(written_to);
         })

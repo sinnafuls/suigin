@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use ram_core::history::HistoryKind;
 use ram_core::instance::{ConnectionState, ProcessKey};
 use ram_core::schedule::{
     CompletionReport, ListEnd, ListOwner, PlaceEntry, PlaceList, Schedules,
@@ -575,6 +576,7 @@ impl Engine {
             as_one_of_several: multi_instance(&settings.launch),
             switched: true,
         };
+        self.note(from, HistoryKind::Rotated { to: next });
         self.queue_start(clients, next, goal, start);
         self.report("account_switched", next, reason);
         Ok(next)

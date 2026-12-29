@@ -29,6 +29,7 @@ mod access;
 mod browser_links;
 mod chaos;
 mod finished;
+mod history;
 mod privacy;
 mod remote;
 mod safety;

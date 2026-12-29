@@ -24,6 +24,7 @@ mod finished;
 mod fit;
 mod group_rejoin;
 mod helper;
+mod history;
 mod memory;
 mod place_files;
 mod privacy;

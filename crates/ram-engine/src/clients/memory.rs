@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
+use ram_core::history::{ClosedFor, HistoryKind};
 use ram_core::instance::ProcessKey;
 use ram_core::memory::{Marker, MemoryScanner, usable_messages};
 use ram_core::settings::{MemoryScanSettings, Settings};
@@ -220,11 +221,19 @@ impl Engine {
         self.emit(Event::MemoryMarker { account, marker });
         let name = self.public_name(account);
         match clients.close(process).await {
-            Ok(()) => self.emit(Event::Notice {
-                severity: Severity::Warning,
-                message: format!("{name} was closed: {why}."),
-                next_step: Some("Check the account. It was not started again.".to_owned()),
-            }),
+            Ok(()) => {
+                let rule = match marker {
+                    Marker::Banned => ClosedFor::BanMessage,
+                    Marker::Challenge => ClosedFor::SecurityMessage,
+                    Marker::Custom => ClosedFor::ErrorMessage,
+                };
+                self.note(account, HistoryKind::WatcherClosed { rule });
+                self.emit(Event::Notice {
+                    severity: Severity::Warning,
+                    message: format!("{name} was closed: {why}."),
+                    next_step: Some("Check the account. It was not started again.".to_owned()),
+                });
+            }
             Err(error) => {
                 self.warn(Severity::Error, &error);
                 self.emit(Event::Notice {

@@ -1,7 +1,7 @@
 //! Events the engine broadcasts. The GUI, CLI and local API render from these.
 //! They contain no secrets by construction.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
 use crate::account::AccountId;
@@ -12,7 +12,7 @@ use crate::roblox::Presence;
 use crate::state::AccountState;
 
 /// Whether an account can still sign in.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionHealth {
     #[default]
