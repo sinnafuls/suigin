@@ -392,7 +392,7 @@ fn header(app: &mut App, ui: &mut Ui, id: AccountId, account: &Account) {
             p.text3,
         );
         let more = ui.add(Button::only(Icon::More, "More actions"));
-        egui::Popup::menu(&more).show(|ui| app.account_menu(ui));
+        super::native_menu::button(app, &more);
     });
     let count = app.selection.len();
     let words = if count > 1 {

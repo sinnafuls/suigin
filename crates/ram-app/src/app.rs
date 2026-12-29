@@ -269,8 +269,10 @@ pub(crate) struct App {
     pub scroll_to_cursor: bool,
     pub scroll_to: Option<f32>,
     pub rows_shown: usize,
-    /// The menu of the cursor row is open.
+    /// The menu of the cursor row is open, inside the app.
     pub row_menu: bool,
+    /// The account menu in its own window.
+    pub native_menu: crate::view::native_menu::State,
     /// Its first item still has to take the keyboard.
     pub menu_focus: bool,
     pub grid: bool,
@@ -383,6 +385,7 @@ impl App {
             scroll_to: None,
             rows_shown: 0,
             row_menu: false,
+            native_menu: Default::default(),
             menu_focus: false,
             grid: false,
             panel_open: false,
@@ -1466,6 +1469,7 @@ impl App {
                 if let Some(&id) = self.visible().get(1) {
                     self.selection.set(id);
                 }
+                self.native_menu.inside = true;
                 self.row_menu = true;
             }
             Scene::HideNames => self.settings.general.hide_usernames = true,

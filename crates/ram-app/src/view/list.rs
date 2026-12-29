@@ -760,6 +760,13 @@ fn interact(
         if !app.selection.contains(id) {
             app.selection.set(id);
         }
+        let at = ui.ctx().pointer_interact_pos();
+        if at.is_some_and(|at| app.open_native_menu(ui.ctx(), at)) {
+            return;
+        }
+    }
+    if app.row_menu && cursor && app.open_native_menu(ui.ctx(), rect.left_bottom()) {
+        app.row_menu = false;
     }
     if app.row_menu && cursor {
         let mut open = true;

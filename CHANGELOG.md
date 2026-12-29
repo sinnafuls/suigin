@@ -5,6 +5,10 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 
 ## [Unreleased]
 
+### Fixed
+
+- The account menu is no longer cut off at the edge of a small window: it opens in a window of its own.
+
 ## [1.2.0] - 2026-12-29
 
 Saved sessions are now part of Groups. Old sessions become groups of the same name when the account file opens

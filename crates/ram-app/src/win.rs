@@ -11,18 +11,24 @@ use std::sync::{Arc, Mutex, PoisonError};
 use eframe::egui;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
+use windows_sys::Win32::Graphics::Gdi::{
+    ClientToScreen, CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, GetMonitorInfoW,
+    MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, RGN_OR, ScreenToClient, SetWindowRgn,
+};
+use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent, VK_APPS, VK_LWIN,
     VK_RWIN,
 };
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, GetClientRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT,
-    HTLEFT, HTMAXBUTTON, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, IsZoomed, PostMessageW,
-    SC_MAXIMIZE, SC_RESTORE, SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW, WM_KEYDOWN,
-    WM_MOUSEMOVE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
-    WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_SYSCHAR, WM_SYSCOMMAND,
+    DefWindowProcW, FindWindowW, GWL_EXSTYLE, GWLP_HWNDPARENT, GetClientRect, GetWindowLongPtrW,
+    GetWindowRect, GetWindowThreadProcessId, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION,
+    HTCLIENT, HTLEFT, HTMAXBUTTON, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, IsZoomed, PostMessageW,
+    SC_MAXIMIZE, SC_RESTORE, SPI_GETCLIENTAREAANIMATION, SPI_GETSCREENREADER, SW_SHOW,
+    SetWindowLongPtrW, ShowWindow, SystemParametersInfoW, WM_KEYDOWN, WM_MOUSEMOVE, WM_NCDESTROY,
+    WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE,
+    WM_NCMOUSEMOVE, WM_SYSCHAR, WM_SYSCOMMAND, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 
 /// Whether a Windows key is held. egui does not report it.
@@ -49,6 +55,98 @@ pub(crate) fn animations_enabled() -> bool {
         )
     };
     ok == 0 || on != 0
+}
+
+/// Whether a program that reads the screen aloud says it is running.
+pub(crate) fn screen_reader() -> bool {
+    let mut on: i32 = 0;
+    // SAFETY: SPI_GETSCREENREADER writes one BOOL to the pointer, which is a
+    // live i32 for the whole call.
+    let ok = unsafe {
+        SystemParametersInfoW(
+            SPI_GETSCREENREADER,
+            0,
+            std::ptr::from_mut(&mut on).cast(),
+            0,
+        )
+    };
+    ok != 0 && on != 0
+}
+
+/// The monitor at `at` without its taskbar, in physical pixels.
+pub(crate) fn work_area(at: egui::Pos2) -> Option<egui::Rect> {
+    let point = POINT {
+        x: at.x as i32,
+        y: at.y as i32,
+    };
+    let empty = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        rcMonitor: empty,
+        rcWork: empty,
+        dwFlags: 0,
+    };
+    // SAFETY: `info` is a live local that states its size.
+    let ok =
+        unsafe { GetMonitorInfoW(MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST), &mut info) };
+    let work = info.rcWork;
+    (ok != 0).then(|| {
+        egui::Rect::from_min_max(
+            egui::pos2(work.left as f32, work.top as f32),
+            egui::pos2(work.right as f32, work.bottom as f32),
+        )
+    })
+}
+
+/// The window of an open menu. Only the parts it was cut to can be seen or
+/// clicked.
+pub(crate) struct MenuWindow(HWND);
+
+impl MenuWindow {
+    /// `parts` are in physical pixels of the client area.
+    pub fn cut(&self, parts: &[egui::Rect], radius: f32) {
+        let mut origin = POINT { x: 0, y: 0 };
+        let mut outer = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        // SAFETY: a handle whose window is gone makes these calls fail, and
+        // both pointers are live locals. The regions are made here; each part
+        // is deleted here, and the whole belongs to Windows once
+        // SetWindowRgn succeeds.
+        unsafe {
+            if ClientToScreen(self.0, &mut origin) == 0 || GetWindowRect(self.0, &mut outer) == 0 {
+                return;
+            }
+            // A region counts from the corner of the window, not of its inside.
+            let (x, y) = (origin.x - outer.left, origin.y - outer.top);
+            let whole = CreateRectRgn(0, 0, 0, 0);
+            let round = (2.0 * radius) as i32;
+            for part in parts {
+                let region = CreateRoundRectRgn(
+                    x + part.left().round() as i32,
+                    y + part.top().round() as i32,
+                    // The far edges are left out.
+                    x + part.right().round() as i32 + 1,
+                    y + part.bottom().round() as i32 + 1,
+                    round,
+                    round,
+                );
+                CombineRgn(whole, whole, region, RGN_OR);
+                DeleteObject(region);
+            }
+            if SetWindowRgn(self.0, whole, 1) == 0 {
+                DeleteObject(whole);
+            }
+        }
+    }
 }
 
 /// Where things are, in physical pixels of the client area.
@@ -92,7 +190,10 @@ impl Shared {
 const SUBCLASS: usize = 0x5355_4947;
 
 /// The app's end of the window procedure.
-pub(crate) struct Frame(Arc<Shared>);
+pub(crate) struct Frame {
+    shared: Arc<Shared>,
+    hwnd: HWND,
+}
 
 impl Frame {
     /// Hooks the window. Must be called on the thread that owns it.
@@ -116,21 +217,45 @@ impl Frame {
             drop(unsafe { Arc::from_raw(data) });
             return None;
         }
-        Some(Self(shared))
+        Some(Self { shared, hwnd })
+    }
+
+    /// Shows the hidden window of this thread called `title` as a menu of this
+    /// one: above it, not in the taskbar, and cut to nothing for now.
+    pub fn show_menu(&self, title: &str) -> Option<MenuWindow> {
+        let title: Vec<u16> = title.encode_utf16().chain([0]).collect();
+        // SAFETY: `title` ends with a zero and outlives the call. The window
+        // found is used only when it belongs to this thread, so it cannot go
+        // away in between.
+        unsafe {
+            let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
+            let thread = GetWindowThreadProcessId(hwnd, std::ptr::null_mut());
+            if hwnd.is_null() || thread != GetCurrentThreadId() {
+                return None;
+            }
+            SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, self.hwnd as isize);
+            let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let style = style & !(WS_EX_APPWINDOW as isize) | WS_EX_TOOLWINDOW as isize;
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style);
+            let window = MenuWindow(hwnd);
+            window.cut(&[], 0.0);
+            ShowWindow(hwnd, SW_SHOW);
+            Some(window)
+        }
     }
 
     pub fn set_regions(&self, regions: Regions) {
-        self.0.with(|s| s.regions = regions);
+        self.shared.with(|s| s.regions = regions);
     }
 
     /// The pointer is over the maximise button, which egui cannot see.
     pub fn over_maximise(&self) -> bool {
-        self.0.with(|s| s.over_maximise)
+        self.shared.with(|s| s.over_maximise)
     }
 
     /// The keyboard's menu key was pressed since the last call.
     pub fn take_menu_key(&self) -> bool {
-        self.0.with(|s| std::mem::take(&mut s.menu_key))
+        self.shared.with(|s| std::mem::take(&mut s.menu_key))
     }
 }
 

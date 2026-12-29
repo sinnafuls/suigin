@@ -740,6 +740,15 @@ Set Windows to sleep after one minute, turn the setting on and leave a client op
 
 Turn on **A launch fails** and launch an account without a sign-in. Pass: one notification, without a link or cookie.
 
+### 109. Account menu past the edge of the window
+
+1. Make the window small and right-click an account. Pass: the whole menu shows, past the edge of the app, without a flash.
+2. Open **Add to group**, then pick an entry. Pass: the submenu shows in full and the menu closes.
+3. Do it near the bottom and right edges of the screen, on a second monitor and at 150% scaling. Pass: it stays on that
+   monitor.
+4. Press Escape, click in the app, click another program, press the three-dot button twice. Pass: each closes the menu.
+5. With Narrator on. Pass: the menu opens inside the app and is read out.
+
 ### 60. WebShare residential session checks
 
 In Settings, Proxies, choose **WebShare residential**, enter your API key and accept the notice. Run **Check** on

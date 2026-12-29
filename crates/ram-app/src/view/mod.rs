@@ -17,6 +17,7 @@ mod groups;
 mod history;
 mod launch_bar;
 mod list;
+pub(crate) mod native_menu;
 mod palette;
 mod regions;
 mod report;
@@ -156,6 +157,7 @@ impl App {
         if self.exiting {
             self.saving_dialog(ui.ctx());
         }
+        native_menu::show(self, ui.ctx());
         self.load_pictures(ui.ctx());
         frame::report_regions(self, ui.ctx(), blocked);
     }
