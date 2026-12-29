@@ -24,6 +24,10 @@ extra groups of accounts.
   closing its idle tray process are separate switches with their own notices. Not yet confirmed on live Roblox.
 - Browser sign-ins can use an empty profile each time, an account's browser can be cleared when its window closes or from
   its menu, and profiles of accounts that are gone can be deleted. **Open a temporary browser** leaves nothing behind.
+- Search the settings: a box above the tabs finds a setting by name, description or keyword, and Ctrl+K lists them as
+  "Settings: …".
+- `suigin mcp` lets an AI assistant that speaks MCP see your accounts and clients and, if you allow it, start and close
+  games. It works through the local API, so its permissions and audit log apply.
 - **Fit to screen** for a group: its windows are square and fill the screen from left to right, then down, with a choice
   of windows per row and monitor.
 - Groups can be made, renamed and deleted, also from the clients running now.

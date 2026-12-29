@@ -33,6 +33,7 @@ Constructors the engine and front ends rely on. Errors are the `ram-core` types.
 | `ram-captcha` | `classify`, `PowChallenge`, `TimeLock`, `solver_status`, `omocaptcha` |
 | `ram-engine` | `Engine`, the only object front ends talk to |
 | `ram-server` | `start(Arc<Engine>, Options) -> Result<Handle, StartError>`, see `local-api.md` |
+| `ram-mcp` | `serve(input, output, &impl LocalApi)`: the Model Context Protocol, one JSON-RPC message a line. Depends on no other crate of the workspace and holds no token; `ram-cli` implements `LocalApi` with its API client (`suigin mcp`) |
 | `ram-companion` | `run(&dyn Connect, &dyn Handler, report)`: transport only; `ram-server::RemoteHandler` maps commands to engine calls, see `remote.md` |
 | `ram-service` | `suigin-service.exe`, and `service_state()` for the settings page |
 | `ram-update` | `Updater`, `recover(exe)`, `updates_enabled()`, see `releasing.md` |

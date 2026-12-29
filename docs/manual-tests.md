@@ -663,6 +663,20 @@ file is unchanged, and a launch still goes ahead.
    gone and B's is untouched.
 4. Choose **Open a temporary browser** for an account. Pass: it is signed in, and nothing stays after closing it.
 
+### 95. Settings search
+
+1. Type `fps` above the settings tabs and choose **Frame rate cap**. Pass: Launching opens at that row, outlined for a
+   moment. Check the outline in a light and a dark theme.
+2. Press Ctrl+K, type `mute` and choose **Settings: Mute clients**. Pass: the same for that row.
+
+### 96. MCP adapter
+
+UNVERIFIED with a real MCP client. Set one up as in [cli.md](cli.md).
+
+1. Allow only **List accounts**. Pass: listing works, and launching reports `missing_scope`.
+2. Allow **Start games**. Launch a test account, list the clients and close that one. Pass: only that client closes.
+3. Close Suigin and ask for the status. Pass: a plain error that says how to turn the local API on.
+
 ### 60. WebShare residential session checks
 
 In Settings, Proxies, choose **WebShare residential**, enter your API key and accept the notice. Run **Check** on

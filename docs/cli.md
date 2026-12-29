@@ -59,6 +59,38 @@ fail. The lock that lets several clients run belongs to the running program, so
 closed. Ctrl+C ends it sooner and leaves them running. Your watcher settings
 apply while it is open, but timed switches between accounts run only in the app.
 
+## AI assistants (MCP)
+
+`suigin mcp` is a Model Context Protocol server on standard input and output. It opens no port and reads no files. The
+assistant's program starts it, and it talks to the open app's local API.
+
+1. In Suigin, open Settings, Local API. Turn on "Let other programs control this app" and make a token.
+2. Allow only "List accounts". This is read-only. Add "Start games" only if the assistant should start and close games.
+3. Add the server in your MCP client, with the full path to `suigin.exe`:
+
+```json
+{
+  "mcpServers": {
+    "suigin": {
+      "command": "C:\\path\\to\\suigin.exe",
+      "args": ["mcp"],
+      "env": { "SUIGIN_API_TOKEN": "paste the token here" }
+    }
+  }
+}
+```
+
+Set `SUIGIN_API_PORT` too if the port is not 7963. The client's settings file then holds the token, so keep it private.
+Making a new token cuts the client off.
+
+| Tool | Permission |
+|---|---|
+| `status`, `list_accounts`, `list_clients` | List accounts |
+| `launch_account`, `close_client` | Start games |
+
+What the tools return goes to the assistant and whoever runs it. That includes usernames, also when "Hide usernames" is
+on: that setting is about the window only.
+
 ## Exit codes
 
 | Code | Meaning |
