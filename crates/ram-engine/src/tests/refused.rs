@@ -50,6 +50,21 @@ async fn an_expired_cookie_is_not_sent_again_for_a_reason() {
 }
 
 #[tokio::test]
+async fn a_refused_cookie_does_not_go_direct_beside_proxies() {
+    let rig = Rig::new().await;
+    let mut settings = rig.engine.settings().unwrap();
+    settings.proxies.enabled = true;
+    settings.proxies.notice_accepted = true;
+    rig.engine.set_settings(settings).await.unwrap();
+    let cookie: SecretString = "FAKE-COOKIE-9".into();
+    let looked = rig
+        .engine
+        .look_up_refused(&cookie, StateKind::Moderated, "fake_two");
+    looked.await.unwrap();
+    assert!(!rig.api.calls().contains(&"moderation"));
+}
+
+#[tokio::test]
 async fn a_refused_cookie_is_stored_only_when_added_and_never_twice() {
     let rig = Rig::new().await;
     let cookie: SecretString = "FAKE-COOKIE-9".into();

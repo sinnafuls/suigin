@@ -720,6 +720,13 @@ mod tests {
         settings.reports.enabled = true;
         settings.reports.notice_accepted = true;
         settings.system.hide_window_buttons = true;
+        settings.privacy.enabled = true;
+        settings.privacy.notice_accepted = true;
+        settings.privacy.reset_install_ids = true;
+        settings.privacy.close_tray = true;
+        settings.privacy.close_tray_accepted = true;
+        settings.power.keep_awake = true;
+        settings.power.notice_accepted = true;
         settings.leave_risky_off();
         let once = settings.clone();
         settings.leave_risky_off();

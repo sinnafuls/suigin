@@ -177,6 +177,12 @@ impl Watch {
         self.clients.values().any(|c| c.account == Some(account))
     }
 
+    /// Tray processes that took over a launch and now are a client.
+    pub fn in_tray(&self) -> Vec<ProcessKey> {
+        let hosts = self.clients.iter().filter(|(_, client)| client.tray);
+        hosts.map(|(key, _)| *key).collect()
+    }
+
     pub fn known(&self) -> Vec<ProcessKey> {
         self.clients.keys().copied().collect()
     }

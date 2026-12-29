@@ -101,9 +101,19 @@ impl Engine {
     ) -> Result<CleanOutcome, EngineError> {
         let launcher = Arc::clone(&clients.launcher);
         let processes = Arc::clone(&clients.processes);
+        let hosts = lock(&clients.watch).in_tray();
         let outcome = blocking(move || {
             // Unknown counts as a client: then nothing is touched.
-            let look = || processes.roblox_open().unwrap_or(RobloxOpen::Client);
+            let look = || {
+                let open = processes.roblox_open().unwrap_or(RobloxOpen::Client);
+                if open != RobloxOpen::Tray || hosts.is_empty() {
+                    return open;
+                }
+                let hosting = processes
+                    .list()
+                    .map_or(true, |all| all.iter().any(|p| hosts.contains(&p.key)));
+                if hosting { RobloxOpen::Client } else { open }
+            };
             launcher.clean_traces(how.resets_install_ids(), &|| {
                 let open = look();
                 if open != RobloxOpen::Tray || !how.closes_tray() {

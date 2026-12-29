@@ -74,9 +74,11 @@ impl Engine {
         name: &str,
     ) -> Result<Refused, EngineError> {
         let user = self.api.find_user(name).await?;
-        let known = self
-            .store
-            .read(|data| data.accounts.iter().any(|r| belongs_to(&r.account, &user)))?;
+        let (known, proxied) = self.store.read(|data| {
+            let mut all = data.accounts.iter();
+            let known = all.any(|r| belongs_to(&r.account, &user));
+            (known, data.settings.proxies.on())
+        })?;
         if known {
             return Err(listed());
         }
@@ -84,7 +86,8 @@ impl Engine {
             account: AccountId::random(),
             cookie: cookie.clone(),
         };
-        let with_cookie = (kind == StateKind::Moderated).then_some(&who);
+        // As above: not sent direct beside checks that go through proxies.
+        let with_cookie = (kind == StateKind::Moderated && !proxied).then_some(&who);
         let moderation = self.ask_moderation(with_cookie, user.id).await;
         Ok(Refused {
             kind,

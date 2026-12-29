@@ -57,7 +57,9 @@ fn outcome(outcome: CleanOutcome) -> String {
             "Not finished: a file is in use or could not be read. {}",
             summary(&report)
         ),
-        CleanOutcome::ClientOpen => "Nothing was cleaned: a Roblox client is open.".to_owned(),
+        CleanOutcome::ClientOpen => {
+            "Nothing was cleaned: Roblox or Roblox Studio is open.".to_owned()
+        }
         CleanOutcome::TrayOpen => "Nothing was cleaned: Roblox's tray process is running. \
                                    Right-click its icon near the clock and quit it."
             .to_owned(),
@@ -71,7 +73,7 @@ fn state(on: bool, status: &PrivacyStatus, now: OffsetDateTime) -> String {
     }
     match (status.pending, &status.last) {
         (Some(CleanPending::ClientOpen), _) => {
-            "Pending: it cleans when the last client has closed.".to_owned()
+            "Pending: it cleans when Roblox and Roblox Studio are closed.".to_owned()
         }
         (Some(CleanPending::TrayOpen), _) => {
             "Pending: quit Roblox's tray icon near the clock, then it cleans.".to_owned()

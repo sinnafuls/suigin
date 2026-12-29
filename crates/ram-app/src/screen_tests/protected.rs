@@ -87,7 +87,9 @@ fn marking_done_asks_and_removing_says_so() {
     menu(&mut rig);
     rig.click("Mark as done");
     assert!(rig.shows("Mark as done: zz_one?"));
-    assert!(rig.shows("This account is protected."));
+    assert!(rig.shows(
+        "This account is protected. A protected account's client stays open and is not replaced."
+    ));
     assert_eq!(rig.data().accounts[0].account.state.kind, StateKind::Ok);
     confirm(&mut rig, "Mark as done");
     rig.wait(|app| app.accounts[0].state.kind == StateKind::Done);

@@ -86,6 +86,20 @@ async fn closing_and_turning_it_off_release_it() {
 }
 
 #[tokio::test]
+async fn a_refused_request_is_made_again() {
+    let (mut rig, power) = watched().await;
+    power.refuses.store(true, Ordering::SeqCst);
+    awake(&rig, true, true, false).await;
+    rig.launch(rig.first).await;
+    rig.engine.scan(NOW).await.unwrap();
+    power.asked();
+    power.refuses.store(false, Ordering::SeqCst);
+    rig.engine.scan(NOW).await.unwrap();
+    rig.engine.scan(NOW).await.unwrap();
+    assert_eq!(power.asked(), [Wake::System]);
+}
+
+#[tokio::test]
 async fn a_refusal_is_said_once() {
     let (mut rig, power) = watched().await;
     power.refuses.store(true, Ordering::SeqCst);

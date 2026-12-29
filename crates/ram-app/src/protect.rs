@@ -67,11 +67,14 @@ impl App {
             _ => format!("{} accounts", ids.len()),
         };
         let count = self.protected_count(&ids);
-        let note = match (ids.len(), count) {
+        let mut note = match (ids.len(), count) {
             (1, _) => "This account is protected.".to_owned(),
             (_, 1) => "One of them is protected.".to_owned(),
             _ => format!("{count} of them are protected."),
         };
+        if matches!(held, Held::Done(_)) {
+            note.push_str(" A protected account's client stays open and is not replaced.");
+        }
         (format!("{doing} {what}?"), note, button)
     }
 }

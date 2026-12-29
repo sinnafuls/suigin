@@ -771,7 +771,10 @@ impl ProcessControl for MockProcesses {
         let running = lock(&self.running);
         Ok(if running.is_empty() {
             RobloxOpen::Nothing
-        } else if running.iter().all(|p| p.is_tray) {
+        } else if running
+            .iter()
+            .all(|p| p.is_tray && p.window_title.is_none())
+        {
             RobloxOpen::Tray
         } else {
             RobloxOpen::Client

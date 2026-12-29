@@ -1716,6 +1716,11 @@ fn set_risky(settings: &mut Settings, risk: Risk, on: bool) {
         Risk::Privacy => {
             settings.privacy.enabled = on;
             settings.privacy.notice_accepted |= on;
+            if !on {
+                // Each is asked about again.
+                settings.privacy.reset_install_ids = false;
+                settings.privacy.close_tray = false;
+            }
         }
         Risk::InstallIds => settings.privacy.reset_install_ids = on,
         Risk::KeepAwake => {

@@ -444,9 +444,11 @@ impl RemoteHandler {
                 json!({ "checked": ids.len() })
             }
             Action::CloseClients => {
-                engine.cancel_all_launches()?;
                 // Nobody is here to ask about the protected ones.
                 let accounts = engine.accounts()?;
+                for account in accounts.iter().filter(|a| !a.protected) {
+                    engine.cancel_launch(account.id)?;
+                }
                 let open = |id| !accounts.iter().any(|a| a.protected && Some(a.id) == id);
                 let mut clients = engine.instances()?;
                 clients.retain(|c| open(c.account));

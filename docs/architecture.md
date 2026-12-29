@@ -243,6 +243,7 @@ Constructors the engine and front ends rely on. Errors are the `ram-core` types.
 - Off until its notice is accepted (`ram_core::privacy`). It empties `RobloxCookies.dat` without reading it and removes
   account entries from `appStorage.json` (`ram-launch/src/privacy.rs`). A file that is not understood is left as it is.
   Neither content is logged or returned.
+- Roblox Studio counts as an open client here, and so does a tray process with a window or one that took over a launch.
 - It runs before a launch, after the last client closed, once after unlock and on "Clean now"
   (`ram-engine/src/clients/privacy.rs`). `ClientLauncher::clean_traces` holds the lock every launch takes and asks what
   runs inside it, so no client of ours starts in the middle. A process that cannot be identified counts as a client.

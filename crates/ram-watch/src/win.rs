@@ -233,9 +233,9 @@ impl Process {
         Ok(counters.WorkingSetSize as u64)
     }
 
-    /// Whether the command line contains `flag`; `None` when Windows will not
-    /// say. The command line holds the login ticket, so it never leaves here.
-    pub fn command_line_contains(&self, flag: &str) -> Option<bool> {
+    /// Whether `flag` is one of the arguments, not a part of one; `None` when
+    /// Windows will not say. The command line holds the login ticket, so it never leaves here.
+    pub fn has_argument(&self, flag: &str) -> Option<bool> {
         // u64 elements align the UNICODE_STRING header. 64 KiB of text fits.
         // Wiped on every way out, the early returns included.
         let mut buffer = Zeroizing::new(vec![0u64; 8200]);
@@ -266,7 +266,8 @@ impl Process {
             std::slice::from_raw_parts(buffer.as_ptr().cast::<u16>().add(start / 2), length / 2)
         };
         let flag: Vec<u16> = flag.encode_utf16().collect();
-        Some(text.windows(flag.len()).any(|part| part == flag))
+        let ends = |c: &u16| b" \t\"".map(u16::from).contains(c);
+        Some(text.split(ends).any(|argument| argument == flag))
     }
 
     pub fn terminate(&self) -> io::Result<()> {

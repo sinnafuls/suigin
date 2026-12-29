@@ -977,7 +977,6 @@ impl Engine {
         // Before anything judges a title.
         let titles = system::own_titles(&mut samples);
         let alive = samples.iter().map(|s| s.key).collect();
-        let any_client = samples.iter().any(|s| !s.is_tray);
         let scan = Scan {
             known,
             samples,
@@ -1006,10 +1005,12 @@ impl Engine {
             });
             (data.settings.clone(), watched.collect::<Vec<_>>())
         })?;
-        let (plan, awake) = {
+        let (plan, awake, any_client) = {
             let mut watch = lock(&clients.watch);
             let plan = watch.apply(&scan, &settings, &accounts, now);
-            (plan, watch.awake())
+            let mut samples = scan.samples.iter();
+            let open = samples.any(|s| !s.is_tray || s.window_title.is_some());
+            (plan, watch.awake(), open || !watch.in_tray().is_empty())
         };
         if plan.sign_in_refused {
             self.note(None, HistoryKind::RateLimited);

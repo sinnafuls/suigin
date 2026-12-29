@@ -46,8 +46,12 @@ impl Engine {
         if asked.wake == wake {
             return;
         }
-        asked.wake = wake;
-        if control.keep(wake) || std::mem::replace(&mut asked.said_failed, true) {
+        // A refused one is asked for again at the next scan.
+        if control.keep(wake) {
+            asked.wake = wake;
+            return;
+        }
+        if std::mem::replace(&mut asked.said_failed, true) {
             return;
         }
         drop(asked);

@@ -327,10 +327,12 @@ impl App {
         }
         match (&mut self.dialog, line) {
             (Some(Dialog::Cookie(d)), Some(at)) if d.serial == serial => {
-                d.lines[at].outcome = Outcome::Added {
-                    name,
-                    renewed: false,
-                };
+                if let Some(line) = d.lines.get_mut(at) {
+                    line.outcome = Outcome::Added {
+                        name,
+                        renewed: false,
+                    };
+                }
             }
             (Some(Dialog::Cookie(d)), None) if d.serial == serial => {
                 self.dialog = None;

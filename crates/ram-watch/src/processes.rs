@@ -2,7 +2,7 @@
 //!
 //! **Tray detection.** `is_tray` is true when the command line, read with
 //! `NtQueryInformationProcess(ProcessCommandLineInformation)` under limited
-//! query rights, contains `--launch-to-tray`. No process memory is read for it.
+//! query rights, has the argument `--launch-to-tray`. No process memory is read for it.
 //! Should Windows refuse that query, a client without a window counts as tray,
 //! so that doubt leads to leaving it alone.
 
@@ -21,6 +21,8 @@ use ram_core::traits::{ProcessControl, ProcessSample};
 use crate::win::{self, Access, Process, Window};
 
 const CLIENT: &str = "RobloxPlayerBeta.exe";
+/// May use the same local files as the client.
+const STUDIO: &str = "RobloxStudioBeta.exe";
 const TRAY_FLAG: &str = "--launch-to-tray";
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 const CLOSE_POLL: Duration = Duration::from_millis(50);
@@ -29,6 +31,8 @@ const CLOSE_POLL: Duration = Duration::from_millis(50);
 /// call it from a blocking task.
 pub struct WindowsProcesses {
     image: String,
+    /// Another program that counts as Roblox being open.
+    also_open: Option<&'static str>,
     close_timeout: Duration,
     /// When each client was last sampled, and its CPU time then.
     samples: Mutex<HashMap<ProcessKey, (Instant, u64)>>,
@@ -69,9 +73,7 @@ pub(crate) fn open(key: ProcessKey, access: Access) -> Result<Process, WatchErro
 }
 
 fn is_tray(process: &Process, has_window: bool) -> bool {
-    process
-        .command_line_contains(TRAY_FLAG)
-        .unwrap_or(!has_window)
+    process.has_argument(TRAY_FLAG).unwrap_or(!has_window)
 }
 
 /// The largest qualifying window of each process.
@@ -96,9 +98,10 @@ pub(crate) fn main_window(key: ProcessKey) -> Result<Window, WatchError> {
     window.ok_or(WatchError::NoWindow)
 }
 
-/// Whether this process is Roblox's idle one. Any doubt says no.
-fn surely_tray(process: &Process) -> bool {
-    process.command_line_contains(TRAY_FLAG).unwrap_or(false)
+/// Whether this process is Roblox's idle one. Any doubt says no: the idle one
+/// can take over a launch, and then has a window.
+fn surely_tray(process: &Process, has_window: bool) -> bool {
+    !has_window && process.has_argument(TRAY_FLAG).unwrap_or(false)
 }
 
 fn has_exited(key: ProcessKey) -> Result<bool, WatchError> {
@@ -111,12 +114,16 @@ fn has_exited(key: ProcessKey) -> Result<bool, WatchError> {
 
 impl WindowsProcesses {
     pub fn new() -> Self {
-        Self::with_image(CLIENT, CLOSE_TIMEOUT)
+        Self {
+            also_open: Some(STUDIO),
+            ..Self::with_image(CLIENT, CLOSE_TIMEOUT)
+        }
     }
 
     pub(crate) fn with_image(image: &str, close_timeout: Duration) -> Self {
         Self {
             image: image.to_owned(),
+            also_open: None,
             close_timeout,
             samples: Mutex::default(),
         }
@@ -125,7 +132,11 @@ impl WindowsProcesses {
     /// The tray processes, or `None` when anything else of Roblox runs.
     fn only_tray(&self) -> Result<Option<Vec<ProcessKey>>, WatchError> {
         let mut tray = Vec::new();
+        let windows = main_windows()?;
         for (pid, name) in win::processes().map_err(watch_error)? {
+            if self.also_open.is_some_and(|o| name.eq_ignore_ascii_case(o)) {
+                return Ok(None);
+            }
             if !name.eq_ignore_ascii_case(&self.image) {
                 continue;
             }
@@ -138,10 +149,12 @@ impl WindowsProcesses {
                 continue;
             }
             match process.times() {
-                Ok(times) if surely_tray(&process) => tray.push(ProcessKey {
-                    pid,
-                    started: times.created,
-                }),
+                Ok(times) if surely_tray(&process, windows.contains_key(&pid)) => {
+                    tray.push(ProcessKey {
+                        pid,
+                        started: times.created,
+                    })
+                }
                 _ => return Ok(None),
             }
         }
@@ -568,6 +581,35 @@ mod tests {
         assert_eq!(cpu_percent(10_000_000, second, 4), 25.0);
         assert_eq!(cpu_percent(10_000_000, Duration::ZERO, 4), 0.0);
         assert_eq!(cpu_percent(u64::MAX, second, 1), 100.0);
+    }
+
+    #[test]
+    fn a_tray_process_with_a_window_is_a_client() {
+        let mut stub = Stub::new("tray-in-game");
+        let key = stub.start(&[TRAY_FLAG]);
+        wait_for(|| stub.control.window_rect(key).ok());
+        assert_eq!(stub.control.roblox_open().unwrap(), RobloxOpen::Client);
+        stub.control.close_tray().unwrap();
+        assert_eq!(stub.control.list().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_tray_flag_inside_another_argument_is_not_the_flag() {
+        let mut stub = Stub::new("tray-in-link");
+        let key = stub.start(&["--no-window", "linkCode%3D--launch-to-tray%26x"]);
+        assert!(!stub.sample(key).is_tray);
+        assert_eq!(stub.control.roblox_open().unwrap(), RobloxOpen::Client);
+    }
+
+    #[test]
+    fn another_program_of_roblox_counts_as_open() {
+        let mut stub = Stub::new("studio");
+        assert_eq!(stub.control.roblox_open().unwrap(), RobloxOpen::Nothing);
+        // This test itself always runs.
+        let own = std::env::current_exe().unwrap();
+        let own = own.file_name().unwrap().to_str().unwrap().to_owned();
+        stub.control.also_open = Some(own.leak());
+        assert_eq!(stub.control.roblox_open().unwrap(), RobloxOpen::Client);
     }
 
     #[test]

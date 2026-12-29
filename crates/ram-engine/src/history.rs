@@ -146,6 +146,7 @@ impl Engine {
             state.unsaved = None;
         }
         if let Err(error) = self.store.save().await {
+            self.history_state.held().unsaved.get_or_insert(now);
             self.warn(Severity::Warning, &error);
         }
     }

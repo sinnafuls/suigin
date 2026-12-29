@@ -120,6 +120,32 @@ async fn the_tray_process_is_closed_only_when_allowed_and_alone() {
 }
 
 #[tokio::test]
+async fn a_tray_process_that_took_over_a_launch_is_never_closed() {
+    for title in [Some("Roblox".to_owned()), None] {
+        let mut rig = Rig::new(true).await;
+        let client = rig.launch(rig.first).await;
+        rig.log(&[JOINING, JOINED]);
+        rig.engine.scan(NOW).await.unwrap();
+        for sample in rig.processes.running.lock().unwrap().iter_mut() {
+            sample.is_tray = true;
+            sample.window_title = title.clone();
+        }
+        rig.private(|p| {
+            p.close_tray = true;
+            p.close_tray_accepted = true;
+        })
+        .await;
+        rig.engine.scan(NOW).await.unwrap();
+        let asked = rig.engine.clean_now().await.unwrap();
+        assert_eq!(asked, CleanOutcome::ClientOpen, "{title:?}");
+        rig.launch(rig.second).await;
+        assert!(rig.cleans().is_empty(), "{title:?}");
+        let running = rig.processes.running.lock().unwrap();
+        assert!(running.iter().any(|p| p.key == client), "{title:?}");
+    }
+}
+
+#[tokio::test]
 async fn a_failed_cleanup_is_said_and_does_not_stop_the_launch() {
     let mut rig = Rig::new(false).await;
     rig.launcher.clean_fails.store(true, Ordering::SeqCst);

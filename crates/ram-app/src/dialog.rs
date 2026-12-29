@@ -335,7 +335,7 @@ impl Risk {
             Self::Privacy => (
                 "Empties RobloxCookies.dat and takes account names, IDs and other account \
                  entries out of appStorage.json, both in Roblox\u{2019}s LocalStorage folder. \
-                 No other Roblox file is touched, and nothing while a client is open.",
+                 No other Roblox file is touched, and nothing while a client or Roblox Studio is open.",
                 &[
                     "Roblox started from its website or its icon asks you to sign in again.",
                     "Roblox does not document these files. A wrong edit could reset settings \
