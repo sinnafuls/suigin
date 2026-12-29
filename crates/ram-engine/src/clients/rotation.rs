@@ -128,6 +128,7 @@ impl Engine {
             return Ok(0);
         }
         let accounts = jobs.iter().map(|(id, _)| *id).collect();
+        self.aim_group(clients, group, &jobs);
         let queued = self.launch_goals(jobs)?;
         self.arrange_later(clients, group, accounts);
         Ok(queued)

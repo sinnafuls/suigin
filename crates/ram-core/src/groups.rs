@@ -95,6 +95,20 @@ pub struct GroupRotation {
     pub done_group: Option<String>,
 }
 
+/// How a public server is picked for the group's accounts that are not given
+/// one by a pool or by their own target.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ServerStrategy {
+    #[default]
+    Off,
+    /// The fullest server with room for all of them.
+    BestFit,
+    Fullest,
+    Emptiest,
+    Random,
+}
+
 /// Makes the windows of a group square, so that all of them fit on the screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -116,6 +130,9 @@ pub struct GroupConfig {
     pub default_place: Option<PlaceId>,
     pub mode: JoinMode,
     pub pool: Option<Uuid>,
+    pub server_strategy: ServerStrategy,
+    /// Only servers whose looked-up region contains this. Empty is anywhere.
+    pub server_region: String,
     /// The server of each account in [`JoinMode::Assigned`].
     pub assigned: BTreeMap<AccountId, Uuid>,
     /// The game of an account in this group, when it is not its saved one.

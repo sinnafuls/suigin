@@ -30,6 +30,7 @@ mod privacy;
 mod reports;
 mod rotation;
 mod schedules;
+mod server_pick;
 mod servers;
 mod states;
 mod suspend;

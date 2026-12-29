@@ -353,11 +353,12 @@ impl Risk {
                 ],
             ),
             Self::Regions => (
-                "Adds a Show regions button to the server list on the Games page. Nothing is \
-                 asked until you press it.",
+                "Adds a Show regions button to the server list on the Games page, and lets a \
+                 group ask for a region. Nothing is asked until you press the button or launch \
+                 such a group.",
                 &[
-                    "Roblox is asked about each listed server as the chosen account, as if it \
-                     were about to join.",
+                    "Roblox is asked about each listed server as the chosen account, or as the \
+                     account being launched, as if it were about to join.",
                     "The IP address of each game server is sent to the lookup service you \
                      enter. No cookie or account data is sent, but the service sees your IP \
                      address.",

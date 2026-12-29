@@ -4,6 +4,7 @@
 mod dialogs;
 mod hotkey;
 mod members;
+mod server;
 pub(crate) mod windows;
 
 use std::collections::HashMap;
@@ -11,7 +12,7 @@ use std::sync::Arc;
 
 use eframe::egui::{self, Align2, Pos2, Rect, Sense, Ui, WidgetInfo, accesskit::Role, vec2};
 use ram_core::account::{DEFAULT_GROUP, JoinTarget, PlaceId};
-use ram_core::groups::{GroupConfig, Grouping, JoinMode, ServerPool};
+use ram_core::groups::{GroupConfig, Grouping, JoinMode, ServerPool, ServerStrategy};
 use ram_core::schedule::may_switch_to;
 use ram_core::{AccountId, Explanation, LaunchError, LaunchStage};
 use ram_engine::EngineError;
@@ -90,6 +91,7 @@ struct Typed {
     group: String,
     place: String,
     done: String,
+    region: String,
     rules: crate::draft::Rules,
 }
 
@@ -168,6 +170,7 @@ impl App {
         } else {
             config.rotation.done_group = (!done.is_empty()).then(|| done.to_owned());
         }
+        typed.region.trim().clone_into(&mut config.server_region);
         match typed.rules.policy() {
             Ok(policy) => {
                 // The switch is saved at once; only the typed numbers are saved here.
@@ -674,6 +677,7 @@ fn editor(app: &mut App, ui: &mut Ui, group: &str) {
 fn settings(app: &mut App, ui: &mut Ui, group: &str) {
     let names = app.all_groups();
     let mut manage = false;
+    let regions = app.settings.regions.on();
     let mut config = app.groups.data.config_or_default(group);
     let typed = app.groups.typed.take().filter(|t| t.group == group);
     let changed_before = typed.is_some();
@@ -683,6 +687,7 @@ fn settings(app: &mut App, ui: &mut Ui, group: &str) {
             .default_place
             .map_or_else(String::new, |p: PlaceId| p.to_string()),
         done: config.rotation.done_group.clone().unwrap_or_default(),
+        region: config.server_region.clone(),
         rules: crate::draft::Rules::of(&config.relaunch),
     });
     let (mut editing, mut changed) = (false, false);
@@ -720,6 +725,16 @@ fn settings(app: &mut App, ui: &mut Ui, group: &str) {
             "Named lists of places and private servers.",
             |ui, _| manage = ui.add(Button::new("Manage server pools")).clicked(),
         );
+        server::strategy_row(ui, &mut config);
+        if regions && config.server_strategy != ServerStrategy::Off {
+            setting_row(
+                ui,
+                "Only in region",
+                "Part of the region as the Games page shows it. Asks the lookup service at \
+                 launch. Empty is anywhere.",
+                |ui, label| field(ui, label, "For example Frankfurt", &mut typed.region),
+            );
+        }
     });
     section(ui, "Rejoin", |ui| {
         setting_row(

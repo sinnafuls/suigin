@@ -1,5 +1,6 @@
 //! Where the listed servers are. Roblox is asked for a server's IP address as
-//! the chosen account, and the lookup service names the place. Only on a press.
+//! the chosen account, and the lookup service names the place. Here only on a
+//! press; a group that names a region asks when it is launched.
 
 use std::collections::HashMap;
 use std::net::IpAddr;

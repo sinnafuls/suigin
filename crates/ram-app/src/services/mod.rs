@@ -11,6 +11,7 @@ pub(crate) mod hotkeys;
 pub(crate) mod instance;
 mod notify;
 pub(crate) mod region;
+mod region_pick;
 pub(crate) mod remote;
 pub(crate) mod shell;
 pub(crate) mod system;
@@ -254,6 +255,8 @@ impl App {
                 .add_filter("Programs", &["exe"])
                 .pick_file()
         }));
+        self.engine
+            .locate_with(Arc::new(region_pick::GroupRegions::default()));
         self.services.pick_client = Some(Arc::new(|| {
             rfd::FileDialog::new()
                 .set_title("Choose RobloxPlayerBeta.exe")

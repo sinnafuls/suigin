@@ -37,6 +37,7 @@ mod privacy;
 mod rotation;
 pub(crate) mod schedules;
 pub(crate) mod scripts;
+pub(crate) mod server_pick;
 mod suspend;
 pub(crate) mod unlocker;
 
@@ -75,6 +76,8 @@ pub(crate) struct Clients {
     /// Where each window was fitted to the screen.
     fitted: Mutex<fit::Fitted>,
     arranging: Mutex<arrange::Pending>,
+    aims: Mutex<HashMap<String, server_pick::Aim>>,
+    regions: OnceLock<Arc<dyn server_pick::RegionLookup>>,
     rotation: Mutex<rotation::State>,
     said_no_server: AtomicBool,
     /// The chosen client that was reported as unusable.
@@ -158,6 +161,8 @@ impl Clients {
             finished: Mutex::default(),
             fitted: Mutex::default(),
             arranging: Mutex::default(),
+            aims: Mutex::default(),
+            regions: OnceLock::new(),
             rotation: Mutex::default(),
             said_no_server: AtomicBool::new(false),
             said_client_path: Mutex::default(),
@@ -470,11 +475,15 @@ impl Engine {
         // A sign-in that is being renewed is waited for.
         drop(self.signing.lock().await);
         let who = self.store.credential(id)?;
-        let resolved = match goal.target {
-            JoinTarget::Place { place } if settings.shuffle_server => {
+        let grouped = self
+            .group_server(clients, id, &who, &goal, &settings)
+            .await?;
+        let resolved = match (grouped, &goal.target) {
+            (Some(server), _) => server,
+            (None, &JoinTarget::Place { place }) if settings.shuffle_server => {
                 self.pick_server(&who, place, &settings).await
             }
-            _ => self.api.resolve_target(&who, goal.target.clone()).await?,
+            (None, target) => self.api.resolve_target(&who, target.clone()).await?,
         };
         // Before the running client is closed for the new one.
         if settings.check_experience_ban {

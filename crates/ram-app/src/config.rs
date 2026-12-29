@@ -9,7 +9,9 @@ use std::ops::{Range, RangeInclusive};
 use std::time::Duration;
 
 use ram_core::PlaceId;
-use ram_core::groups::{FitScreen, GroupConfig, Grouping, JoinMode, ServerPool, good_name};
+use ram_core::groups::{
+    FitScreen, GroupConfig, Grouping, JoinMode, ServerPool, ServerStrategy, good_name,
+};
 use ram_core::instance::QuietHours;
 use ram_core::settings::{Colour, ProxyMode, ProxySettings, ProxySource, Settings, SingletonMode};
 use ram_core::system::{GridOrder, WindowSize};
@@ -351,6 +353,14 @@ const JOINING: &[(&str, JoinMode)] = &[
     ("none", JoinMode::None),
     ("round_robin", JoinMode::RoundRobin),
     ("assigned", JoinMode::Assigned),
+];
+
+const STRATEGIES: &[(&str, ServerStrategy)] = &[
+    ("off", ServerStrategy::Off),
+    ("best_fit", ServerStrategy::BestFit),
+    ("fullest", ServerStrategy::Fullest),
+    ("emptiest", ServerStrategy::Emptiest),
+    ("random", ServerStrategy::Random),
 ];
 
 type Section<'a> = (&'static str, Vec<Field<'a>>);
@@ -820,6 +830,22 @@ impl Group {
                             );
                         }
                         *pool = Some(found.id);
+                        Ok(())
+                    }),
+                },
+            ),
+            field(
+                "server_strategy",
+                "How a public server is picked",
+                choice(&mut config.server_strategy, STRATEGIES),
+            ),
+            field(
+                "server_region",
+                "Only servers in this region. Empty is anywhere",
+                Slot::Text {
+                    value: config.server_region.clone(),
+                    set: Box::new(|text| {
+                        text.trim().clone_into(&mut config.server_region);
                         Ok(())
                     }),
                 },

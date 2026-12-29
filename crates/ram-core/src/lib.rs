@@ -22,6 +22,7 @@ pub mod roblox;
 pub mod schedule;
 pub mod scripts;
 pub mod secret;
+pub mod server_pick;
 pub mod settings;
 pub mod state;
 pub mod status;

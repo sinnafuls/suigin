@@ -51,6 +51,7 @@ pub use challenges::CaptchaSecret;
 pub use clients::ClientParts;
 use clients::Clients;
 pub use clients::helper::Helper;
+pub use clients::server_pick::{Located, RegionLookup};
 pub use clients::unlocker::Unlocker;
 pub use error::EngineError;
 pub use notify::{Delivery, Notifier};
