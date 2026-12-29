@@ -5,6 +5,7 @@
 #![allow(unsafe_code)]
 
 pub(crate) mod memory;
+pub(crate) mod power;
 pub(crate) mod tuning;
 
 use std::io;

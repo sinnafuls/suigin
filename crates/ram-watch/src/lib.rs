@@ -6,6 +6,7 @@ pub mod layout;
 pub mod logs;
 mod memory;
 mod patterns;
+mod power;
 mod processes;
 pub mod relaunch;
 pub mod rules;
@@ -15,6 +16,7 @@ pub mod workspace;
 
 pub use hosts::WindowsHosts;
 pub use memory::WindowsMemoryScanner;
+pub use power::WindowsPower;
 pub use processes::WindowsProcesses;
 pub use tuning::WindowsTuning;
 

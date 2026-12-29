@@ -1075,6 +1075,7 @@ impl Engine {
         // After the switches: a finished account's turn passes on first.
         self.remove_done(clients).await;
         self.save_history_if_due().await;
+        self.want_awake(any_client || self.work_waits());
         Ok(())
     }
 }

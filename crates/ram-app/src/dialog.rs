@@ -147,6 +147,7 @@ pub(crate) enum Risk {
     Privacy,
     InstallIds,
     CloseTray,
+    KeepAwake,
 }
 
 impl Risk {
@@ -175,6 +176,7 @@ impl Risk {
             Self::Privacy => "Clean accounts out of Roblox's files?",
             Self::InstallIds => "Reset Roblox's install IDs?",
             Self::CloseTray => "Close Roblox's tray process?",
+            Self::KeepAwake => "Keep this PC from sleeping?",
         }
     }
 
@@ -344,6 +346,15 @@ impl Risk {
                 &[
                     "Roblox may treat this PC as a new one and ask for a security check.",
                     "It does not hide this PC: Roblox has other ways to know it.",
+                ],
+            ),
+            Self::KeepAwake => (
+                "Asks Windows to stay awake while a client is open, a timed switch is on or \
+                 launches are waiting, and takes the request back when none of that is so.",
+                &[
+                    "A laptop on battery drains, and a closed one in a bag can get hot.",
+                    "The PC stays on, unattended, for as long as that work lasts.",
+                    "The lid, the power button and a chosen Sleep still do what Windows is set to.",
                 ],
             ),
             Self::CloseTray => (

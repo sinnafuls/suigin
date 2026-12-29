@@ -9,6 +9,7 @@ use time::OffsetDateTime;
 
 use crate::account::{JoinTarget, PlaceId};
 use crate::instance::WatchRules;
+use crate::power::PowerSettings;
 use crate::privacy::PrivacySettings;
 use crate::scripts::ScriptSettings;
 use crate::secret::SecretString;
@@ -33,6 +34,7 @@ pub struct Settings {
     pub unlocker: UnlockerSettings,
     pub reports: ReportSettings,
     pub privacy: PrivacySettings,
+    pub power: PowerSettings,
 }
 
 /// An FPS unlocker of another maker, started while clients run. Off until the
@@ -108,6 +110,7 @@ impl Settings {
         self.unlocker = UnlockerSettings::default();
         self.reports = ReportSettings::default();
         self.privacy = PrivacySettings::default();
+        self.power = PowerSettings::default();
         self.system.hide_window_buttons = false;
     }
 }
@@ -653,6 +656,8 @@ mod tests {
         assert!(!settings.privacy.on());
         assert!(!settings.privacy.resets_install_ids());
         assert!(!settings.privacy.closes_tray());
+        assert!(!settings.power.on());
+        assert!(!settings.power.keep_screen_on);
         assert!(!settings.system.hide_window_buttons);
         assert!(!settings.proxies.on());
         assert_eq!(settings.proxies.source, ProxySource::List);

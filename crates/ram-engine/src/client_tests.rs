@@ -28,6 +28,7 @@ mod history;
 mod memory;
 mod notices;
 mod place_files;
+mod power;
 mod privacy;
 mod protected;
 mod reports;

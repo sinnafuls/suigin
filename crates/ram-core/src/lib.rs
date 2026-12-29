@@ -15,6 +15,7 @@ pub mod memory;
 #[cfg(any(test, feature = "mock"))]
 pub mod mock;
 pub mod place_file;
+pub mod power;
 pub mod privacy;
 pub mod proxy;
 pub mod quick_login;

@@ -15,6 +15,7 @@ mod history;
 mod notify;
 mod notify_more;
 mod place_files;
+mod power;
 mod proxies;
 mod refresh;
 mod remote;
@@ -109,6 +110,7 @@ pub struct Engine {
     /// Which proxy session checks use next.
     proxy_state: std::sync::Mutex<proxies::State>,
     history_state: history::State,
+    power_state: power::State,
     /// The task that renews old sign-ins.
     refresher: OnceLock<AbortHandle>,
 }
@@ -169,6 +171,7 @@ impl Engine {
             scripted: Default::default(),
             proxy_state: Default::default(),
             history_state: Default::default(),
+            power_state: Default::default(),
             refresher: OnceLock::new(),
         });
         tokio::spawn(save_rotated_cookies(
@@ -231,6 +234,10 @@ impl Engine {
             && let Ok(settings) = self.settings()
         {
             self.heed_memory_setting(&settings);
+            // Turning it off releases at once; on waits for the next check.
+            if !settings.power.on() {
+                self.want_awake(false);
+            }
             if let Err(error) = clients.apply(&settings.launch) {
                 self.warn(Severity::Warning, &error);
             }
@@ -304,6 +311,7 @@ impl Engine {
         if let Some(clients) = &self.clients {
             clients.retry_thaw();
         }
+        self.want_awake(false);
         self.store.save().await
     }
 

@@ -30,6 +30,7 @@ mod browser_links;
 mod chaos;
 mod finished;
 mod history;
+mod power;
 mod privacy;
 mod remote;
 mod safety;

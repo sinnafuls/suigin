@@ -7,6 +7,7 @@ pub(crate) mod config;
 mod launching;
 mod local_api;
 mod notifications;
+mod power;
 pub(crate) mod privacy;
 pub(crate) mod proxies;
 pub(crate) mod remote;
@@ -114,7 +115,10 @@ fn show(app: &mut App, ui: &mut Ui) {
                                 .map_or("", |t| t.1);
                             ui.label(Type::Dialog.text(name));
                             match tab {
-                                Tab::General => general(app, ui),
+                                Tab::General => {
+                                    general(app, ui);
+                                    power::show(app, ui);
+                                }
                                 Tab::Launching => {
                                     launching::show(app, ui);
                                     client_path::show(app, ui);
