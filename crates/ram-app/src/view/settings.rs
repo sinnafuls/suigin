@@ -295,6 +295,14 @@ fn general(app: &mut App, ui: &mut Ui) {
     let settings = &app.editing.general;
     let on = settings.auto_refresh_cookies && settings.auto_refresh_risk_accepted;
     section(ui, "Sign-ins", |ui| {
+        let about = "Asks Roblox about every account, a few at a time.";
+        setting_row(ui, "Check all sign-ins", about, |ui, _| {
+            if app.checking.is_some() {
+                app.checking_button(ui);
+            } else if ui.add(Button::new("Check all")).clicked() {
+                app.check_all();
+            }
+        });
         let about = if on {
             "On. Signs old accounts out everywhere else when it renews them."
         } else {

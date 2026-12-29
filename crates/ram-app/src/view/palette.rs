@@ -55,7 +55,7 @@ fn one_selected(app: &App) -> bool {
     app.selection.only().is_some()
 }
 
-static ACTIONS: [Action; 14] = [
+static ACTIONS: [Action; 15] = [
     Action {
         name: "Add account with Quick Log In",
         icon: Icon::Plus,
@@ -117,6 +117,12 @@ static ACTIONS: [Action; 14] = [
         icon: Icon::List,
         enabled: |app| app.selection.len() > 1,
         run: App::open_batch_edit,
+    },
+    Action {
+        name: "Check all sign-ins",
+        icon: Icon::OkCircle,
+        enabled: |app| !app.accounts.is_empty() && app.checking.is_none(),
+        run: App::check_all,
     },
     Action {
         name: "Remove selected accounts\u{2026}",

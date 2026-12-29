@@ -28,6 +28,7 @@ use crate::theme;
 mod access;
 mod browser_links;
 mod chaos;
+mod check_all;
 mod finished;
 mod history;
 mod join;

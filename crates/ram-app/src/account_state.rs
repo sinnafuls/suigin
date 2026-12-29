@@ -111,8 +111,18 @@ impl App {
         });
     }
 
+    /// The engine's usual check, with its pacing, over every account.
+    pub(crate) fn check_all(&mut self) {
+        self.check_health(self.accounts.iter().map(|a| a.id).collect());
+    }
+
     pub(crate) fn check_health(&mut self, ids: Vec<AccountId>) {
-        if ids.len() > 1 {
+        // One run at a time: a second would double the requests.
+        if self.checking.is_some() {
+            return self.info("A sign-in check is already running.");
+        }
+        // A run over everything counts as running, even over one account.
+        if ids.len() > 1 || ids.len() == self.accounts.len() {
             self.checking = Some((0, ids.len()));
         }
         let engine = Arc::clone(&self.engine);
