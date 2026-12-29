@@ -246,6 +246,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) -> Option<Rect> {
         }
         Dialog::Tool(d) => act = super::tools::dialog(app, ui, d).map(Act::Run),
         Dialog::Batch(d) => act = super::batch::dialog(app, ui, d).map(Act::Run),
+        Dialog::Transfer(d) => act = super::transfer::dialog(app, ui, d).map(Act::Run),
         Dialog::Schedule(d) => act = super::schedules::dialog(app, ui, d).map(Act::Run),
         Dialog::Groups(d) => act = super::groups::dialog(app, ui, d).map(Act::Run),
         Dialog::Browser(d) => match d.account.map(|id| app.name_of(id)) {

@@ -55,7 +55,7 @@ fn one_selected(app: &App) -> bool {
     app.selection.only().is_some()
 }
 
-static ACTIONS: [Action; 15] = [
+static ACTIONS: [Action; 17] = [
     Action {
         name: "Add account with Quick Log In",
         icon: Icon::Plus,
@@ -79,6 +79,18 @@ static ACTIONS: [Action; 15] = [
         icon: Icon::Download,
         enabled: always,
         run: App::open_import,
+    },
+    Action {
+        name: "Export selected accounts\u{2026}",
+        icon: Icon::Download,
+        enabled: some_selected,
+        run: App::open_export,
+    },
+    Action {
+        name: "Import an account export\u{2026}",
+        icon: Icon::Download,
+        enabled: always,
+        run: App::open_export_import,
     },
     Action {
         name: "Launch selected accounts",

@@ -7,15 +7,15 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use ram_core::VaultError;
 use ram_core::traits::{Backup, Vault, VaultData, VaultKey};
+use ram_core::{AccountRecord, SecretString, VaultError};
 use time::format_description::BorrowedFormatItem;
 use time::macros::format_description;
 use time::{OffsetDateTime, PrimitiveDateTime};
 use zeroize::Zeroizing;
 
 use crate::format::{self, KdfParams};
-use crate::{disk, read_bounded, win};
+use crate::{disk, export, read_bounded, win};
 
 const LIVE: &str = "vault.ram";
 const LOCK: &str = "vault.lock";
@@ -235,6 +235,23 @@ impl FileVault {
 }
 
 impl Vault for FileVault {
+    fn write_export(
+        &self,
+        file: &Path,
+        records: &[AccountRecord],
+        password: &SecretString,
+    ) -> Result<(), VaultError> {
+        export::write(file, records, password, self.kdf)
+    }
+
+    fn read_export(
+        &self,
+        file: &Path,
+        password: &SecretString,
+    ) -> Result<Vec<AccountRecord>, VaultError> {
+        export::read(file, password)
+    }
+
     fn exists(&self) -> bool {
         // "Cannot tell" counts as present, so nobody starts a new vault over it.
         self.dir.join(LIVE).try_exists().unwrap_or(true)

@@ -7,6 +7,7 @@ use ram_core::traits::{AuthApi, CookieSink, Vault};
 
 use super::*;
 
+mod export;
 mod refused;
 mod reset;
 mod safety;
@@ -19,6 +20,21 @@ struct FlakyVault {
 }
 
 impl Vault for FlakyVault {
+    fn write_export(
+        &self,
+        file: &Path,
+        records: &[AccountRecord],
+        password: &SecretString,
+    ) -> Result<(), VaultError> {
+        self.inner.write_export(file, records, password)
+    }
+    fn read_export(
+        &self,
+        file: &Path,
+        password: &SecretString,
+    ) -> Result<Vec<AccountRecord>, VaultError> {
+        self.inner.read_export(file, password)
+    }
     fn exists(&self) -> bool {
         self.inner.exists()
     }

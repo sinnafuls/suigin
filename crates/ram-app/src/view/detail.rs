@@ -160,6 +160,9 @@ impl App {
         }
         self.done_item(ui, &ids);
         self.protect_item(ui, &ids);
+        if widgets::menu_item(ui, item("Export\u{2026}", Icon::Download, some)).clicked() {
+            self.open_export();
+        }
         let out = item("Sign out other sessions\u{2026}", Icon::Ban, one.is_some());
         if widgets::menu_item(ui, out).clicked()
             && let Some(id) = one

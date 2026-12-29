@@ -1,6 +1,7 @@
 //! Encrypted account storage, backups and legacy import.
 
 mod disk;
+mod export;
 mod format;
 mod legacy;
 mod sidecar;

@@ -17,7 +17,7 @@ use crate::quick_login::{AddAccount, QuickLogin};
 use crate::refused::Anyway;
 use crate::signin_list::LoginWindow;
 use crate::view::batch::BatchDialog;
-use crate::view::{GameDialog, GroupDialog, PaletteState, ScheduleDialog, ToolDialog};
+use crate::view::{GameDialog, GroupDialog, PaletteState, ScheduleDialog, ToolDialog, Transfer};
 
 /// The text of a password or cookie field. Wiped when dropped.
 #[derive(Default)]
@@ -413,6 +413,8 @@ impl Risk {
 }
 
 pub(crate) enum Dialog {
+    /// An account export or its import.
+    Transfer(Transfer),
     QuickLogin(QuickLogin),
     AddAccount(AddAccount),
     Cookie(CookieEntry),

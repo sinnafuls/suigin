@@ -25,12 +25,14 @@ mod schedules;
 pub(crate) mod settings;
 pub(crate) mod toasts;
 mod tools;
+mod transfer;
 
 pub(crate) use games::{GameDialog, GameTab, Games};
 pub(crate) use groups::{GroupDialog, GroupTab, GroupsPage, ServerForm};
 #[cfg(test)]
 pub(crate) use groups::{hotkey_text, windows::Layout, windows::place_words};
 pub(crate) use tools::{ToolDialog, Tools};
+pub(crate) use transfer::Transfer;
 
 use eframe::egui::{self, Key, Modifiers, Ui};
 

@@ -33,9 +33,9 @@ const MAX_BLOB: usize = 64 * 1024;
 
 // Limits on what a file may ask for, so a hostile header cannot exhaust memory
 // or run for hours.
-const MAX_M_KIB: u32 = 256 * 1024;
-const MAX_T: u32 = 10;
-const MAX_P: u32 = 4;
+pub(crate) const MAX_M_KIB: u32 = 256 * 1024;
+pub(crate) const MAX_T: u32 = 10;
+pub(crate) const MAX_P: u32 = 4;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct KdfParams {
@@ -144,7 +144,11 @@ pub(crate) fn check_not_newer(file: &[u8]) -> Result<(), VaultError> {
     }
 }
 
-fn derive(password: &str, salt: &[u8; 16], params: KdfParams) -> Result<DataKey, VaultError> {
+pub(crate) fn derive(
+    password: &str,
+    salt: &[u8; 16],
+    params: KdfParams,
+) -> Result<DataKey, VaultError> {
     let bad = |_| VaultError::Corrupt("key settings out of range");
     let params = Params::new(params.m_kib, params.t, params.p, Some(32)).map_err(bad)?;
     let mut memory = Zeroizing::new(vec![Block::new(); params.block_count()]);
@@ -161,7 +165,7 @@ pub(crate) fn random<const N: usize>() -> Result<[u8; N], VaultError> {
     Ok(bytes)
 }
 
-fn cipher(key: &DataKey) -> XChaCha20Poly1305 {
+pub(crate) fn cipher(key: &DataKey) -> XChaCha20Poly1305 {
     XChaCha20Poly1305::new(Key::from_slice(&key[..]))
 }
 

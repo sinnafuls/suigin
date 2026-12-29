@@ -133,15 +133,7 @@ impl Write for Count {
 
 pub(crate) fn encode(data: &VaultData) -> Result<Zeroizing<Vec<u8>>, VaultError> {
     let out = DataOut {
-        accounts: data
-            .accounts
-            .iter()
-            .map(|record| RecordOut {
-                account: &record.account,
-                cookie: exposed(&record.cookie),
-                password: exposed(&record.password),
-            })
-            .collect(),
+        accounts: data.accounts.iter().map(record_out).collect(),
         sessions: [],
         favourites: &data.favourites,
         recent: &data.recent,
@@ -165,13 +157,52 @@ pub(crate) fn encode(data: &VaultData) -> Result<Zeroizing<Vec<u8>>, VaultError>
         grouping: &data.grouping,
         history: &data.history,
     };
+    to_json(&out)
+}
+
+#[derive(Serialize)]
+struct RecordsOut<'a> {
+    accounts: Vec<RecordOut<'a>>,
+}
+
+#[derive(Deserialize)]
+struct RecordsIn {
+    accounts: Vec<RecordIn>,
+}
+
+/// The contents of an account export.
+pub(crate) fn encode_records(records: &[AccountRecord]) -> Result<Zeroizing<Vec<u8>>, VaultError> {
+    let accounts = records.iter().map(record_out).collect();
+    to_json(&RecordsOut { accounts })
+}
+
+pub(crate) fn decode_records(plain: &[u8]) -> Result<Vec<AccountRecord>, VaultError> {
+    let data: RecordsIn = serde_json::from_slice(plain)
+        .map_err(|_| VaultError::Corrupt("the contents could not be understood"))?;
+    let records = data.accounts.into_iter().map(|r| AccountRecord {
+        account: r.account,
+        cookie: r.cookie,
+        password: r.password,
+    });
+    Ok(records.collect())
+}
+
+fn record_out(record: &AccountRecord) -> RecordOut<'_> {
+    RecordOut {
+        account: &record.account,
+        cookie: exposed(&record.cookie),
+        password: exposed(&record.password),
+    }
+}
+
+/// Measured first so the buffer never grows and leaves copies of secrets
+/// behind.
+fn to_json(value: &impl Serialize) -> Result<Zeroizing<Vec<u8>>, VaultError> {
     let fail = |_| VaultError::Corrupt("the data could not be serialised");
-    // Measured first so the buffer never grows and leaves copies of secrets
-    // behind.
     let mut count = Count(0);
-    serde_json::to_writer(&mut count, &out).map_err(fail)?;
+    serde_json::to_writer(&mut count, value).map_err(fail)?;
     let mut plain = Zeroizing::new(Vec::with_capacity(count.0));
-    serde_json::to_writer(&mut *plain, &out).map_err(fail)?;
+    serde_json::to_writer(&mut *plain, value).map_err(fail)?;
     Ok(plain)
 }
 

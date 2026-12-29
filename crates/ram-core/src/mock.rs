@@ -6,6 +6,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::IpAddr;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -13,6 +14,7 @@ use async_trait::async_trait;
 use time::OffsetDateTime;
 
 use crate::RedactedBody;
+use crate::account::AccountRecord;
 use crate::account::{
     AccountId, Credential, JobId, JoinTarget, PlaceId, PrivateCode, UniverseId, UserId,
 };
@@ -594,6 +596,7 @@ impl CookieSink for MockCookieSink {
 #[derive(Default)]
 pub struct MemoryVault {
     versions: Mutex<Vec<(VaultData, Option<String>)>>,
+    exports: Mutex<HashMap<PathBuf, (String, Vec<AccountRecord>)>>,
 }
 
 impl MemoryVault {
@@ -612,6 +615,27 @@ impl MemoryVault {
 }
 
 impl Vault for MemoryVault {
+    fn write_export(
+        &self,
+        file: &Path,
+        records: &[AccountRecord],
+        password: &SecretString,
+    ) -> Result<(), VaultError> {
+        let export = (password.expose().clone(), records.to_vec());
+        lock(&self.exports).insert(file.to_owned(), export);
+        Ok(())
+    }
+    fn read_export(
+        &self,
+        file: &Path,
+        password: &SecretString,
+    ) -> Result<Vec<AccountRecord>, VaultError> {
+        match lock(&self.exports).get(file) {
+            Some((right, records)) if right == password.expose() => Ok(records.clone()),
+            Some(_) => Err(VaultError::Decrypt),
+            None => Err(std::io::Error::from(std::io::ErrorKind::NotFound).into()),
+        }
+    }
     fn exists(&self) -> bool {
         !lock(&self.versions).is_empty()
     }

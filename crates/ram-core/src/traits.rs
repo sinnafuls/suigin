@@ -292,6 +292,24 @@ pub trait Vault: Send + Sync {
     fn save_progress(&self, data: &VaultData, key: &VaultKey) -> Result<(), VaultError> {
         self.save(data, key)
     }
+    /// Writes these records to a portable file, encrypted under `password`. A
+    /// file that is not an earlier export is never written over.
+    fn write_export(
+        &self,
+        _file: &Path,
+        _records: &[AccountRecord],
+        _password: &SecretString,
+    ) -> Result<(), VaultError> {
+        Err(std::io::Error::from(std::io::ErrorKind::Unsupported).into())
+    }
+    /// Reads a file written by [`Vault::write_export`].
+    fn read_export(
+        &self,
+        _file: &Path,
+        _password: &SecretString,
+    ) -> Result<Vec<AccountRecord>, VaultError> {
+        Err(std::io::Error::from(std::io::ErrorKind::Unsupported).into())
+    }
     /// Newest first.
     fn backups(&self) -> Result<Vec<Backup>, VaultError>;
     /// Keeps a backup out of the ordinary rotation, under a new name. For the

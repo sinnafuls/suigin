@@ -530,6 +530,13 @@ fn backups(app: &mut App, ui: &mut Ui) {
         "The previous version of the account file is kept every time it is saved.",
     );
     ui.add_space(8.0);
+    if ui
+        .add(Button::new("Import an account export\u{2026}"))
+        .clicked()
+    {
+        app.open_export_import();
+    }
+    ui.add_space(8.0);
     let mut chosen = None;
     match &app.backups {
         None => widgets::working(ui, "Looking for backups\u{2026}"),
