@@ -93,7 +93,10 @@ Constructors the engine and front ends rely on. Errors are the `ram-core` types.
   which the app hands the engine with `Engine::tune_with`. The engine applies
   them after each scan. Title rules judge the title without Suigin's addition.
 - A fixed window size is applied once to a client this run started. A saved
-  position wins over it; "Arrange windows" moves every window. A group with
+  position wins over it; "Arrange windows" on the Running page and its
+  hotkey move every window; on a group, only those of clients playing for it
+  (`playing_in`). "Arrange after launch" tiles a group once, when no account of
+  that launch still waits for a window. A group with
   "Fit to screen" wins over both: its windows are moved when their place
   changes, never because the user moved one.
 - The error report holds only fields known to be safe: of a log entry its time,
@@ -211,6 +214,12 @@ Constructors the engine and front ends rely on. Errors are the `ram-core` types.
   resume stays listed, is tried again at every scan and when the app closes, and is said once. If Suigin
   itself is killed in that window, the client stays suspended and has to be closed
   by hand.
+- A chosen Roblox client must be an existing `RobloxPlayerBeta.exe` at an absolute
+  path on a local drive, links followed. Otherwise the installed one is started
+  and this is said once. The registered handler, when chosen, wins over it.
+- A group's server strategy applies only to accounts that neither a pool nor
+  their own target gives a server. One server is kept per group and place, and
+  chosen again when it is full. The order is pure (`ram_core::server_pick`).
 - The multi-instance helper is another program the user names. It is found by
   its full path, started only on a press and never closed.
 - The experience ban check (beta, off by default) asks at most once per account
@@ -273,7 +282,8 @@ Constructors the engine and front ends rely on. Errors are the `ram-core` types.
 ## Server regions and password lines
 
 - "Show regions" (`ram-app/src/view/regions.rs`) probes the listed servers, two
-  at a time, only on a press. Leaving the page or changing game drops the run.
+  at a time, on a press. A group that names a region also probes when it is
+  launched, at most 8 servers for an account. Leaving the page or changing game drops the run.
   Places are cached by IP address in memory only.
 - The lookup (`ram-app/src/services/region.rs`) sends the IP address and nothing
   else: `https`, no redirect, no `User-Agent`, 10 s, 16 KB, and never a private,

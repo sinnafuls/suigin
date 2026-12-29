@@ -677,6 +677,25 @@ UNVERIFIED with a real MCP client. Set one up as in [cli.md](cli.md).
 2. Allow **Start games**. Launch a test account, list the clients and close that one. Pass: only that client closes.
 3. Close Suigin and ask for the status. Pass: a plain error that says how to turn the local API on.
 
+### 97. Arranging one group
+
+1. Launch one account from a group and one on its own. Press **Arrange now** on the group. Pass: only the first window
+   moves. **Arrange windows** on the Running page moves both.
+2. Turn on **Arrange after launch** and launch the group. Pass: its windows are tiled once, and one you move afterwards
+   stays. With **Fit to screen** on, that applies instead.
+
+### 98. A client of your choice
+
+1. In Settings, Launching, accept the notice and choose a `RobloxPlayerBeta.exe`. Launch, and check the path of the
+   process in Task Manager.
+2. Rename that file and launch again. Pass: one warning, and the installed client starts.
+3. Choose one on a mapped network drive. Pass: it is refused.
+
+### 99. A server for the group
+
+UNVERIFIED LIVE. Set a group to **Best fit** on a busy game and launch three accounts. Pass: all join one server. Repeat
+with a region, with region lookup on.
+
 ### 60. WebShare residential session checks
 
 In Settings, Proxies, choose **WebShare residential**, enter your API key and accept the notice. Run **Check** on

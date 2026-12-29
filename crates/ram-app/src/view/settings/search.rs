@@ -62,6 +62,8 @@ pub(crate) static INDEX: &[Entry] = &[
     e(Tab::Launching, "Server when none is set", "", "shuffle random smallest"),
     e(Tab::Launching, "Pages of servers to read", "More pages give more servers to pick from, and take longer.", "shuffle"),
     e(Tab::Launching, "Start through", "The registered handler may be a bootstrapper you installed.", "protocol bloxstrap"),
+    e(Tab::Launching, "Start a client of your choice", "Off. The installed client is started.", "custom roblox path exe"),
+    e(Tab::Launching, "Client program", "A RobloxPlayerBeta.exe on this PC. None chosen.", "custom roblox path exe"),
     e(Tab::Launching, "Start it while clients run", "A frame rate unlocker of another maker.", "fps unlocker"),
     e(Tab::Launching, "Its folder", "", "fps unlocker path"),
     e(Tab::Launching, "Program name", "An .exe in that folder.", "fps unlocker exe"),

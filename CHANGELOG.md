@@ -28,6 +28,12 @@ extra groups of accounts.
   "Settings: …".
 - `suigin mcp` lets an AI assistant that speaks MCP see your accounts and clients and, if you allow it, start and close
   games. It works through the local API, so its permissions and audit log apply.
+- A group can arrange its windows once after it is launched. Off by default; **Fit to screen** wins.
+- Start a `RobloxPlayerBeta.exe` of your choice, in Settings, Launching. Off until you accept a notice.
+- The launch bar can save the typed game and server as a named favourite. Private server links are masked in the
+  favourite dialog.
+- A group can pick a public server for its accounts: best fit, fullest, emptiest or random, optionally in one region.
+  Off by default.
 - **Fit to screen** for a group: its windows are square and fill the screen from left to right, then down, with a choice
   of windows per row and monitor.
 - Groups can be made, renamed and deleted, also from the clients running now.
@@ -36,6 +42,7 @@ extra groups of accounts.
 
 ### Changed
 
+- **Arrange** on a group moves only the windows of clients launched from that group. On the Running page it still moves all.
 - **Breaking:** the remote `switch_account` payload `{"session": "uuid"}` is now `{"launch": "group name"}`.
   `{"group": "name"}` still switches a group.
 - The `Group` filter of the old-style API routes finds every member of a group, not only those listed under it.
