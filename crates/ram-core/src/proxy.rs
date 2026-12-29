@@ -6,6 +6,49 @@ use crate::secret::SecretString;
 pub const MAX_PROXIES: usize = 50;
 pub const MAX_PROXY_CHARS: usize = 512;
 
+/// WebShare residential gateway. It answers plain HTTP on port 80.
+pub const WEBSHARE_GATEWAY_HOST: &str = "p.webshare.io";
+pub const WEBSHARE_GATEWAY_PORT: u16 = 80;
+/// Appended to the config username to reach the residential gateway.
+pub const WEBSHARE_RESIDENTIAL_SUFFIX: &str = "residential";
+
+/// The country asked for: two letters in lower case, or `us` when none was
+/// chosen (the gateway needs a country before the session number).
+pub fn webshare_country(chosen: &str) -> String {
+    let chosen = chosen.trim();
+    if chosen.is_empty() {
+        "us".to_owned()
+    } else {
+        chosen.to_ascii_lowercase()
+    }
+}
+
+/// The gateway login for a WebShare config username: `<username>residential`.
+pub fn webshare_gateway_user(config_username: &str) -> Option<String> {
+    let username = config_username.trim();
+    let printable = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
+    (!username.is_empty() && username.len() <= 200 && username.chars().all(printable))
+        .then(|| format!("{username}{WEBSHARE_RESIDENTIAL_SUFFIX}"))
+}
+
+/// The per-session login: `<username>residential-<country>-<session>`.
+pub fn webshare_lease_username(gateway_user: &str, country: &str, session: u64) -> String {
+    format!("{gateway_user}-{country}-{session}")
+}
+
+/// Whether the config endpoint returned usable credentials. Never quotes them.
+pub fn usable_webshare_credentials(username: &str, password: &str) -> bool {
+    let no_controls = |text: &str| !text.chars().any(|c| c.is_control());
+    let gateway = username.trim();
+    let printable = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
+    !gateway.is_empty()
+        && gateway.len() <= 200
+        && gateway.chars().all(printable)
+        && !password.is_empty()
+        && password.len() <= 512
+        && no_controls(password)
+}
+
 /// The addresses of a list, one per line: `host:port`, or the same after
 /// `http://`, `https://` or `socks5://`, with an optional `user:password@`.
 /// Empty lines are passed by. The error is the number of the first line that
@@ -73,6 +116,28 @@ mod tests {
             let found = parse(line).map(|a| a.expose().clone());
             assert_eq!(found.as_deref(), address, "{line}");
         }
+    }
+
+    #[test]
+    fn webshare_names_follow_the_gateway_rules() {
+        assert_eq!(
+            webshare_gateway_user("qvogitwf").as_deref(),
+            Some("qvogitwfresidential")
+        );
+        assert_eq!(webshare_gateway_user("  ").as_deref(), None);
+        assert_eq!(webshare_gateway_user("bad name").as_deref(), None);
+        assert_eq!(webshare_gateway_user("bad:name").as_deref(), None);
+        let gateway = webshare_gateway_user("qvogitwf").unwrap();
+        assert_eq!(
+            webshare_lease_username(&gateway, "us", 7),
+            "qvogitwfresidential-us-7"
+        );
+        assert_eq!(webshare_country(""), "us");
+        assert_eq!(webshare_country("GB"), "gb");
+        assert!(usable_webshare_credentials("qvogitwf", "FAKE-PASS-1"));
+        assert!(!usable_webshare_credentials("", "FAKE-PASS-1"));
+        assert!(!usable_webshare_credentials("qvogitwf", ""));
+        assert!(!usable_webshare_credentials("qvogitwf", "line\nbreak"));
     }
 
     #[test]

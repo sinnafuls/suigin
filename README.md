@@ -59,6 +59,7 @@ or 11 (x64). The programs have no code-signing certificate, so Windows may warn 
 | **Server regions** | Name where each listed server is, with an IP lookup service you choose. Off by default. |
 | **Adding accounts** | Sign in on Roblox's page, use Quick Log In, paste cookies or `username:password` lines, or read them from a text file. You press Log in. |
 | **Remote** | Optional commands from your own server, and a Windows service that starts and stops the app. A leaked server token can give access to your accounts. Unverified outside tests. Off by default. |
+| **Proxies** | Send session checks through your own proxy list or a WebShare residential exit per account. Off by default. |
 | **Local API** | Control the app from other programs on your PC, or with the `suigin` command. Off by default. |
 | **Import** | Brings over accounts from Roblox Account Manager and never changes the original file. |
 

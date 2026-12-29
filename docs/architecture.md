@@ -111,8 +111,12 @@ Constructors the engine and front ends rely on. Errors are the `ram-core` types.
   setting and its accepted notice. The attempt is written to disk before the
   request is sent. When the answer is lost or holds no cookie, the old cookie is
   kept and checked once.
-- Suigin has no proxy settings of its own; all its Roblox requests use the
-  Windows system proxy if one is set.
+- Session checks alone can go through proxies, when the user turns them on in
+  Settings, Proxies and accepts the notice: either a pasted list, or WebShare
+  residential, where each account gets its own exit through a loopback CONNECT
+  relay (the gateway refuses Roblox hostnames; `rbx-gen/src/relay.rs`). Every
+  other Roblox request, and the browser, use the Windows system proxy if one is
+  set. Proxy addresses and the WebShare key are secrets in the vault.
 
 ## Schedules
 

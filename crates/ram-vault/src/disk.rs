@@ -30,6 +30,7 @@ struct DataOut<'a> {
     error_report_url: Option<&'a str>,
     error_report_token: Option<&'a str>,
     proxies: Option<&'a str>,
+    webshare_api_key: Option<&'a str>,
     companion_token: Option<&'a str>,
     companion_endpoint: Option<&'a str>,
     schedules: &'a Schedules,
@@ -75,6 +76,8 @@ struct DataIn {
     error_report_token: Option<SecretString>,
     #[serde(default, deserialize_with = "secret")]
     proxies: Option<SecretString>,
+    #[serde(default, deserialize_with = "secret")]
+    webshare_api_key: Option<SecretString>,
     #[serde(default, deserialize_with = "secret")]
     companion_token: Option<SecretString>,
     #[serde(default)]
@@ -141,6 +144,7 @@ pub(crate) fn encode(data: &VaultData) -> Result<Zeroizing<Vec<u8>>, VaultError>
         error_report_url: exposed(&data.secrets.error_report_url),
         error_report_token: exposed(&data.secrets.error_report_token),
         proxies: exposed(&data.secrets.proxies),
+        webshare_api_key: exposed(&data.secrets.webshare_api_key),
         companion_token: exposed(&data.secrets.companion_token),
         companion_endpoint: data.secrets.companion_endpoint.as_deref(),
         schedules: &data.schedules,
@@ -187,6 +191,7 @@ pub(crate) fn decode(plain: &[u8]) -> Result<VaultData, VaultError> {
             error_report_url: data.error_report_url,
             error_report_token: data.error_report_token,
             proxies: data.proxies,
+            webshare_api_key: data.webshare_api_key,
             companion_token: data.companion_token,
             companion_endpoint: data.companion_endpoint,
         },

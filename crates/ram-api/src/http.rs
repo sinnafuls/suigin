@@ -286,6 +286,22 @@ impl RobloxClient {
         })
     }
 
+    /// The WebShare proxy config address. With a test server configured it is
+    /// that server, so tests never touch WebShare.
+    pub(crate) fn webshare_config_url(&self) -> Option<Url> {
+        let base = self
+            .endpoints
+            .test_server()
+            .unwrap_or("https://proxy.webshare.io");
+        let mut url = Url::parse(base).ok()?;
+        url.set_path("/api/v2/proxy/config/");
+        Some(url)
+    }
+
+    pub(crate) fn raw_http(&self) -> &reqwest::Client {
+        &self.http
+    }
+
     /// How far Roblox's clock is ahead of this PC's, for comparing with times
     /// Roblox states. Zero until a reply says.
     pub(crate) fn server_ahead(&self) -> time::Duration {

@@ -99,6 +99,8 @@ impl Settings {
         self.proxies.enabled = false;
         self.proxies.notice_accepted = false;
         self.proxies.allow_direct_fallback = false;
+        self.proxies.source = ProxySource::List;
+        self.proxies.webshare_country.clear();
         self.remote.leave_off();
         // Names a program to run, as the helper above does.
         self.unlocker = UnlockerSettings::default();
@@ -209,22 +211,41 @@ pub enum ProxyMode {
     Sticky,
 }
 
-/// Proxies for session checks only. The list is in [`AppSecrets`]. Off until
-/// the notice is accepted.
+/// Where the proxies for session checks come from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProxySource {
+    /// The user's own list in [`AppSecrets::proxies`].
+    #[default]
+    List,
+    /// WebShare residential: one gateway, and a session per account.
+    WebShare,
+}
+
+/// Proxies for session checks only. Off until the notice is accepted.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProxySettings {
     pub enabled: bool,
     /// Set when the user accepted the notice. Required for the above.
     pub notice_accepted: bool,
+    pub source: ProxySource,
     pub mode: ProxyMode,
     /// Ask Roblox directly when no proxy can be reached.
     pub allow_direct_fallback: bool,
+    /// Two-letter exit country for WebShare. Empty lets WebShare choose.
+    pub webshare_country: String,
 }
 
 impl ProxySettings {
     pub fn on(&self) -> bool {
         self.enabled && self.notice_accepted
+    }
+
+    /// Whether `country` is empty or a two-letter code. An empty one is
+    /// replaced by `us`, as the gateway needs a country before the session.
+    pub fn usable_country(country: &str) -> bool {
+        country.is_empty() || country.len() == 2 && country.bytes().all(|b| b.is_ascii_alphabetic())
     }
 }
 
@@ -493,6 +514,8 @@ pub struct AppSecrets {
     pub error_report_token: Option<SecretString>,
     /// One proxy per line, see [`crate::proxy::parse_list`].
     pub proxies: Option<SecretString>,
+    /// The WebShare API key. Never printed or shown again.
+    pub webshare_api_key: Option<SecretString>,
     /// Signs this PC in to the remote command server.
     pub companion_token: Option<SecretString>,
     /// The only address that token is sent to: the one it was saved for.
@@ -632,6 +655,27 @@ mod tests {
         assert_eq!(settings.unlocker, UnlockerSettings::default());
         assert!(!settings.reports.on());
         assert!(!settings.system.hide_window_buttons);
+        assert!(!settings.proxies.on());
+        assert_eq!(settings.proxies.source, ProxySource::List);
+        assert!(settings.proxies.webshare_country.is_empty());
+    }
+
+    #[test]
+    fn webshare_countries_are_empty_or_two_letters() {
+        for (country, usable) in [
+            ("", true),
+            ("us", true),
+            ("GB", true),
+            ("usa", false),
+            ("u1", false),
+            ("us ", false),
+        ] {
+            assert_eq!(
+                ProxySettings::usable_country(country),
+                usable,
+                "{country:?}"
+            );
+        }
     }
 
     #[test]
@@ -655,6 +699,8 @@ mod tests {
         settings.proxies.enabled = true;
         settings.proxies.notice_accepted = true;
         settings.proxies.allow_direct_fallback = true;
+        settings.proxies.source = ProxySource::WebShare;
+        settings.proxies.webshare_country = "us".to_owned();
         settings.remote.enabled = true;
         settings.remote.accepted_endpoint = Some(String::new());
         settings.remote.scopes = vec![RemoteScope::ReadCookies, RemoteScope::Manage];

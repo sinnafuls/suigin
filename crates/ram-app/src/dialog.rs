@@ -295,7 +295,8 @@ impl Risk {
                 ],
             ),
             Self::Proxies => (
-                "Session checks are sent through the proxies you list instead of directly.",
+                "Session checks are sent through the proxies you list or a WebShare residential \
+                 exit instead of directly.",
                 &[
                     "A session check carries the account\u{2019}s cookie. It is encrypted to \
                      Roblox, but whoever runs a proxy sees your traffic pass and can block or \

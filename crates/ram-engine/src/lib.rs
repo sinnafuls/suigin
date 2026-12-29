@@ -26,6 +26,7 @@ mod system_tests;
 #[cfg(test)]
 mod tests;
 mod watch;
+mod webshare_relay;
 
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, Weak};

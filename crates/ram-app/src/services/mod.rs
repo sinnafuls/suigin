@@ -657,6 +657,7 @@ impl App {
         self.services.page.webhook.clear();
         self.services.page.webhook_error = None;
         self.services.page.captcha = Default::default();
+        self.services.page.proxies = Default::default();
         self.services.page.remote.leave();
         self.schedule.webhook.clear();
         self.schedule.webhook_error = None;

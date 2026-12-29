@@ -120,3 +120,30 @@ fn pools_and_groups_survive_a_round_trip_and_older_files_open_without_them() {
     let read = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
     assert_eq!(read.grouping, Grouping::default());
 }
+
+#[test]
+fn a_webshare_key_round_trips_and_older_files_open_without_one() {
+    let mut data = VaultData::default();
+    data.secrets.webshare_api_key = Some("FAKE-WEBSHARE-KEY".into());
+    let written = encode(&data).unwrap();
+    let read = decode(&written).unwrap();
+    assert_eq!(
+        read.secrets.webshare_api_key.unwrap().expose(),
+        "FAKE-WEBSHARE-KEY"
+    );
+
+    let mut old: serde_json::Value = serde_json::from_slice(&written).unwrap();
+    assert!(
+        old.as_object_mut()
+            .unwrap()
+            .remove("webshare_api_key")
+            .is_some()
+    );
+    let read = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
+    assert!(read.secrets.webshare_api_key.is_none());
+    assert_eq!(
+        read.settings.proxies.source,
+        ram_core::settings::ProxySource::List
+    );
+    assert!(read.settings.proxies.webshare_country.is_empty());
+}

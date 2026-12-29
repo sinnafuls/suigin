@@ -64,6 +64,23 @@ pub struct ViaProxies {
     pub failed: Vec<usize>,
 }
 
+/// WebShare residential settings, read from the user's API key. The password
+/// is a secret and is never logged or shown.
+#[derive(Clone, Debug)]
+pub struct WebShareConfig {
+    pub username: String,
+    pub password: SecretString,
+    /// Available exit countries, lower case.
+    pub countries: Vec<String>,
+}
+
+/// Reads the WebShare residential configuration. Used for session checks only.
+#[async_trait]
+pub trait WebShareApi: Send + Sync {
+    /// `key` is the WebShare API key. Errors never quote it.
+    async fn config(&self, key: &SecretString) -> ApiResult<WebShareConfig>;
+}
+
 /// Launch challenges. Used only when the user turned solving on. The formats
 /// are unverified on live Roblox (docs/roblox-api.md).
 #[async_trait]
@@ -211,11 +228,12 @@ pub trait AccountActionsApi: Send + Sync {
 
 /// The whole web client.
 pub trait RobloxApi:
-    AuthApi + QuickLoginApi + UsersApi + GamesApi + AccountActionsApi + ChallengeApi
+    AuthApi + QuickLoginApi + UsersApi + GamesApi + AccountActionsApi + ChallengeApi + WebShareApi
 {
 }
-impl<T: ChallengeApi + AuthApi + QuickLoginApi + UsersApi + GamesApi + AccountActionsApi> RobloxApi
-    for T
+impl<
+    T: ChallengeApi + AuthApi + QuickLoginApi + UsersApi + GamesApi + AccountActionsApi + WebShareApi,
+> RobloxApi for T
 {
 }
 

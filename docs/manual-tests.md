@@ -599,6 +599,18 @@ Pass: the first is replaced; the second waits and says so once.
 
 Get one client kicked, then mark its account done. Pass: its client stays open and nothing is started for it.
 
+### 60. WebShare residential session checks
+
+In Settings, Proxies, choose **WebShare residential**, enter your API key and accept the notice. Run **Check** on
+one spare account. Pass: it reports healthy, the WebShare dashboard shows a request from the `p.webshare.io`
+gateway, and no password or key appears in the log. Try a wrong key: one notice names the key, not its value.
+
+### 61. WebShare country and second account
+
+Set Exit country to a country your plan has (for example `gb`) and check two accounts. Pass: each account uses a
+different exit address, and changing the country makes a new exit. With an unavailable country, the check fails
+(or goes directly when that is allowed) and nothing is sent to Roblox through the gateway.
+
 ## Not ready to run
 
 ### 17. Updates

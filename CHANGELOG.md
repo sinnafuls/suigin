@@ -7,6 +7,9 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **WebShare residential** as a source for session-check proxies, next to a pasted list: one exit per account, a session
+  number never reused, the key kept in the vault, and a loopback relay for the gateway's Roblox hostname limit. Off by
+  default behind the proxies notice. Unverified live.
 - A **Groups** page: a default place per group, **Launch group**, and named server pools of places and private
   server links that a group or a saved session joins round-robin or by the server assigned to each account.
 - **Replace finished accounts**, per group and per session, off by default: when an account is marked done its client

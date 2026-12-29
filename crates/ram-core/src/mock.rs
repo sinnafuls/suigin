@@ -30,7 +30,7 @@ use crate::settings::SingletonMode;
 use crate::traits::{
     AccountActionsApi, AuthApi, Backup, ChallengeApi, ClientLauncher, CookieSink, GamesApi,
     LaunchRequest, ProcessControl, ProcessSample, QuickLoginApi, SingletonGuard, UsersApi, Vault,
-    VaultData, VaultKey, ViaProxies,
+    VaultData, VaultKey, ViaProxies, WebShareApi, WebShareConfig,
 };
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -76,6 +76,8 @@ pub struct MockApi {
     pub addresses: Mutex<HashMap<JobId, IpAddr>>,
     /// The `probe_server` calls in flight, and the most there have been at once.
     pub probing: Mutex<(usize, usize)>,
+    /// What WebShare's config endpoint answers. `None` means it fails.
+    pub webshare: Mutex<Option<WebShareConfig>>,
 }
 
 impl MockApi {
@@ -209,11 +211,15 @@ impl AuthApi for MockApi {
         lock(&self.routes).push(shown.collect());
         let mut failed = Vec::new();
         for (at, hop) in route.iter().enumerate() {
-            let dead = hop
-                .as_ref()
-                .is_some_and(|url| lock(&self.dead_proxies).contains(url.expose()));
+            let dead = hop.as_ref().is_some_and(|url| {
+                let dead = lock(&self.dead_proxies);
+                dead.contains(url.expose()) || dead.contains("*")
+            });
             if !dead {
                 let answer = self.validate(cookie).await;
+                if matches!(answer, Err(ApiError::Network(_))) && hop.is_some() {
+                    failed.push(at);
+                }
                 return ViaProxies { answer, failed };
             }
             failed.push(at);
@@ -238,6 +244,21 @@ impl AuthApi for MockApi {
         users.remove(who.cookie.expose());
         users.insert(fresh.clone(), user);
         Ok(fresh.into())
+    }
+}
+
+#[async_trait]
+impl WebShareApi for MockApi {
+    async fn config(&self, key: &SecretString) -> ApiResult<WebShareConfig> {
+        self.call("webshare_config")?;
+        if key.expose().is_empty() {
+            return Err(ApiError::InvalidInput(
+                "WebShare did not accept that API key.",
+            ));
+        }
+        lock(&self.webshare).clone().ok_or(ApiError::InvalidInput(
+            "WebShare did not accept that API key.",
+        ))
     }
 }
 

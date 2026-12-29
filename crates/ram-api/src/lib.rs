@@ -13,6 +13,7 @@ mod quick_login;
 #[cfg(test)]
 mod tests;
 mod users;
+mod webshare;
 
 pub use endpoints::Endpoints;
 pub use http::RobloxClient;
