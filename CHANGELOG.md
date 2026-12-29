@@ -5,6 +5,8 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-29
+
 ### Added
 
 - **WebShare residential** as a source for session-check proxies, next to a pasted list: one exit per account, a session
