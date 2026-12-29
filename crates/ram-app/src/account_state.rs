@@ -162,6 +162,7 @@ pub(crate) fn facts(ui: &mut Ui, account: &Account, width: f32) -> Option<bool> 
         let value = format!("{}: {}", ago_text(check.at, now), check.reason);
         line(ui, "Last check", value);
     }
+    crate::refused::facts(ui, account, width);
     let mut on = !account.skip_auto_refresh;
     let mut pressed = false;
     form_row(ui, "Auto renew", width, |ui, _| {

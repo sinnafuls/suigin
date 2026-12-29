@@ -12,6 +12,7 @@ mod error;
 mod groups;
 mod health;
 mod history;
+mod moderation;
 mod notify;
 mod notify_more;
 mod place_files;
@@ -57,6 +58,7 @@ pub use clients::helper::Helper;
 pub use clients::server_pick::{Located, RegionLookup};
 pub use clients::unlocker::Unlocker;
 pub use error::EngineError;
+pub use moderation::Refused;
 pub use notify::{Delivery, Notifier};
 pub use place_files::PlacesImported;
 pub use ram_watch::layout::Spread;
@@ -865,6 +867,7 @@ fn renew(
         record.password = password;
     }
     record.account.last_refresh_attempt = Some(now);
+    record.account.moderation = None;
     let cleared = record.account.state.proved(Proof::SignIn)?;
     record.account.state = cleared.clone();
     Some(cleared)

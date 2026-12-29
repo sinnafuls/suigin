@@ -61,6 +61,9 @@ impl Engine {
                 return None;
             }
             let account = &mut record.account;
+            if matches!(verdict, Verdict::Proof(_)) {
+                account.moderation = None;
+            }
             let state = match &verdict {
                 Verdict::Fault(kind, reason) => account.state.fault(*kind, reason, now),
                 Verdict::Proof(proof) => account.state.proved(*proof),
@@ -293,6 +296,15 @@ impl Engine {
                     None => (Verdict::Unknown, error.explain().message),
                 };
                 self.judge(id, Some(&who.cookie), verdict, Some(reason))?;
+                match error {
+                    ApiError::Moderated => {
+                        self.note_moderation(&who, StateKind::Moderated).await?;
+                    }
+                    ApiError::SessionExpired => {
+                        self.note_moderation(&who, StateKind::Expired).await?;
+                    }
+                    _ => {}
+                }
                 return match error {
                     ApiError::SessionExpired => Ok(SessionHealth::Expired),
                     ApiError::Moderated => Ok(SessionHealth::Moderated),

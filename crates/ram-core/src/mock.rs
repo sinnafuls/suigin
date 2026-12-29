@@ -20,6 +20,7 @@ use crate::challenge::{Challenge, ChallengePass, ContinueResult, PowPuzzle, Tick
 use crate::error::{ApiError, LaunchError, NetworkFailure, VaultError, WatchError};
 use crate::instance::{ProcessKey, ProcessPriority, WindowRect};
 use crate::memory::{Marker, MemoryScanner, ScanResult};
+use crate::moderation::Moderation;
 use crate::privacy::RobloxOpen;
 use crate::quick_login::{DeviceInfo, LoginOffer, OfferStatus, PendingApproval, QuickLoginCode};
 use crate::roblox::{
@@ -49,6 +50,10 @@ pub struct MockApi {
     pub more_pages: Mutex<u32>,
     /// What `experience_ban` answers.
     pub banned: Mutex<Option<String>>,
+    /// What `moderation` answers.
+    pub notice: Mutex<Moderation>,
+    /// The users `is_banned` says are banned.
+    pub public_bans: Mutex<HashSet<u64>>,
     /// The next `experience_ban` is rate limited for this long.
     pub ban_limit: Mutex<Option<std::time::Duration>>,
     /// The next `experience_ban` meets a security check.
@@ -183,6 +188,12 @@ impl ChallengeApi for MockApi {
 
 #[async_trait]
 impl AuthApi for MockApi {
+    async fn moderation(&self, _who: &Credential) -> ApiResult<Moderation> {
+        // A restricted cookie is no user's, so it is not looked up.
+        self.call("moderation")?;
+        Ok(lock(&self.notice).clone())
+    }
+
     async fn validate(&self, cookie: &SecretString) -> ApiResult<NewLogin> {
         {
             let mut busy = lock(&self.validating);
@@ -311,6 +322,11 @@ impl QuickLoginApi for MockApi {
 
 #[async_trait]
 impl UsersApi for MockApi {
+    async fn is_banned(&self, user: UserId) -> ApiResult<Option<bool>> {
+        self.call("is_banned")?;
+        Ok(Some(lock(&self.public_bans).contains(&user.0)))
+    }
+
     async fn find_user(&self, name: &str) -> ApiResult<User> {
         self.call("find_user")?;
         lock(&self.users)

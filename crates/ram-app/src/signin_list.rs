@@ -150,13 +150,20 @@ impl App {
             }
         };
         let engine = Arc::clone(&self.engine);
+        let refused = cookie.clone();
         self.background.write(async move {
             let done = engine.identify(cookie).await;
-            update(move |app| app.identified_login(serial, at, done))
+            update(move |app| app.identified_login(serial, at, refused, done))
         });
     }
 
-    fn identified_login(&mut self, serial: u64, at: usize, done: Result<NewLogin, EngineError>) {
+    fn identified_login(
+        &mut self,
+        serial: u64,
+        at: usize,
+        cookie: SecretString,
+        done: Result<NewLogin, EngineError>,
+    ) {
         let Some(dialog) = self.cookie_entry(serial) else {
             return;
         };
@@ -178,6 +185,12 @@ impl App {
             }
             Err(error) => {
                 let why = error.explain();
+                let line = &dialog.lines[at];
+                let (label, name) = (line.label.clone(), line.username.clone());
+                let password = line.password.clone();
+                dialog
+                    .anyway
+                    .keep(&error, &label, Some(at), cookie, password, name.as_deref());
                 self.fail_line(serial, why);
             }
         }

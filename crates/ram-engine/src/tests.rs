@@ -7,6 +7,7 @@ use ram_core::traits::{AuthApi, CookieSink, Vault};
 
 use super::*;
 
+mod refused;
 mod reset;
 mod safety;
 

@@ -4,6 +4,7 @@ mod common;
 mod experience_ban;
 mod limits;
 mod methods;
+mod moderation;
 mod private_server_create;
 mod private_servers;
 mod proxies;

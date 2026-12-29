@@ -14,6 +14,7 @@ use crate::clipboard::SecretKind;
 use crate::paste::CookieLine;
 use crate::protect::Held;
 use crate::quick_login::{AddAccount, QuickLogin};
+use crate::refused::Anyway;
 use crate::signin_list::LoginWindow;
 use crate::view::batch::BatchDialog;
 use crate::view::{GameDialog, GroupDialog, PaletteState, ScheduleDialog, ToolDialog};
@@ -68,6 +69,8 @@ pub(crate) struct CookieEntry {
     pub other: Option<NewLogin>,
     pub busy: bool,
     pub error: Option<Explanation>,
+    /// Cookies Roblox refused.
+    pub anyway: Anyway,
 }
 
 pub(crate) enum ImportStep {

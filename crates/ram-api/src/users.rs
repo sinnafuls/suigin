@@ -8,7 +8,7 @@ use ram_core::error::ApiError;
 use ram_core::roblox::{Picture, Presence, PresenceKind, User};
 use ram_core::traits::UsersApi;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::auth::WireUser;
@@ -130,7 +130,9 @@ impl UsersApi for RobloxClient {
         if name.is_empty() {
             return Err(ApiError::InvalidInput("Enter a username."));
         }
-        let call = Call::new(at::USERNAMES).json(json!({ "usernames": [name] }));
+        // Banned users are listed too, so that a terminated account is found.
+        let body = json!({ "usernames": [name], "excludeBannedUsers": false });
+        let call = Call::new(at::USERNAMES).json(body);
         let found: Data<WireUser> = self.fetch(&mut Actor::anonymous(), call, "user").await?;
         found
             .data
@@ -138,6 +140,12 @@ impl UsersApi for RobloxClient {
             .next()
             .map(User::from)
             .ok_or(ApiError::NotFound)
+    }
+
+    async fn is_banned(&self, user: UserId) -> Result<Option<bool>, ApiError> {
+        let call = Call::new(at::USER).id("{userId}", user.0);
+        let found: Value = self.fetch(&mut Actor::anonymous(), call, "user").await?;
+        Ok(found.get("isBanned").and_then(Value::as_bool))
     }
 
     async fn presence(

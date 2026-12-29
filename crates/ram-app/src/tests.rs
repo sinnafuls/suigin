@@ -32,6 +32,7 @@ mod finished;
 mod history;
 mod power;
 mod privacy;
+mod refused;
 mod remote;
 mod safety;
 mod screens_games;

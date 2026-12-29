@@ -22,6 +22,7 @@ mod paste;
 mod pictures;
 mod protect;
 mod quick_login;
+mod refused;
 mod report;
 #[cfg(test)]
 mod screen_tests;

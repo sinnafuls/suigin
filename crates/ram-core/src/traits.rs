@@ -15,6 +15,7 @@ use crate::error::{ApiError, LaunchError, VaultError, WatchError};
 use crate::groups::Grouping;
 use crate::history::History;
 use crate::instance::{ConnectionState, ProcessKey, ProcessPriority, WindowRect};
+use crate::moderation::Moderation;
 use crate::privacy::{CleanOutcome, RobloxOpen};
 use crate::quick_login::{LoginOffer, OfferStatus, PendingApproval, QuickLoginCode};
 use crate::roblox::{
@@ -56,6 +57,9 @@ pub trait AuthApi: Send + Sync {
     async fn auth_ticket(&self, who: &Credential) -> ApiResult<SecretString>;
     /// Signs out every other session and returns the replacement cookie.
     async fn sign_out_others(&self, who: &Credential) -> ApiResult<SecretString>;
+    /// Why Roblox restricts the account. Fields it did not give, or gave in a
+    /// form not understood, are `None`.
+    async fn moderation(&self, who: &Credential) -> ApiResult<Moderation>;
 }
 
 /// The answer of [`AuthApi::validate_via`].
@@ -125,6 +129,8 @@ pub trait QuickLoginApi: Send + Sync {
 #[async_trait]
 pub trait UsersApi: Send + Sync {
     async fn find_user(&self, name: &str) -> ApiResult<User>;
+    /// The ban flag of the public profile, `None` when Roblox does not give it.
+    async fn is_banned(&self, user: UserId) -> ApiResult<Option<bool>>;
     /// Any number of users; the implementation batches.
     async fn presence(
         &self,

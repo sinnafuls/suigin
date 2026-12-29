@@ -17,6 +17,7 @@ pub(crate) enum Host {
     Apis,
     Auth,
     Users,
+    UserModeration,
     Www,
     Games,
     Presence,
@@ -35,6 +36,7 @@ impl Host {
             Self::Apis => "https://apis.roblox.com",
             Self::Auth => "https://auth.roblox.com",
             Self::Users => "https://users.roblox.com",
+            Self::UserModeration => "https://usermoderation.roblox.com",
             Self::Www => "https://www.roblox.com",
             Self::Games => "https://games.roblox.com",
             Self::Presence => "https://presence.roblox.com",
@@ -139,6 +141,12 @@ routes! {
     // ---- Users, presence, thumbnails
     /// confirmed
     USERNAMES = POST Users "/v1/usernames/users";
+    /// confirmed (profile); only `isBanned` is read
+    USER = GET Users "/v1/users/{userId}";
+    /// assumed
+    NOT_APPROVED_V2 = GET UserModeration "/v2/not-approved";
+    /// assumed
+    NOT_APPROVED_V1 = GET UserModeration "/v1/not-approved";
     /// confirmed
     USERS_BY_ID = POST Users "/v1/users";
     /// confirmed

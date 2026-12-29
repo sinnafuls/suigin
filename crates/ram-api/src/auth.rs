@@ -4,11 +4,14 @@ use async_trait::async_trait;
 use ram_core::account::{Credential, UserId};
 use ram_core::challenge::{ChallengePass, TicketReply};
 use ram_core::error::{ApiError, NetworkFailure};
+use ram_core::moderation::{Moderation, clean_text};
 use ram_core::roblox::{NewLogin, User};
 use ram_core::secret::SecretString;
 use ram_core::traits::{AuthApi, ViaProxies};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 
 use crate::endpoints as at;
 use crate::http::{Actor, Call, RobloxClient, challenged};
@@ -111,8 +114,51 @@ impl RobloxClient {
     }
 }
 
+/// The restriction in a reply of either version. The field names are assumed,
+/// so a reply without them says nothing rather than something wrong.
+fn read_moderation(body: &Value) -> Moderation {
+    let text = |name| body.get(name).and_then(Value::as_str).and_then(clean_text);
+    let words: Vec<String> = [text("punishmentTypeDescription"), text("messageToUser")]
+        .into_iter()
+        .flatten()
+        .collect();
+    Moderation {
+        reason: clean_text(&words.join(": ")),
+        until: text("endDate").and_then(|at| OffsetDateTime::parse(&at, &Rfc3339).ok()),
+        banned: None,
+    }
+}
+
 #[async_trait]
 impl AuthApi for RobloxClient {
+    async fn moderation(&self, who: &Credential) -> Result<Moderation, ApiError> {
+        let mut actor = Actor::of(who);
+        let mut answered = false;
+        let mut failed = ApiError::NotFound;
+        for route in [at::NOT_APPROVED_V2, at::NOT_APPROVED_V1] {
+            let call = Call::new(route).referer(at::WEB_REFERER);
+            match self.fetch::<Value>(&mut actor, call, "restriction").await {
+                Ok(body) => {
+                    let said = read_moderation(&body);
+                    if said != Moderation::default() {
+                        return Ok(said);
+                    }
+                    answered = true;
+                }
+                // The other version would be refused the same way.
+                Err(error @ (ApiError::RateLimited { .. } | ApiError::SessionExpired)) => {
+                    return Err(error);
+                }
+                Err(error) => failed = error,
+            }
+        }
+        if answered {
+            Ok(Moderation::default())
+        } else {
+            Err(failed)
+        }
+    }
+
     async fn validate(&self, cookie: &SecretString) -> Result<NewLogin, ApiError> {
         // No account is known here, so a rotated cookie goes back to the caller
         // instead of the sink.

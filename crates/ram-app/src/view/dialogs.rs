@@ -14,6 +14,7 @@ use crate::dialog::{CookieEntry, Dialog, Import, ImportStep, Restore, Risk};
 use crate::icons::{self, Icon};
 use crate::paste::Outcome;
 use crate::quick_login::{APPROVE_AFTER, AddAccount, AddStep, QuickLogin, Step, identified};
+use crate::refused;
 use crate::theme::{self, Type};
 use crate::widgets::{self, Button, RiskAnswer, Status, Tone, Width};
 
@@ -106,6 +107,14 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) -> Option<Rect> {
             add_pane(ui, Method::QuickLogin, &mut act, |ui, act| {
                 add_account(ui, d, &name, hide, act);
             });
+        }
+        Dialog::Cookie(d) if d.anyway.open => {
+            widgets::dialog_title(ui, "Add a refused account");
+            act = refused::panel(ui, &mut d.anyway, d.serial, hide).map(Act::Run);
+        }
+        Dialog::Browser(d) if d.anyway.open => {
+            widgets::dialog_title(ui, "Add a refused account");
+            act = refused::panel(ui, &mut d.anyway, d.serial, hide).map(Act::Run);
         }
         Dialog::Cookie(d) => match d.account.map(|id| app.name_of(id)) {
             Some(name) => {
@@ -850,7 +859,7 @@ fn add_account(ui: &mut Ui, d: &mut AddAccount, added: &str, hide: bool, act: &m
     }
 }
 
-fn browser_sign_in(ui: &mut Ui, d: &BrowserSignIn, act: &mut Option<Act>) {
+fn browser_sign_in(ui: &mut Ui, d: &mut BrowserSignIn, act: &mut Option<Act>) {
     widgets::text(
         ui,
         "A window opens on Roblox\u{2019}s own sign-in page. Suigin keeps the sign-in, not \
@@ -862,6 +871,7 @@ fn browser_sign_in(ui: &mut Ui, d: &BrowserSignIn, act: &mut Option<Act>) {
         SignInStep::Adding => widgets::working(ui, "Signing in and saving\u{2026}"),
     }
     error(ui, &d.error);
+    refused::offer(ui, &mut d.anyway);
     let idle = d.step == SignInStep::Ready;
     let open = Button::new("Open the sign-in window").primary().busy(!idle);
     choices(
@@ -912,7 +922,7 @@ fn secret(ui: &mut Ui, name: &str, id: AccountId, kind: SecretKind, act: &mut Op
 }
 
 /// How each pasted line was read, and then how it went.
-fn cookie_lines(ui: &mut Ui, d: &CookieEntry, hide: bool, act: &mut Option<Act>) {
+fn cookie_lines(ui: &mut Ui, d: &mut CookieEntry, hide: bool, act: &mut Option<Act>) {
     let logins = d.lines.iter().any(|line| line.username.is_some());
     if !d.started {
         widgets::text(
@@ -992,6 +1002,9 @@ fn cookie_lines(ui: &mut Ui, d: &CookieEntry, hide: bool, act: &mut Option<Act>)
             });
     });
     error(ui, &d.error);
+    if !d.busy {
+        refused::offer(ui, &mut d.anyway);
+    }
     if let Some(window) = &d.window {
         widgets::text(
             ui,
@@ -1069,6 +1082,7 @@ fn cookie(ui: &mut Ui, d: &mut CookieEntry, hide: bool, act: &mut Option<Act>) {
         }
     });
     error(ui, &d.error);
+    refused::offer(ui, &mut d.anyway);
     let ready = !d.busy && !d.cookie.0.trim().is_empty();
     let sign_in = Button::new("Sign in")
         .primary()

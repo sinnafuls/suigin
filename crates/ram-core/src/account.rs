@@ -13,6 +13,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::instance::{ProcessPriority, RelaunchPolicy, RestartOverride, WindowRect};
+use crate::moderation::Moderation;
 use crate::secret::SecretString;
 use crate::system::{ClientOverride, WatchOverride};
 
@@ -144,6 +145,8 @@ pub struct Account {
     pub protected: bool,
     pub state: AccountState,
     pub last_check: Option<SessionCheck>,
+    /// What Roblox said while refusing the sign-in.
+    pub moderation: Option<Moderation>,
     pub relaunch: RelaunchPolicy,
     /// Use the group's rejoin rules instead of `relaunch`.
     pub follow_group_relaunch: bool,
@@ -181,6 +184,7 @@ impl Default for Account {
             protected: false,
             state: AccountState::default(),
             last_check: None,
+            moderation: None,
             relaunch: RelaunchPolicy::default(),
             follow_group_relaunch: true,
             restart: RestartOverride::Global,

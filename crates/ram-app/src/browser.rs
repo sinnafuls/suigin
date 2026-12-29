@@ -16,6 +16,7 @@ use crate::background::update;
 use crate::clipboard::Held;
 use crate::dialog::Dialog;
 use crate::pictures::Pictures;
+use crate::refused::Anyway;
 
 /// Where a browser window starts.
 pub(crate) const HOME: &str = "https://www.roblox.com/home";
@@ -67,6 +68,7 @@ pub(crate) struct BrowserSignIn {
     pub serial: u64,
     pub step: SignInStep,
     pub error: Option<Explanation>,
+    pub anyway: Anyway,
     task: Option<JoinHandle<()>>,
 }
 
@@ -212,6 +214,7 @@ impl App {
             serial,
             step: SignInStep::Ready,
             error: None,
+            anyway: Anyway::default(),
             task: None,
         }));
     }
@@ -239,6 +242,7 @@ impl App {
         };
         dialog.step = SignInStep::Waiting;
         dialog.error = None;
+        dialog.anyway = Anyway::default();
         let serial = dialog.serial;
         dialog.task = Some(runtime.spawn(async move {
             let ended = host.sign_in().await;
@@ -274,6 +278,7 @@ impl App {
         cookie: SecretString,
     ) {
         let engine = Arc::clone(&self.engine);
+        let refused = account.is_none().then(|| cookie.clone());
         self.background.write(async move {
             let done = match account {
                 Some(id) => engine.sign_in_again(id, cookie).await.map(|()| id),
@@ -286,6 +291,10 @@ impl App {
                         if let Some(dialog) = app.browser_dialog(serial) {
                             dialog.step = SignInStep::Ready;
                             dialog.error = Some(error.explain());
+                            if let Some(cookie) = refused {
+                                let label = "The browser sign-in";
+                                dialog.anyway.keep(&error, label, None, cookie, None, None);
+                            }
                         } else {
                             app.report(&error);
                         }

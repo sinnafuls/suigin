@@ -289,6 +289,9 @@ impl App {
         }
         dialog.error = None;
         let serial = dialog.serial;
+        if dialog.lines.is_empty() {
+            dialog.anyway = Default::default();
+        }
         if !dialog.lines.is_empty() {
             dialog.busy = true;
             dialog.started = true;
@@ -352,6 +355,9 @@ impl App {
         password: Option<SecretString>,
     ) {
         let engine = Arc::clone(&self.engine);
+        let refused = account
+            .is_none()
+            .then(|| (cookie.clone(), password.clone()));
         self.background.write(async move {
             let done = match account {
                 Some(id) => {
@@ -367,6 +373,12 @@ impl App {
                         if let Some(dialog) = app.cookie_entry(serial) {
                             dialog.busy = false;
                             dialog.error = Some(error.explain());
+                            if let Some((cookie, password)) = refused {
+                                let label = "The pasted cookie";
+                                dialog
+                                    .anyway
+                                    .keep(&error, label, None, cookie, password, None);
+                            }
                         } else {
                             app.report(&error);
                         }
@@ -413,9 +425,19 @@ impl App {
         let password = dialog.lines[at].password.clone();
         let known: Vec<_> = self.accounts.iter().map(|a| a.id).collect();
         let engine = Arc::clone(&self.engine);
+        let refused = (cookie.clone(), password.clone());
         self.background.write(async move {
             let done = engine.add_pasted(cookie, password).await;
             update(move |app| {
+                if let Err(error) = &done
+                    && let Some(dialog) = app.cookie_entry(serial)
+                {
+                    let label = dialog.lines[at].label.clone();
+                    let (cookie, password) = refused;
+                    dialog
+                        .anyway
+                        .keep(error, &label, Some(at), cookie, password, None);
+                }
                 let limited = matches!(done, Err(EngineError::Api(ApiError::RateLimited { .. })));
                 let outcome = match done {
                     Ok(id) => {
