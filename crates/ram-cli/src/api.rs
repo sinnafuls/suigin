@@ -70,7 +70,22 @@ impl Api {
         Ok(Self { port, token })
     }
 
-    async fn call(
+    /// Whether `text` repeats the token.
+    pub(crate) fn holds_token(&self, text: &str) -> bool {
+        text.contains(self.token.expose().as_str())
+    }
+
+    /// POST with a body, GET without.
+    pub(crate) async fn call(&self, path: &str, body: Option<Value>) -> Result<Value, Failure> {
+        let method = if body.is_some() {
+            Method::POST
+        } else {
+            Method::GET
+        };
+        self.request(method, path, body).await
+    }
+
+    async fn request(
         &self,
         method: Method,
         path: &str,
@@ -132,7 +147,7 @@ impl Api {
     }
 
     async fn list<T: DeserializeOwned>(&self, path: &str, key: &str) -> Result<Vec<T>, Failure> {
-        let mut value = self.call(Method::GET, path, None).await?;
+        let mut value = self.call(path, None).await?;
         serde_json::from_value(value[key].take()).map_err(|_| bad_reply())
     }
 
@@ -141,7 +156,7 @@ impl Api {
     }
 
     pub async fn status(&self) -> Result<StatusCounts, Failure> {
-        let value = self.call(Method::GET, "/v1/status", None).await?;
+        let value = self.call("/v1/status", None).await?;
         serde_json::from_value(value).map_err(|_| bad_reply())
     }
 
@@ -152,7 +167,7 @@ impl Api {
     pub async fn set_done(&self, account: AccountId, done: bool) -> Result<(), Failure> {
         let path = format!("/v1/accounts/{account}/done");
         let body = json!({ "done": done });
-        self.call(Method::POST, &path, Some(body)).await?;
+        self.call(&path, Some(body)).await?;
         Ok(())
     }
 
@@ -182,7 +197,7 @@ impl Api {
                 ("/v1/launch", body)
             }
         };
-        let reply = self.call(Method::POST, path, Some(body)).await?;
+        let reply = self.call(path, Some(body)).await?;
         let report = Launches {
             group: None,
             queued: None,
@@ -204,9 +219,7 @@ impl Api {
         output: &mut Output<'_>,
     ) -> Result<(), Failure> {
         let body = json!({ "group": group.name });
-        let reply = self
-            .call(Method::POST, "/v1/groups/launch", Some(body))
-            .await?;
+        let reply = self.call("/v1/groups/launch", Some(body)).await?;
         let count = reply["queued"].as_u64().ok_or_else(bad_reply)?;
         let all = count == group.accounts.len() as u64;
         let members = group.accounts.iter().filter(|_| all);

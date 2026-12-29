@@ -3544,6 +3544,7 @@ dependencies = [
  "ram-core",
  "ram-engine",
  "ram-launch",
+ "ram-mcp",
  "ram-server",
  "ram-vault",
  "ram-watch",
@@ -3626,6 +3627,14 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
  "winreg",
+]
+
+[[package]]
+name = "ram-mcp"
+version = "1.1.0"
+dependencies = [
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

@@ -6,6 +6,7 @@
 mod api;
 mod direct;
 mod failure;
+mod mcp;
 mod names;
 #[cfg(test)]
 mod tests;
@@ -62,6 +63,13 @@ enum Command {
     /// Groups of accounts.
     #[command(subcommand)]
     Group(GroupCommand),
+    /// Serve an AI assistant over MCP, on standard input and output.
+    ///
+    /// Started by the assistant's program, not by hand. It works through the
+    /// open app's local API, with the token in SUIGIN_API_TOKEN. Allow only
+    /// "List accounts" (read-only) unless the assistant should start and
+    /// close games.
+    Mcp,
 }
 
 #[derive(Args)]
@@ -272,6 +280,10 @@ impl Backend {
 }
 
 async fn execute(cli: Cli, host: &mut Host, output: &mut Output<'_>) -> Result<(), Failure> {
+    // Never opens the account file: the app's permissions have to apply.
+    if let Command::Mcp = cli.command {
+        return mcp::stdio(host).await;
+    }
     let clients = matches!(
         cli.command,
         Command::Launch(_) | Command::Group(GroupCommand::Launch { .. })
@@ -307,6 +319,8 @@ async fn execute(cli: Cli, host: &mut Host, output: &mut Output<'_>) -> Result<(
             Ok(())
         }
         Command::Launch(launch) => start_one(&backend, launch, host, output).await,
+        // Answered above.
+        Command::Mcp => Ok(()),
         Command::Done { account } => mark(&backend, account, true, output).await,
         Command::Undone { account } => mark(&backend, account, false, output).await,
         Command::Group(GroupCommand::Launch { name }) => {

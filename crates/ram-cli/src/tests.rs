@@ -614,6 +614,7 @@ async fn an_account_in_two_groups_is_launched_from_either() {
 
 mod done;
 mod lag;
+mod mcp;
 
 #[tokio::test(start_paused = true)]
 async fn the_status_counts_and_names_nobody() {

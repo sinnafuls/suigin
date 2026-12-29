@@ -20,6 +20,7 @@ ram-browser = { path = "crates/ram-browser" }
 ram-captcha = { path = "crates/ram-captcha" }
 ram-companion = { path = "crates/ram-companion" }
 ram-engine = { path = "crates/ram-engine" }
+ram-mcp = { path = "crates/ram-mcp" }
 
 async-trait = "0.1.95"
 serde = { version = "1.0.230", features = ["derive"] }

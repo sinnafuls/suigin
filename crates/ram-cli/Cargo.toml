@@ -19,12 +19,13 @@ ram-api.workspace = true
 ram-core.workspace = true
 ram-engine.workspace = true
 ram-launch.workspace = true
+ram-mcp.workspace = true
 ram-server.workspace = true
 ram-vault.workspace = true
 ram-watch.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["signal"] }
+tokio = { workspace = true, features = ["io-std", "signal"] }
 uuid.workspace = true
 
 clap = { version = "4.6", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }
