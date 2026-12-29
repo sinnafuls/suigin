@@ -37,7 +37,7 @@ fn game(place: u64, name: &str) -> Game {
 }
 
 /// The usual rig with an engine that can start (fake) clients.
-fn rig() -> (Rig, Arc<MockLauncher>) {
+pub(super) fn rig() -> (Rig, Arc<MockLauncher>) {
     let mut rig = Rig::new();
     let launcher = Arc::new(MockLauncher::default());
     let engine = {

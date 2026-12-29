@@ -16,6 +16,7 @@ mod draft;
 )]
 mod editor;
 mod icons;
+mod join;
 mod launch;
 mod launch_link;
 mod paste;

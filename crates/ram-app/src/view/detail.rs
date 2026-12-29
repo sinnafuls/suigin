@@ -86,6 +86,7 @@ impl App {
             self.zone = Zone::LaunchBar;
             self.access.focus_target = true;
         }
+        crate::join::menu(self, ui, &ids);
         let waiting: Vec<AccountId> = ids
             .iter()
             .copied()
