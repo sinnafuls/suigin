@@ -398,6 +398,11 @@ fn sections(settings: &mut Settings) -> Vec<Section<'_>> {
             &mut general.show_groups,
         ),
         flag(
+            "double_click_launch",
+            "Instead of editing the alias",
+            &mut general.double_click_launch,
+        ),
+        flag(
             "hide_usernames",
             "For streams and screenshots",
             &mut general.hide_usernames,

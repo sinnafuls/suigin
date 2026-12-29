@@ -207,6 +207,12 @@ fn general(app: &mut App, ui: &mut Ui) {
         flag(ui, "Show groups", "", &mut general.show_groups);
         flag(
             ui,
+            "Double-click launches",
+            "Instead of editing the alias.",
+            &mut general.double_click_launch,
+        );
+        flag(
+            ui,
             "Hide usernames, display names and user IDs",
             "For streams and screenshots.",
             &mut general.hide_usernames,

@@ -653,6 +653,7 @@ fn positions_are_put_in_words() {
 mod batch;
 mod client_menu;
 mod config;
+mod double_click;
 mod groups;
 mod lag;
 mod members;

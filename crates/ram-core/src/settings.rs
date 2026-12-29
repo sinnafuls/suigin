@@ -316,6 +316,8 @@ pub struct General {
     /// Accounts marked as done are removed once their clients are closed and
     /// a backup is made. Asked about each time it is turned on.
     pub remove_finished: bool,
+    /// A double click on an account launches it instead of editing its alias.
+    pub double_click_launch: bool,
 }
 
 impl Default for General {
@@ -338,6 +340,7 @@ impl Default for General {
             stale_days: Some(30),
             developer_mode: false,
             remove_finished: false,
+            double_click_launch: false,
         }
     }
 }

@@ -748,7 +748,12 @@ fn interact(
             .click(id, modifiers.command, modifiers.shift, &visible);
     }
     if response.double_clicked() {
-        app.edit_alias();
+        if !app.settings.general.double_click_launch {
+            app.edit_alias();
+        } else if ui.input(|i| i.modifiers.is_none()) {
+            // With Ctrl or Shift the clicks were choosing, not launching.
+            app.launch_selected();
+        }
     }
     if response.secondary_clicked() {
         app.row_menu = false;
