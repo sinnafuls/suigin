@@ -886,6 +886,11 @@ impl Group {
                 },
             ),
             flag(
+                "arrange_after_launch",
+                "Tile its windows once it is launched",
+                &mut config.arrange_after_launch,
+            ),
+            flag(
                 "fit_to_screen",
                 "Size its windows so that all fit",
                 &mut self.fitted,

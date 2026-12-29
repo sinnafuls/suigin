@@ -46,11 +46,11 @@ async fn fitted(rejoin: bool) -> (Rig, ProcessKey, ProcessKey) {
 }
 
 impl Rig {
-    fn put(&self, process: ProcessKey, rect: WindowRect) {
+    pub(super) fn put(&self, process: ProcessKey, rect: WindowRect) {
         self.processes.windows.lock().unwrap().insert(process, rect);
     }
 
-    fn at(&self, process: ProcessKey) -> WindowRect {
+    pub(super) fn at(&self, process: ProcessKey) -> WindowRect {
         self.processes.windows.lock().unwrap()[&process]
     }
 }

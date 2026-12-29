@@ -250,7 +250,7 @@ impl App {
     }
 
     /// A window or process call, which changes nothing saved.
-    fn client_call<F>(&self, call: impl FnOnce(Arc<Engine>) -> F + Send + 'static)
+    pub(crate) fn client_call<F>(&self, call: impl FnOnce(Arc<Engine>) -> F + Send + 'static)
     where
         F: Future<Output = Result<(), EngineError>> + Send + 'static,
     {

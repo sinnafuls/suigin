@@ -124,6 +124,8 @@ pub struct GroupConfig {
     pub windows: BTreeMap<AccountId, WindowRect>,
     /// While set, it wins over `windows` and every other size or position.
     pub fit: Option<FitScreen>,
+    /// Arranges the group's windows once after it is launched. `fit` wins.
+    pub arrange_after_launch: bool,
     /// Launches the group. For example `Ctrl+Alt+1`.
     pub hotkey: Option<String>,
     pub rotation: GroupRotation,

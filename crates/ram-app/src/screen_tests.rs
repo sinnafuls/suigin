@@ -543,7 +543,7 @@ fn saved_and_grid_positions_appear_in_the_preview() {
     rig.app().groups.layout = Layout::Grid;
     rig.turn();
     assert!(rig.shows("Window of zz_one"));
-    assert!(rig.shows("moves the windows of all running clients"));
+    assert!(rig.shows("only the windows of clients launched from this group"));
     rig.click("Save to this group");
     rig.settle();
     let windows = rig.saved_group("Tiles").windows;

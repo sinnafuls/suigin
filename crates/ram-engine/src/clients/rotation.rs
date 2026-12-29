@@ -127,7 +127,10 @@ impl Engine {
         if jobs.is_empty() {
             return Ok(0);
         }
-        self.launch_goals(jobs)
+        let accounts = jobs.iter().map(|(id, _)| *id).collect();
+        let queued = self.launch_goals(jobs)?;
+        self.arrange_later(clients, group, accounts);
+        Ok(queued)
     }
 
     /// Called for each done mark that changes, while the data is being changed.

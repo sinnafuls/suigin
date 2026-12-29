@@ -26,6 +26,7 @@ use time::OffsetDateTime;
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
+mod arrange;
 mod ban;
 mod finished;
 mod fit;
@@ -72,6 +73,7 @@ pub(crate) struct Clients {
     finished: Mutex<finished::State>,
     /// Where each window was fitted to the screen.
     fitted: Mutex<fit::Fitted>,
+    arranging: Mutex<arrange::Pending>,
     rotation: Mutex<rotation::State>,
     said_no_server: AtomicBool,
     bans: Mutex<ban::State>,
@@ -152,6 +154,7 @@ impl Clients {
             system: Arc::default(),
             finished: Mutex::default(),
             fitted: Mutex::default(),
+            arranging: Mutex::default(),
             rotation: Mutex::default(),
             said_no_server: AtomicBool::new(false),
             bans: Mutex::default(),
@@ -787,7 +790,14 @@ impl Engine {
     /// Tiles the windows of all running clients, in the order and with the gaps
     /// the settings give.
     pub async fn arrange_windows(&self, spread: Spread) -> Result<(), EngineError> {
-        let mut running = self.instances()?;
+        self.tile(spread, self.instances()?).await
+    }
+
+    async fn tile(
+        &self,
+        spread: Spread,
+        mut running: Vec<InstanceSnapshot>,
+    ) -> Result<(), EngineError> {
         let grid = system::grid_of(&mut running, &self.settings()?, &self.accounts()?);
         self.with_window(move |windows| {
             let keys = running.iter().map(|s| s.process);
@@ -992,6 +1002,7 @@ impl Engine {
         self.run_schedules(clients, awake).await;
         self.rotate(clients).await;
         self.fit_windows(clients, &plan.settled).await?;
+        self.arrange_launched(clients, &plan.settled).await?;
         // After the switches: a finished account's turn passes on first.
         self.remove_done(clients).await;
         Ok(())

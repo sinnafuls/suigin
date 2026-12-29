@@ -6,7 +6,7 @@ use eframe::egui::{
     Align2, Rect, Sense, Stroke, StrokeKind, Ui, WidgetInfo, accesskit::Role, vec2,
 };
 use ram_core::AccountId;
-use ram_core::groups::FitScreen;
+use ram_core::groups::{FitScreen, GroupConfig};
 use ram_core::instance::WindowRect;
 use ram_engine::Spread;
 use ram_watch::layout;
@@ -80,6 +80,20 @@ fn on_monitor(
 }
 
 impl App {
+    fn arrange_group(&self, group: String, spread: Spread) {
+        self.client_call(move |engine| async move {
+            engine.arrange_group_windows(&group, spread).await
+        });
+    }
+
+    /// Whether a client launched from the group is open.
+    fn plays_for(&self, group: &str) -> bool {
+        self.instances.keys().any(|&id| {
+            let account = self.account(id);
+            account.is_some_and(|a| a.playing_in.as_deref() == Some(group) && a.is_in(group))
+        })
+    }
+
     /// Takes the window positions of the group's accounts that are running.
     fn use_current_positions(&mut self, group: String) {
         self.commit_group();
@@ -112,7 +126,7 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, group: &str) {
     let mut config = app.groups.data.config_or_default(group);
     let mut act = None;
     let monitors = app.monitors.clone();
-    fit_options(ui, &mut config.fit, monitors.len());
+    fit_options(ui, &mut config, monitors.len());
     app.save_group(config.clone());
     ui.add_space(10.0);
     if let Some(how) = config.fit {
@@ -181,7 +195,7 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, group: &str) {
             }
             let now = Button::new("Arrange now")
                 .icon(Icon::Grid)
-                .enabled(app.running.len() > 0);
+                .enabled(app.plays_for(group));
             if ui.add(now).clicked() {
                 act = Some(LayoutAct::Arrange(spread));
             }
@@ -196,9 +210,7 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, group: &str) {
     widgets::hint(
         ui,
         match spread {
-            Some(_) => {
-                "Arrange now moves the windows of all running clients, not only this group's."
-            }
+            Some(_) => "Arrange now moves only the windows of clients launched from this group.",
             None => "Each window opens where it is shown here when the group is launched.",
         },
     );
@@ -208,7 +220,7 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, group: &str) {
         preview(app, ui, group, &members, &monitors, &tiles);
     }
     match act {
-        Some(LayoutAct::Arrange(spread)) => app.arrange(spread),
+        Some(LayoutAct::Arrange(spread)) => app.arrange_group(group.to_owned(), spread),
         Some(LayoutAct::UseCurrent) => app.use_current_positions(group.to_owned()),
         Some(LayoutAct::Save(places)) => {
             app.commit_group();
@@ -222,7 +234,8 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, group: &str) {
 }
 
 /// The switch, and what it asks while it is on.
-fn fit_options(ui: &mut Ui, fit: &mut Option<FitScreen>, monitors: usize) {
+fn fit_options(ui: &mut Ui, config: &mut GroupConfig, monitors: usize) {
+    let (fit, arrange) = (&mut config.fit, &mut config.arrange_after_launch);
     section(ui, "Windows", |ui| {
         let title = "Fit to screen";
         let about = "Square windows, left to right and then down. Ignores the window size and \
@@ -234,6 +247,12 @@ fn fit_options(ui: &mut Ui, fit: &mut Option<FitScreen>, monitors: usize) {
             }
         });
         let Some(fit) = fit else {
+            let title = "Arrange after launch";
+            let about = "Once the launched clients have windows, tiles this group's over all \
+                         monitors. Replaces saved positions.";
+            setting_row(ui, title, about, |ui, _| {
+                switch(ui, arrange, title);
+            });
             return;
         };
         setting_row(ui, "Windows per row", "", |ui, _| {
