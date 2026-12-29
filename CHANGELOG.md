@@ -28,6 +28,20 @@ extra groups of accounts.
   "Settings: …".
 - `suigin mcp` lets an AI assistant that speaks MCP see your accounts and clients and, if you allow it, start and close
   games. It works through the local API, so its permissions and audit log apply.
+- **Protect** an account: nothing unattended closes, restarts, starts, renews or removes it, Ctrl+A and **Close all** leave
+  it out, and an action on a selection that includes it asks first.
+- **Activity history** under Running: launches, disconnects, watcher closes, rejoins, rotation and sign-in checks with
+  their reasons, searchable. On by default, on this PC only, at most 500 entries and 14 days. It holds no names or server
+  links, and can be cleared or turned off.
+- **Edit selected** changes the group, FPS cap, priority, processors, sound and watcher rules of several accounts at once.
+- **Export** chosen accounts to a password-encrypted file and import them elsewhere, after a preview. Sign-ins and
+  passwords are left out unless ticked; accounts already listed are not changed.
+- A refused cookie shows why, as far as Roblox says, and can be added anyway. Such an account is not launched.
+- **Join an account's server** from the account menu, when presence shows it.
+- Show, minimise and close an account's client from its menu.
+- **Check all sign-ins** in Settings, General and in Ctrl+K.
+- Optional, off by default: double-click to launch, keep the PC awake while there is work, and notifications for failed
+  launches, watcher closes, rejoins that give up, rotation, goals, finished groups and security checks.
 - A group can arrange its windows once after it is launched. Off by default; **Fit to screen** wins.
 - Start a `RobloxPlayerBeta.exe` of your choice, in Settings, Launching. Off until you accept a notice.
 - The launch bar can save the typed game and server as a named favourite. Private server links are masked in the

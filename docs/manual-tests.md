@@ -696,6 +696,50 @@ UNVERIFIED with a real MCP client. Set one up as in [cli.md](cli.md).
 UNVERIFIED LIVE. Set a group to **Best fit** on a busy game and launch three accounts. Pass: all join one server. Repeat
 with a region, with region lookup on.
 
+### 100. Protected account
+
+1. Protect an account in a group with rejoin on, launch the group and end that client. Pass: it is not rejoined; another one is.
+2. Press Ctrl+A. Pass: it is not selected. Press **Close all**. Pass: its client stays open.
+
+### 101. Activity history
+
+1. Launch, leave a game, end a client in Task Manager and run a sign-in check. Pass: each shows under Running, Activity,
+   with the right reason and time.
+2. Restart Suigin. Pass: the entries are still there. Clear them. Pass: they stay gone after another restart.
+
+### 102. Editing several accounts
+
+Select three accounts and set a processor limit and mute. Pass: only those two change, and running clients follow.
+
+### 103. Export and import
+
+1. Export two accounts with sign-ins. Import the file under another Windows user or on another PC. Pass: both work there.
+2. Type a wrong password. Pass: it is refused and nothing is added.
+
+### 104. A refused sign-in
+
+UNVERIFIED LIVE. Paste the cookie of a restricted test account. Note whether a reason and end date appear and match the
+website. Add it anyway. Pass: it is listed as restricted and is not launched.
+
+### 105. Joining an account's server
+
+UNVERIFIED LIVE. With presence on and one account in a public server, launch a second from **Join … server**. Pass: both
+are in the same server.
+
+### 106. Client actions and double-click
+
+1. Show, minimise and close a client from its account's menu. Pass: only that client is affected.
+2. Turn on **Double-click launches**. Pass: a double click launches, and F2 still edits the alias.
+
+### 107. Keep the PC awake
+
+Set Windows to sleep after one minute, turn the setting on and leave a client open for three. Pass: the PC stays awake, and
+`powercfg /requests` (as administrator) names Suigin. Close the client. Pass: the request is gone and the PC sleeps.
+
+### 108. New notifications
+
+Turn on **A launch fails** and launch an account without a sign-in. Pass: one notification, without a link or cookie.
+
 ### 60. WebShare residential session checks
 
 In Settings, Proxies, choose **WebShare residential**, enter your API key and accept the notice. Run **Check** on

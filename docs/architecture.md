@@ -296,6 +296,20 @@ Constructors the engine and front ends rely on. Errors are the `ram-core` types.
   until the user presses a button. This is on purpose: it must not become a way
   to test lists of credentials.
 
+## Protected accounts, history and exports
+
+- A protected account is left out where something acts by itself: rejoin, restart, watcher rules, message search, timed
+  switches, rotation, renewal, automatic removal, and the remote's removals and "close all". The user can still do all of
+  it by hand; the window asks first when a selection includes one.
+- The history (`ram_core::history`) lives in the vault: typed entries without text from Roblox, logs or errors, 500 at
+  most and 14 days. Entries wait in memory for the next save, five minutes at most, so a crash can lose the last ones.
+  Restoring a backup keeps the current history.
+- Optional notifications are made from the same typed values. The same one about an account is held for ten minutes.
+- An account export (`ram-vault/src/export.rs`) is its own format with the vault's primitives: Argon2id and
+  XChaCha20-Poly1305, the header authenticated. Imported accounts arrive without automation, and not in a group that
+  rotates or switches by itself.
+- Staying awake is a request to Windows held by one thread (`ram-watch/src/power.rs`). It ends with the app.
+
 ## Data
 
 `%LOCALAPPDATA%\suigin\` holds `vault.ram`, `backups\`, `logs\` and

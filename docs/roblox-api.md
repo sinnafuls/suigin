@@ -94,6 +94,15 @@ timestamp}`, no cookie, `User-Agent: suigin/<version>`, 10 s, one retry after a 
 and reply formats are in `ram-captcha/src/omocaptcha.rs` and are not called. YesCaptcha's documentation could not be
 read, so nothing was written for it.
 
+### Why a sign-in is refused
+
+| Endpoint | Auth | Used | Status |
+|---|---|---|---|
+| `GET usermoderation.roblox.com/v2/not-approved`, then `/v1/not-approved` | cookie | `punishmentTypeDescription`, `messageToUser`, `endDate` | assumed, field names too |
+| `GET users.roblox.com/v1/users/{userId}` | none | `isBanned` | confirmed |
+
+Missing fields are left unsaid. The cookie is not sent here while session checks go through proxies.
+
 ## 3. Account actions
 All need the cookie and CSRF for writes.
 

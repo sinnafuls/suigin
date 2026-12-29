@@ -81,6 +81,10 @@ async fn import_adds_only_new_accounts_and_no_automation() {
     let second = rig.add("FAKE-COOKIE-2").await;
     let engine = &rig.engine;
     engine
+        .edit_account(second, |account| account.protected = true)
+        .await
+        .unwrap();
+    engine
         .export_accounts(file(), &[id, second], password(), ALL)
         .await
         .unwrap();
@@ -103,6 +107,7 @@ async fn import_adds_only_new_accounts_and_no_automation() {
     assert!(accounts[0].relaunch.enabled);
     let added = &accounts[1];
     assert!(added.skip_auto_refresh && !added.follow_group_relaunch);
+    assert!(added.protected);
     assert_eq!(added.state.kind, StateKind::Ok);
     assert_eq!(rig.saved_cookie(added.id).as_deref(), Some("FAKE-COOKIE-2"));
 }

@@ -352,6 +352,9 @@ the check there is assumed. No WebView2 debug port is opened.
 6. wry cookie API version; login captcha rate in our helper.
 7. Window class and title; deeplink format; Store build behaviour.
 
+**Staying awake:** Windows documents `SetThreadExecutionState` as lasting until the calling thread ends or clears it. It
+does not stop sleep the user starts, closing the lid, or a low battery.
+
 ## 8. Script hosts
 
 None of this is confirmed on a current host. The folder names and programs are what the original tool looked for.

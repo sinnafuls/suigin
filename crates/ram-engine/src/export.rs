@@ -72,6 +72,7 @@ fn portable(from: &Account) -> Account {
             said.reason = said.reason.as_deref().and_then(clean_text);
             said
         }),
+        protected: from.protected,
         follow_group_relaunch: false,
         // Renewing would sign the other PC out.
         skip_auto_refresh: true,
