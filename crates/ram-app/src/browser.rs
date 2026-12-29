@@ -87,10 +87,27 @@ fn unavailable() -> Explanation {
 }
 
 impl App {
+    /// The browser, with profiles kept or cleared as the settings say.
+    pub(crate) fn browser_host(&self) -> Option<BrowserHost> {
+        let how = &self.settings.privacy;
+        let host = self.platform.browser.clone()?;
+        Some(host.with_profiles(how.fresh_sign_in, how.clear_browser_on_close))
+    }
+
     /// Opens a window signed in as the account.
     pub(crate) fn open_browser(&mut self, account: AccountId, url: &str) {
+        self.open_window(account, url, false);
+    }
+
+    /// The same in an empty profile that is deleted afterwards, to look into a
+    /// cookie that Roblox refuses.
+    pub(crate) fn open_temporary_browser(&mut self, account: AccountId) {
+        self.open_window(account, HOME, true);
+    }
+
+    fn open_window(&mut self, account: AccountId, url: &str, temporary: bool) {
         let name = self.name_of(account);
-        let Some(host) = self.platform.browser.clone() else {
+        let Some(host) = self.browser_host() else {
             let why = unavailable();
             return self.warn(why.message, why.next_step);
         };
@@ -108,8 +125,9 @@ impl App {
         let (stop, stopped) = oneshot::channel();
         let poster = self.background.poster.clone();
         let url = url.to_owned();
+        let profile = (!temporary).then_some(account);
         let task = self.background.runtime.spawn(async move {
-            let ended = window(host, account, cookie, url, stopped).await;
+            let ended = window(host, profile, cookie, url, stopped).await;
             poster.post(update(move |app| app.browser_ended(account, serial, ended)));
         });
         self.access
@@ -134,6 +152,24 @@ impl App {
             let message = format!("{}: {}", self.name_of(account), why.message);
             self.warn(message, why.next_step);
         }
+    }
+
+    /// Deletes what the account's browser windows keep. They must be closed.
+    pub(crate) fn clear_browser(&mut self, account: AccountId) {
+        let Some(host) = self.platform.browser.clone() else {
+            let why = unavailable();
+            return self.warn(why.message, why.next_step);
+        };
+        self.background.read(async move {
+            let result = host.delete_profile(account).await;
+            update(move |app| {
+                if let Err(error) = result {
+                    let why = error.explain();
+                    let message = format!("{}: {}", app.name_of(account), why.message);
+                    app.warn(message, why.next_step);
+                }
+            })
+        });
     }
 
     /// Closes the windows of removed accounts and deletes their profiles.
@@ -188,7 +224,7 @@ impl App {
     }
 
     pub(crate) fn start_browser_sign_in(&mut self) {
-        let host = self.platform.browser.clone();
+        let host = self.browser_host();
         let poster = self.background.poster.clone();
         let runtime = self.background.runtime.clone();
         let Some(Dialog::Browser(dialog)) = &mut self.dialog else {
@@ -269,16 +305,23 @@ impl App {
     }
 }
 
-/// One window from opening to its end. `stopped` closes it.
+/// One window from opening to its end, in a temporary profile without an
+/// account. `stopped` closes it.
 async fn window(
     host: BrowserHost,
-    account: AccountId,
+    profile: Option<AccountId>,
     cookie: SecretString,
     url: String,
     mut stopped: oneshot::Receiver<()>,
 ) -> Result<(), BrowserError> {
+    let open = async {
+        match profile {
+            Some(account) => host.open_as(account, &cookie, &url).await,
+            None => host.open_temporary(&cookie, &url).await,
+        }
+    };
     let mut window = tokio::select! {
-        opened = host.open_as(account, &cookie, &url) => opened?,
+        opened = open => opened?,
         _ = &mut stopped => return Ok(()),
     };
     tokio::select! {

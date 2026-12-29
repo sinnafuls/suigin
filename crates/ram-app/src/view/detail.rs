@@ -136,6 +136,18 @@ impl App {
         if widgets::menu_item(ui, at).clicked() {
             self.open_browser_at_dialog();
         }
+        let temporary = item("Open a temporary browser", Icon::External, one.is_some());
+        if widgets::menu_item(ui, temporary).clicked()
+            && let Some(id) = one
+        {
+            self.open_temporary_browser(id);
+        }
+        let clear = item("Clear its browser", Icon::Trash, one.is_some());
+        if widgets::menu_item(ui, clear).clicked()
+            && let Some(id) = one
+        {
+            self.clear_browser(id);
+        }
         if widgets::menu_item(ui, item("Check sign-in", Icon::OkCircle, some)).clicked() {
             self.check_health(ids.clone());
         }

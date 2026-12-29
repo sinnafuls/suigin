@@ -193,6 +193,7 @@ fn settings_with_a_notice_are_not_in_the_text() {
         ("captcha", "third_party"),
         ("memory", "enabled"),
         ("proxies", "enabled"),
+        ("general", "privacy"),
     ] {
         let heading = format!("[{section}]\n");
         let text = text.replacen(&heading, &format!("{heading}{key} = true\n"), 1);
@@ -200,7 +201,9 @@ fn settings_with_a_notice_are_not_in_the_text() {
         assert!(!checked.good(), "{section}.{key}");
         assert_eq!(checked.settings, rig.settings);
     }
-    for section in ["remote", "scripts", "unlocker", "reports", "regions"] {
+    for section in [
+        "privacy", "remote", "scripts", "unlocker", "reports", "regions",
+    ] {
         let text = format!("{text}\n[{section}]\nenabled = true\n");
         assert!(!check(&text, &base, rig.now()).good(), "{section}");
     }

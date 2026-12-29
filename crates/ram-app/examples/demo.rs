@@ -482,7 +482,7 @@ struct Demo {
     zoom: Option<f32>,
 }
 
-const SCENES: [(Scene, &str); 51] = [
+const SCENES: [(Scene, &str); 52] = [
     (Scene::Accounts, "accounts"),
     (Scene::Details, "details"),
     (Scene::Menu, "menu"),
@@ -525,6 +525,7 @@ const SCENES: [(Scene, &str); 51] = [
     (Scene::About, "settings-about"),
     (Scene::WindowSettings, "settings-windows"),
     (Scene::Config, "settings-config"),
+    (Scene::Privacy, "settings-privacy"),
     (Scene::ErrorReport, "error-report"),
     (Scene::Palette, "palette"),
     (Scene::Browser, "add-browser"),

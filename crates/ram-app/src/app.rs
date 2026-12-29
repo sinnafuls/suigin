@@ -141,6 +141,7 @@ pub(crate) enum Tab {
     Notifications,
     Captcha,
     Proxies,
+    Privacy,
     Scripts,
     LocalApi,
     Remote,
@@ -152,7 +153,7 @@ pub(crate) enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [(Self, &'static str); 16] = [
+    pub const ALL: [(Self, &'static str); 17] = [
         (Self::General, "General"),
         (Self::Launching, "Launching"),
         (Self::MultiInstance, "Multi-instance"),
@@ -161,6 +162,7 @@ impl Tab {
         (Self::Notifications, "Notifications"),
         (Self::Captcha, "Captcha"),
         (Self::Proxies, "Proxies"),
+        (Self::Privacy, "Privacy"),
         (Self::Scripts, "Scripts"),
         (Self::LocalApi, "Local API"),
         (Self::Remote, "Remote"),
@@ -1553,6 +1555,7 @@ impl App {
             Scene::Remote => self.open_settings(Tab::Remote),
             Scene::About => self.open_settings(Tab::About),
             Scene::WindowSettings => self.open_settings(Tab::Windows),
+            Scene::Privacy => self.open_settings(Tab::Privacy),
             Scene::Config => self.open_settings(Tab::Config),
             Scene::ErrorReport => {
                 self.open_settings(Tab::About);
@@ -1689,6 +1692,15 @@ fn set_risky(settings: &mut Settings, risk: Risk, on: bool) {
         Risk::Proxies => {
             settings.proxies.enabled = on;
             settings.proxies.notice_accepted |= on;
+        }
+        Risk::Privacy => {
+            settings.privacy.enabled = on;
+            settings.privacy.notice_accepted |= on;
+        }
+        Risk::InstallIds => settings.privacy.reset_install_ids = on,
+        Risk::CloseTray => {
+            settings.privacy.close_tray = on;
+            settings.privacy.close_tray_accepted |= on;
         }
         Risk::Unlocker => {
             settings.unlocker.enabled = on;

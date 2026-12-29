@@ -6,6 +6,7 @@ pub(crate) mod config;
 mod launching;
 mod local_api;
 mod notifications;
+pub(crate) mod privacy;
 pub(crate) mod proxies;
 pub(crate) mod remote;
 pub(crate) mod reports;
@@ -115,6 +116,7 @@ fn show(app: &mut App, ui: &mut Ui) {
                                 Tab::Notifications => notifications::show(app, ui),
                                 Tab::Captcha => captcha::show(app, ui),
                                 Tab::Proxies => proxies::show(app, ui),
+                                Tab::Privacy => privacy::show(app, ui),
                                 Tab::LocalApi => local_api::show(app, ui),
                                 Tab::Remote => remote::show(app, ui),
                                 Tab::Themes => themes(app, ui),

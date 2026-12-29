@@ -139,6 +139,10 @@ pub(crate) enum Risk {
     RemoteScripts,
     RemoteCookies,
     RemotePower,
+    /// Cleaning Roblox's local files.
+    Privacy,
+    InstallIds,
+    CloseTray,
 }
 
 impl Risk {
@@ -163,6 +167,9 @@ impl Risk {
             Self::RemoteScripts => "Let the server write scripts?",
             Self::RemoteCookies => "Let the server read cookies?",
             Self::RemotePower => "Let the server restart this PC?",
+            Self::Privacy => "Clean accounts out of Roblox's files?",
+            Self::InstallIds => "Reset Roblox's install IDs?",
+            Self::CloseTray => "Close Roblox's tray process?",
         }
     }
 
@@ -304,6 +311,33 @@ impl Risk {
                     "Your password for an http proxy crosses to it unencrypted.",
                     "Roblox sees each account come from another address, which may itself \
                      prompt a security check.",
+                ],
+            ),
+            Self::Privacy => (
+                "Empties RobloxCookies.dat and takes account names, IDs and other account \
+                 entries out of appStorage.json, both in Roblox\u{2019}s LocalStorage folder. \
+                 No other Roblox file is touched, and nothing while a client is open.",
+                &[
+                    "Roblox started from its website or its icon asks you to sign in again.",
+                    "Roblox does not document these files. A wrong edit could reset settings \
+                     the client keeps there. It has not been confirmed on live Roblox.",
+                    "It does not hide your accounts from Roblox and does not prevent bans.",
+                ],
+            ),
+            Self::InstallIds => (
+                "Each cleanup also removes AppInstallationId, BrowserTrackerId, \
+                 WinInstallerDiceRoll and WinPreExpDiceRoll from appStorage.json.",
+                &[
+                    "Roblox may treat this PC as a new one and ask for a security check.",
+                    "It does not hide this PC: Roblox has other ways to know it.",
+                ],
+            ),
+            Self::CloseTray => (
+                "When only Roblox\u{2019}s idle tray process is in the way of a cleanup, \
+                 Suigin ends it. Never while a client is open.",
+                &[
+                    "It is ended by force, not asked to quit.",
+                    "Whatever Roblox does from its tray icon stops until you start it again.",
                 ],
             ),
             Self::Regions => (

@@ -65,7 +65,7 @@ fn current(dialog: &crate::dialog::CookieEntry) -> Option<usize> {
 impl App {
     pub(crate) fn open_login_window(&mut self, serial: u64, at: usize) {
         let window = self.next_serial();
-        let host = self.platform.browser.clone();
+        let host = self.browser_host();
         #[cfg(test)]
         let fake = self.access.windows.clone();
         let poster = self.background.poster.clone();

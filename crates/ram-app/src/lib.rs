@@ -121,6 +121,7 @@ pub enum Scene {
     WindowSettings,
     /// The settings as text.
     Config,
+    Privacy,
     ErrorReport,
     Palette,
     Browser,
