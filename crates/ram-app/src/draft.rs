@@ -147,6 +147,30 @@ impl Values {
     }
 }
 
+/// An FPS cap as typed. Empty follows the setting.
+pub(crate) fn fps_cap(text: &str) -> Result<Option<u16>, &'static str> {
+    match text.trim() {
+        "" => Ok(None),
+        text => {
+            let cap = text.parse::<u16>().ok().filter(|&cap| cap > 0);
+            cap.map(Some).ok_or("The FPS cap must be a number.")
+        }
+    }
+}
+
+/// A processor limit as typed. Empty follows the setting, 0 is all of them.
+pub(crate) fn cpu_limit(text: &str) -> Result<Option<u32>, &'static str> {
+    match text.trim() {
+        "" => Ok(None),
+        text => {
+            let limit = text
+                .parse()
+                .map_err(|_| "The processor limit must be a number.");
+            limit.map(Some)
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Draft {
     pub id: AccountId,
@@ -282,16 +306,7 @@ impl Draft {
             edit.window = Some(new.window);
         }
         if new.fps_cap != old.fps_cap {
-            let cap = match new.fps_cap.trim() {
-                "" => None,
-                text => Some(
-                    text.parse::<u16>()
-                        .ok()
-                        .filter(|&cap| cap > 0)
-                        .ok_or("The FPS cap must be a number.")?,
-                ),
-            };
-            edit.fps_cap = Some(cap);
+            edit.fps_cap = Some(fps_cap(&new.fps_cap)?);
         }
         if new.priority != old.priority {
             edit.priority = Some(new.priority);
@@ -317,15 +332,8 @@ impl Draft {
             });
         }
         if (&new.cpu_limit, new.mute) != (&old.cpu_limit, old.mute) {
-            let cpu_limit = match new.cpu_limit.trim() {
-                "" => None,
-                text => Some(
-                    text.parse()
-                        .map_err(|_| "The processor limit must be a number.")?,
-                ),
-            };
             edit.client = Some(ClientOverride {
-                cpu_limit,
+                cpu_limit: cpu_limit(&new.cpu_limit)?,
                 mute: new.mute,
             });
         }

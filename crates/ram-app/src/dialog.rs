@@ -15,6 +15,7 @@ use crate::paste::CookieLine;
 use crate::protect::Held;
 use crate::quick_login::{AddAccount, QuickLogin};
 use crate::signin_list::LoginWindow;
+use crate::view::batch::BatchDialog;
 use crate::view::{GameDialog, GroupDialog, PaletteState, ScheduleDialog, ToolDialog};
 
 /// The text of a password or cookie field. Wiped when dropped.
@@ -413,6 +414,7 @@ pub(crate) enum Dialog {
     CloseAll,
     /// Asks before an action on a selection with a protected account.
     Protected(Held),
+    Batch(BatchDialog),
     Game(GameDialog),
     Tool(ToolDialog),
     Schedule(ScheduleDialog),

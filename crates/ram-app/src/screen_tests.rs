@@ -650,6 +650,7 @@ fn positions_are_put_in_words() {
     assert_eq!(place_words(area(1920), &monitors), "2, full");
 }
 
+mod batch;
 mod config;
 mod groups;
 mod lag;

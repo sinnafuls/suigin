@@ -102,6 +102,11 @@ impl App {
         if widgets::menu_item(ui, edit).clicked() {
             self.edit_alias();
         }
+        if ids.len() > 1
+            && widgets::menu_item(ui, Item::new("Edit selected\u{2026}").icon(Icon::List)).clicked()
+        {
+            self.open_batch_edit();
+        }
         ui.separator();
         let item = |text, icon, enabled| Item::new(text).icon(icon).enabled(enabled);
         let quick = item("Quick Log In\u{2026}", Icon::Key, one.is_some()).end("Ctrl L");
