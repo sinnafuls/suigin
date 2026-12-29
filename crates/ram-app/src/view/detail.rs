@@ -98,6 +98,7 @@ impl App {
                 self.cancel_launch(id);
             }
         }
+        self.client_items(ui, &ids);
         let edit = Item::new("Edit").icon(Icon::User).end("F2").enabled(some);
         if widgets::menu_item(ui, edit).clicked() {
             self.edit_alias();

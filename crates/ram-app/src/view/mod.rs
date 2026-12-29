@@ -6,6 +6,7 @@
 mod accounts;
 pub(crate) mod batch;
 mod browser_at;
+mod client_menu;
 mod detail;
 mod dialogs;
 mod frame;

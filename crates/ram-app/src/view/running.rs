@@ -282,7 +282,7 @@ impl App {
         self.close_each(all.map(|c| c.process).collect());
     }
 
-    fn close_each(&self, all: Vec<ProcessKey>) {
+    pub(super) fn close_each(&self, all: Vec<ProcessKey>) {
         self.client_call(move |engine| async move {
             // One that stays open does not stop the others.
             let mut result = Ok(());

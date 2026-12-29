@@ -15,6 +15,7 @@ use crate::widgets::{self, Item};
 pub(crate) enum Held {
     Launch(Vec<(AccountId, JoinTarget)>),
     Done(Vec<AccountId>),
+    Close(Vec<AccountId>),
 }
 
 impl App {
@@ -50,6 +51,7 @@ impl App {
         match held {
             Held::Launch(jobs) => self.start_jobs(jobs),
             Held::Done(ids) => self.set_done(ids, true),
+            Held::Close(ids) => self.close_clients_of(&ids),
         }
     }
 
@@ -58,6 +60,7 @@ impl App {
         let (ids, doing, button): (Vec<AccountId>, _, _) = match held {
             Held::Launch(jobs) => (jobs.iter().map(|j| j.0).collect(), "Launch", "Launch"),
             Held::Done(ids) => (ids.clone(), "Mark as done:", "Mark as done"),
+            Held::Close(ids) => (ids.clone(), "Close the clients of", "Close"),
         };
         let what = match ids[..] {
             [id] => self.name_of(id),
