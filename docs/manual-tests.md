@@ -703,7 +703,7 @@ with a region, with region lookup on.
 
 ### 101. Activity history
 
-1. Launch, leave a game, end a client in Task Manager and run a sign-in check. Pass: each shows under Running, Activity,
+1. Launch, leave a game, end a client in Task Manager and run a sign-in check. Pass: each shows under Running, History,
    with the right reason and time.
 2. Restart Suigin. Pass: the entries are still there. Clear them. Pass: they stay gone after another restart.
 

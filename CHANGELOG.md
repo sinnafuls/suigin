@@ -30,7 +30,7 @@ extra groups of accounts.
   games. It works through the local API, so its permissions and audit log apply.
 - **Protect** an account: nothing unattended closes, restarts, starts, renews or removes it, Ctrl+A and **Close all** leave
   it out, and an action on a selection that includes it asks first.
-- **Activity history** under Running: launches, disconnects, watcher closes, rejoins, rotation and sign-in checks with
+- **History** on the Running page: launches, disconnects, watcher closes, rejoins, rotation and sign-in checks with
   their reasons, searchable. On by default, on this PC only, at most 500 entries and 14 days. It holds no names or server
   links, and can be cleared or turned off.
 - **Edit selected** changes the group, FPS cap, priority, processors, sound and watcher rules of several accounts at once.

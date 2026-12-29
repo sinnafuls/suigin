@@ -60,7 +60,7 @@ or 11 (x64). The programs have no code-signing certificate, so Windows may warn 
 | **Remote** | Optional commands from your own server, and a Windows service that starts and stops the app. A leaked server token can give access to your accounts. Unverified outside tests. Off by default. |
 | **Proxies** | Send session checks through your own proxy list or a WebShare residential exit per account. Off by default. |
 | **Protection** | Mark an account you care about, and nothing unattended closes, starts, renews or removes it. |
-| **Activity** | What happened to each account and why, kept on this PC for 14 days. Clear it or turn it off. |
+| **History** | What happened to each account and why, kept on this PC for 14 days. Clear it or turn it off. |
 | **Export** | Move chosen accounts to another PC in a file encrypted with a password. |
 | **Privacy** | Clean accounts out of two of Roblox's local files when no client is open, and choose whether browser profiles are kept. Unverified on live Roblox. Off by default. |
 | **Local API** | Control the app from other programs on your PC, or with the `suigin` command. An AI assistant can use it through `suigin mcp`. Off by default. |
