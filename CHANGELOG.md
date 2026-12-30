@@ -5,6 +5,8 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-30
+
 ### Changed
 
 - Stopping a client in the app (Close client, Close all, the Running row, the close hotkey, the API and remote) ends that
