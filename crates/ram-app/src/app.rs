@@ -589,6 +589,10 @@ impl App {
             }
             self.settings = settings;
         }
+        // The last approved script host went: Scripts is no longer offered.
+        if !self.page.offered(self) {
+            self.open_page(Page::Accounts);
+        }
         self.selection.retain(&self.accounts);
         self.favourites = self.engine.favourites().unwrap_or_default();
         self.recent = self.engine.recent().unwrap_or_default();
@@ -1294,6 +1298,13 @@ impl App {
         // A value still being typed counts.
         self.commit_settings();
         self.commit_group();
+        // A page that is not offered, such as Scripts without an approved
+        // host folder, is not somewhere to be.
+        let page = if page.offered(self) {
+            page
+        } else {
+            Page::Accounts
+        };
         self.page = page;
         self.history.open = false;
         self.games.regions.leave();

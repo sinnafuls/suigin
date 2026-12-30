@@ -3447,7 +3447,7 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "ram-api"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3466,7 +3466,7 @@ dependencies = [
 
 [[package]]
 name = "ram-app"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "arboard",
  "async-trait",
@@ -3505,7 +3505,7 @@ dependencies = [
 
 [[package]]
 name = "ram-browser"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "ram-core",
  "rcgen",
@@ -3524,7 +3524,7 @@ dependencies = [
 
 [[package]]
 name = "ram-captcha"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "base64 0.22.1",
  "num-bigint",
@@ -3534,7 +3534,7 @@ dependencies = [
 
 [[package]]
 name = "ram-cli"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "clap",
  "http-body-util",
@@ -3558,7 +3558,7 @@ dependencies = [
 
 [[package]]
 name = "ram-companion"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -3578,7 +3578,7 @@ dependencies = [
 
 [[package]]
 name = "ram-core"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "async-trait",
  "proptest",
@@ -3593,7 +3593,7 @@ dependencies = [
 
 [[package]]
 name = "ram-engine"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3613,7 +3613,7 @@ dependencies = [
 
 [[package]]
 name = "ram-launch"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "async-trait",
  "percent-encoding",
@@ -3631,7 +3631,7 @@ dependencies = [
 
 [[package]]
 name = "ram-mcp"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "serde_json",
  "tokio",
@@ -3639,7 +3639,7 @@ dependencies = [
 
 [[package]]
 name = "ram-server"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "async-trait",
  "form_urlencoded",
@@ -3664,7 +3664,7 @@ dependencies = [
 
 [[package]]
 name = "ram-service"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "ram-core",
  "serde",
@@ -3680,7 +3680,7 @@ dependencies = [
 
 [[package]]
 name = "ram-update"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "minisign",
  "minisign-verify",
@@ -3699,7 +3699,7 @@ dependencies = [
 
 [[package]]
 name = "ram-vault"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -3719,7 +3719,7 @@ dependencies = [
 
 [[package]]
 name = "ram-watch"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "proptest",
  "ram-core",

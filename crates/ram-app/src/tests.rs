@@ -177,6 +177,34 @@ impl Rig {
         rig
     }
 
+    /// Like `new`, with one script host folder approved.
+    fn with_host() -> Self {
+        let vault = Arc::new(FlakyVault::default());
+        let mut data = VaultData {
+            accounts: sample(),
+            ..VaultData::default()
+        };
+        data.settings.general.show_presence = false;
+        data.settings.general.show_images = false;
+        let root = std::env::temp_dir().join("suigin-test-host");
+        let folder = root.join("autoexec");
+        std::fs::create_dir_all(&folder).unwrap();
+        data.settings
+            .scripts
+            .hosts
+            .push(ram_core::scripts::ScriptHost {
+                kind: ram_core::scripts::HostKind::Custom,
+                root,
+                autoexec: vec![folder],
+                workspace: None,
+                exe: None,
+            });
+        vault.save(&data, &VaultKey::WindowsUser).unwrap();
+        let mut rig = Self::open(vault);
+        rig.wait(|app| matches!(app.phase, Phase::Open) && !app.accounts.is_empty());
+        rig
+    }
+
     fn open(vault: Arc<FlakyVault>) -> Self {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_time()
@@ -1025,13 +1053,32 @@ fn tab_goes_through_the_title_bar_from_left_to_right() {
         "Groups",
         "Games",
         "Schedules",
-        "Scripts",
         "Settings",
         "Filter accounts",
         "Sort",
         "Show faces",
         "Hide usernames",
         "Add account",
+    ];
+    for name in order {
+        press(&mut rig, Modifiers::NONE, Key::Tab);
+        assert!(focused(&rig, name), "expected {name}");
+    }
+}
+
+#[test]
+fn tab_visits_scripts_when_a_host_folder_is_approved() {
+    use egui::{Key, Modifiers};
+    let mut rig = Rig::with_host();
+    let order = [
+        "Search everything",
+        "Accounts",
+        "Running",
+        "Groups",
+        "Games",
+        "Schedules",
+        "Scripts",
+        "Settings",
     ];
     for name in order {
         press(&mut rig, Modifiers::NONE, Key::Tab);

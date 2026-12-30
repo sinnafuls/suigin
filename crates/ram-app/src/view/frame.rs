@@ -55,12 +55,18 @@ pub(super) fn sidebar(app: &mut App, ui: &mut Ui) {
                 app.open_palette();
             }
             ui.add_space(6.0);
-            for page in Page::ALL.into_iter().filter(|page| !page.def().foot) {
+            for page in Page::ALL
+                .into_iter()
+                .filter(|page| !page.def().foot && page.offered(app))
+            {
                 if entry(app, ui, page, small) {
                     chosen = Some(page);
                 }
             }
-            let feet: Vec<Page> = Page::ALL.into_iter().filter(|p| p.def().foot).collect();
+            let feet: Vec<Page> = Page::ALL
+                .into_iter()
+                .filter(|p| p.def().foot && p.offered(app))
+                .collect();
             let height = feet.len() as f32 * (theme::CONTROL + 2.0);
             ui.add_space((ui.available_height() - height).max(0.0));
             for page in feet {

@@ -27,7 +27,7 @@ fn saved(rig: &mut Rig) -> Vec<AccountScript> {
 
 #[test]
 fn scripts_come_before_the_notice_is_accepted() {
-    let mut rig = Rig::new();
+    let mut rig = Rig::with_host();
     // Tall enough to reach the row at the foot of the page.
     rig.harness.set_size(egui::vec2(1180.0, 2000.0));
     rig.app().open_settings(Tab::Scripts);
@@ -53,14 +53,71 @@ fn scripts_come_before_the_notice_is_accepted() {
 
 #[test]
 fn the_page_is_in_the_sidebar_and_opens_empty() {
-    let mut rig = Rig::new();
+    let mut rig = Rig::with_host();
     open(&mut rig);
     assert!(rig.shows("No script is open."));
 }
 
 #[test]
-fn a_new_script_is_saved_and_edits_go_to_the_library() {
+fn without_a_host_folder_the_page_is_not_offered_anywhere() {
+    use egui::{Key, Modifiers};
     let mut rig = Rig::new();
+    assert!(!rig.shows("Scripts"));
+    // Opening it by name lands on Accounts instead.
+    rig.app().open_page(Page::Scripts);
+    rig.turn();
+    assert_eq!(rig.app().page, Page::Accounts);
+    // Ctrl+6 does nothing while it is hidden.
+    press(&mut rig, Modifiers::CTRL, Key::Num6);
+    rig.turn();
+    assert_ne!(rig.app().page, Page::Scripts);
+    // And the command palette does not list it.
+    rig.app().open_palette();
+    rig.turn();
+    if let Some(Dialog::Palette(palette)) = &mut rig.app().dialog {
+        "Scripts".clone_into(&mut palette.query);
+    }
+    rig.turn();
+    rig.turn();
+    assert!(
+        !rig.painted().contains("Go to Scripts"),
+        "{}",
+        rig.painted()
+    );
+    // Settings says why the page is not there.
+    rig.app().dialog = None;
+    rig.harness.set_size(egui::vec2(1180.0, 2000.0));
+    rig.app().open_settings(Tab::Scripts);
+    rig.turn();
+    rig.turn();
+    assert!(
+        rig.shows("Approve a host folder above first"),
+        "{}",
+        rig.painted()
+    );
+}
+
+#[test]
+fn with_a_host_folder_the_page_is_offered_and_leaving_it_returns_to_accounts() {
+    use egui::{Key, Modifiers};
+    let mut rig = Rig::with_host();
+    assert!(rig.shows("Scripts"));
+    press(&mut rig, Modifiers::CTRL, Key::Num6);
+    rig.turn();
+    assert_eq!(rig.app().page, Page::Scripts);
+    // Removing the last host closes the page.
+    let root = rig.app().settings.scripts.hosts[0].root.clone();
+    let engine = Arc::clone(&rig.app().engine);
+    rig.runtime.block_on(engine.remove_host(&root)).unwrap();
+    rig.app().refetch();
+    rig.turn();
+    assert_eq!(rig.app().page, Page::Accounts);
+    assert!(!rig.shows("Scripts"));
+}
+
+#[test]
+fn a_new_script_is_saved_and_edits_go_to_the_library() {
+    let mut rig = Rig::with_host();
     open(&mut rig);
     let id = new_script(&mut rig);
     assert_eq!(saved(&mut rig).len(), 1);
@@ -85,7 +142,7 @@ fn a_new_script_is_saved_and_edits_go_to_the_library() {
 
 #[test]
 fn a_second_script_with_the_same_name_is_refused_and_shown() {
-    let mut rig = Rig::new();
+    let mut rig = Rig::with_host();
     open(&mut rig);
     let first = new_script(&mut rig);
     rig.app().save_current_script();
@@ -115,7 +172,7 @@ fn a_second_script_with_the_same_name_is_refused_and_shown() {
 
 #[test]
 fn deleting_asks_first_and_takes_it_out() {
-    let mut rig = Rig::new();
+    let mut rig = Rig::with_host();
     open(&mut rig);
     new_script(&mut rig);
     rig.click("Delete script");
@@ -140,7 +197,7 @@ fn deleting_asks_first_and_takes_it_out() {
 
 #[test]
 fn unsaved_changes_ask_before_another_script_opens() {
-    let mut rig = Rig::new();
+    let mut rig = Rig::with_host();
     open(&mut rig);
     let first = new_script(&mut rig);
     rig.app().save_current_script();
@@ -173,7 +230,7 @@ fn unsaved_changes_ask_before_another_script_opens() {
 
 #[test]
 fn closing_asks_about_an_unsaved_script_and_can_save_it_then() {
-    let mut rig = Rig::new();
+    let mut rig = Rig::with_host();
     open(&mut rig);
     let id = new_script(&mut rig);
     rig.app().script_view.text = "print('last')".to_owned();
@@ -200,7 +257,7 @@ fn closing_asks_about_an_unsaved_script_and_can_save_it_then() {
 
 #[test]
 fn a_chosen_file_is_added_to_the_library() {
-    let mut rig = Rig::new();
+    let mut rig = Rig::with_host();
     open(&mut rig);
     let file = tempfile::tempdir().unwrap();
     let path = file.path().join("My Farm.luau");

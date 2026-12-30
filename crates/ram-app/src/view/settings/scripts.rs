@@ -148,12 +148,18 @@ fn per_account(app: &mut App, ui: &mut Ui) {
                 "Off. The Scripts page keeps your scripts, and no client runs them."
             },
         );
+        let hosted = !app.settings.scripts.hosts.is_empty();
         setting_row(
             ui,
             "Scripts page",
-            "Write a script, then choose the accounts whose client runs it.",
+            if hosted {
+                "Write a script, then choose the accounts whose client runs it."
+            } else {
+                "Approve a host folder above first. The Scripts page in the sidebar then appears."
+            },
             |ui, _| {
-                if ui.add(Button::new("Open Scripts")).clicked() {
+                let button = Button::new("Open Scripts").enabled(hosted);
+                if ui.add(button).clicked() {
                     app.open_page(crate::app::Page::Scripts);
                 }
             },

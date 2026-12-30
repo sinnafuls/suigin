@@ -754,18 +754,19 @@ Turn on **A launch fails** and launch an account without a sign-in. Pass: one no
 
 UNVERIFIED LIVE. Needs a script host you approved in Settings, Scripts, and test accounts only.
 
-1. Open **Scripts** (Ctrl+5). Press **New script**, rename it, type `print(game.Players.LocalPlayer.Name)` and press
+1. Helpers only: with no host folder approved there is no **Scripts** entry in the sidebar.
+2. Open **Scripts** (Ctrl+6). Press **New script**, rename it, type `print(game.Players.LocalPlayer.Name)` and press
    **Save**. Pass: it shows in the list and stays after a restart. Try a name another script has: refused beside the
    name.
-2. Give the script two accounts. With the setting off in Settings, Scripts, pass: no `suigin-account-*.lua` file is in
+3. Give the script two accounts. With the setting off in Settings, Scripts, pass: no `suigin-account-*.lua` file is in
    the host's autoexec folder.
-3. Turn on **Run scripts in your accounts' clients** and accept the notice. Pass: one file per given account appears,
+4. Turn on **Run scripts in your accounts' clients** and accept the notice. Pass: one file per given account appears,
    each named `suigin-account-<account id>-<script id>.lua`, and your own scripts there are untouched.
-4. Launch both accounts. Pass: the print shows only in the given account's client, and the other client loads the file
+5. Launch both accounts. Pass: the print shows only in the given account's client, and the other client loads the file
    and does nothing (check its executor console if it has one).
-5. Untick one account and save. Pass: its file goes; the other stays. Turn the setting off. Pass: both go.
-6. Delete the script. Pass: its files go. Remove the host. Pass: no `suigin-account-*.lua` remains.
-7. If nothing runs: try a `.luau`-only executor question first, then whether `game:GetService` works at autoexec time.
+6. Untick one account and save. Pass: its file goes; the other stays. Turn the setting off. Pass: both go.
+7. Delete the script. Pass: its files go. Remove the host. Pass: no `suigin-account-*.lua` remains.
+8. If nothing runs: try a `.luau`-only executor question first, then whether `game:GetService` works at autoexec time.
 
 ### 60. WebShare residential session checks
 

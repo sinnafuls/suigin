@@ -5,6 +5,15 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-12-30
+
+### Changed
+
+- The **Scripts** page appears in the sidebar only once a script host folder is approved in Settings, Scripts. Without one
+  it is not listed, Ctrl+6 does nothing, and the command palette does not offer it; Settings says to approve a folder
+  first. Removing the last approved host hides the page again and leaves it for Accounts. Its shortcut, when shown, is
+  Ctrl+6.
+
 ## [1.2.1] - 2026-12-30
 
 ### Changed

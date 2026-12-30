@@ -299,17 +299,20 @@ fn results(app: &App, query: &str) -> Vec<(&'static str, Vec<Entry>)> {
     });
     let games = favourites.chain(recent).collect();
 
-    let pages = Page::ALL.into_iter().filter_map(|page| {
-        let def = page.def();
-        let entry = Entry {
-            choice: Choice::Page(page),
-            icon: def.icon,
-            name: format!("Go to {}", def.title),
-            note: String::new(),
-            end: String::new(),
-        };
-        Some((score(query, &entry.name)?, entry))
-    });
+    let pages = Page::ALL
+        .into_iter()
+        .filter(|page| page.offered(app))
+        .filter_map(|page| {
+            let def = page.def();
+            let entry = Entry {
+                choice: Choice::Page(page),
+                icon: def.icon,
+                name: format!("Go to {}", def.title),
+                note: String::new(),
+                end: String::new(),
+            };
+            Some((score(query, &entry.name)?, entry))
+        });
     let actions = ACTIONS
         .iter()
         .filter(|action| (action.enabled)(app))

@@ -80,7 +80,7 @@ pub(crate) struct PageDef {
 }
 
 impl Page {
-    /// In sidebar order. Ctrl+1 to Ctrl+5 pick the ones not at the foot.
+    /// In sidebar order. Ctrl+1 to Ctrl+6 pick the ones not at the foot.
     pub const ALL: [Self; 7] = [
         Self::Accounts,
         Self::Running,
@@ -100,6 +100,15 @@ impl Page {
             Self::Schedules => &schedules::PAGE,
             Self::Groups => &groups::PAGE,
             Self::Settings => &settings::PAGE,
+        }
+    }
+
+    /// Whether this page is offered. Scripts needs an approved script host
+    /// folder, so that nothing about it shows for people without an executor.
+    pub fn offered(self, app: &App) -> bool {
+        match self {
+            Self::Scripts => !app.settings.scripts.hosts.is_empty(),
+            _ => true,
         }
     }
 }
@@ -208,7 +217,10 @@ impl App {
             Key::Num5,
             Key::Num6,
         ];
-        let sections = Page::ALL.into_iter().filter(|page| !page.def().foot);
+        let sections: Vec<Page> = Page::ALL
+            .into_iter()
+            .filter(|page| !page.def().foot && page.offered(self))
+            .collect();
         for (key, page) in numbers.into_iter().zip(sections) {
             if pressed(Modifiers::CTRL, key) {
                 self.open_page(page);
