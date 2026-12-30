@@ -267,6 +267,27 @@ impl ProcessControl for WindowsProcesses {
         }
     }
 
+    /// Ends the process at once, without asking its window. The tray process
+    /// is still left alone.
+    fn kill(&self, key: ProcessKey) -> Result<(), WatchError> {
+        let windowed = match main_window(key) {
+            Ok(_) => true,
+            Err(WatchError::NoWindow) => false,
+            Err(error) => return Err(error),
+        };
+        if is_tray(&open(key, Access::Query)?, windowed) {
+            return Err(WatchError::Os(io::Error::other(
+                "Roblox's tray process is left running",
+            )));
+        }
+        let ended = open(key, Access::Terminate).and_then(|p| p.terminate().map_err(watch_error));
+        match ended {
+            // It may have exited on its own in the meantime.
+            Err(error) if !has_exited(key).unwrap_or(false) => Err(error),
+            _ => Ok(()),
+        }
+    }
+
     fn suspend(&self, key: ProcessKey) -> Result<(), WatchError> {
         open(key, Access::SuspendResume)?
             .suspend()
@@ -538,6 +559,25 @@ mod tests {
             assert!(matches!(result, Err(WatchError::Gone)), "{result:?}");
         }
         assert_eq!(stub.sample(key).key, key);
+    }
+
+    #[test]
+    fn kill_ends_the_process_without_asking_its_window() {
+        let mut stub = Stub::new("instant");
+        let key = stub.start(&[]);
+        stub.control.kill(key).unwrap();
+        // 1 is the code `terminate` gives: the window was never asked, which
+        // would have let the stub exit with 0.
+        assert_eq!(stub.exit_code(), Some(1));
+        assert!(matches!(stub.control.kill(key), Err(WatchError::Gone)));
+    }
+
+    #[test]
+    fn kill_leaves_the_tray_process_alone() {
+        let mut stub = Stub::new("tray-kill");
+        let tray = stub.start(&["--no-window", "--launch-to-tray"]);
+        assert!(matches!(stub.control.kill(tray), Err(WatchError::Os(_))));
+        assert_eq!(stub.sample(tray).key, tray);
     }
 
     #[test]

@@ -21,6 +21,7 @@ mod ban;
 mod challenges;
 mod chaos;
 mod client_path;
+mod close_kinds;
 mod finished;
 mod fit;
 mod group_rejoin;

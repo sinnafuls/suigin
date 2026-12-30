@@ -728,7 +728,8 @@ are in the same server.
 
 ### 106. Client actions and double-click
 
-1. Show, minimise and close a client from its account's menu. Pass: only that client is affected.
+1. Show, minimise and close a client from its account's menu. Pass: only that client is affected, and it closes at
+   once.
 2. Turn on **Double-click launches**. Pass: a double click launches, and F2 still edits the alias.
 
 ### 107. Keep the PC awake

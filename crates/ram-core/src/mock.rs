@@ -744,6 +744,8 @@ pub struct MockProcesses {
     pub running: Mutex<Vec<ProcessSample>>,
     pub windows: Mutex<HashMap<ProcessKey, WindowRect>>,
     pub closed: Mutex<Vec<ProcessKey>>,
+    /// Every close by [`Self::kill`]: a stop the user asked for.
+    pub killed: Mutex<Vec<ProcessKey>>,
     pub minimised: Mutex<Vec<ProcessKey>>,
     /// Every `suspend` (true) and `resume` (false), in order.
     pub frozen: Mutex<Vec<(ProcessKey, bool)>>,
@@ -793,6 +795,11 @@ impl ProcessControl for MockProcesses {
         self.require(process)?;
         lock(&self.running).retain(|p| p.key != process);
         lock(&self.closed).push(process);
+        Ok(())
+    }
+    fn kill(&self, process: ProcessKey) -> Result<(), WatchError> {
+        self.close(process)?;
+        lock(&self.killed).push(process);
         Ok(())
     }
     fn suspend(&self, process: ProcessKey) -> Result<(), WatchError> {

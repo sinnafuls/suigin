@@ -5,6 +5,12 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 
 ## [Unreleased]
 
+### Changed
+
+- Stopping a client in the app (Close client, Close all, the Running row, the close hotkey, the API and remote) ends that
+  one process at once instead of asking Roblox to close. The watcher's own closes (hung, never joined, disconnected,
+  memory, timed) still ask the window first. The tray process is never ended this way.
+
 ### Added
 
 - **Scripts** page in the sidebar (Ctrl+5): keep scripts in the app in the same editor as Config, write or import them

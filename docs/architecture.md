@@ -64,8 +64,13 @@ Constructors the engine and front ends rely on. Errors are the `ram-core` types.
   (`ram_watch::ages`). A gap of more than 30 s over the scan interval, such as
   sleep, counts as one interval and ends every "not responding" streak.
 - A client is closed only through `ProcessControl::close`, at most once and for
-  one reason per scan. Log silence never closes anything, and neither does a
-  missing log. Presence is shown and never taken as proof of a local client.
+  one reason per scan. A rule's close asks the window first (`WM_CLOSE`) and
+  ends the process only if it stays open. A stop the user asked for (Close
+  client, Close all, the close hotkey, the API and remote, a rotation or done
+  hand-over) goes through `ProcessControl::kill` instead: it ends that one
+  process at once and never asks the window, but still refuses Roblox's tray
+  process. Log silence never closes anything, and neither does a missing log.
+  Presence is shown and never taken as proof of a local client.
 - A close for a fault (disconnected, low memory, wrong title, not responding,
   never joined, PC memory) goes to `RelaunchTracker`. One for a choice of the
   user (at home, instance limit, timed close, timed restart) does not. A timed

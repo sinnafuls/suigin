@@ -79,6 +79,9 @@ impl ProcessControl for OwnOnly {
     fn close(&self, process: ProcessKey) -> Result<(), WatchError> {
         self.own(process)?.close(process)
     }
+    fn kill(&self, process: ProcessKey) -> Result<(), WatchError> {
+        self.own(process)?.kill(process)
+    }
     fn suspend(&self, process: ProcessKey) -> Result<(), WatchError> {
         self.own(process)?.suspend(process)
     }

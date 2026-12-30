@@ -428,6 +428,11 @@ pub trait ProcessControl: Send + Sync {
     fn close_tray(&self) -> Result<(), WatchError>;
     /// Asks the window to close, then ends the process if it stays open.
     fn close(&self, process: ProcessKey) -> Result<(), WatchError>;
+    /// Ends the process at once, without asking its window: for a stop the
+    /// user asked for. Roblox's tray process is still left alone.
+    fn kill(&self, process: ProcessKey) -> Result<(), WatchError> {
+        self.close(process)
+    }
     /// Stops every thread of the process until [`Self::resume`].
     fn suspend(&self, process: ProcessKey) -> Result<(), WatchError>;
     fn resume(&self, process: ProcessKey) -> Result<(), WatchError>;

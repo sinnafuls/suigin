@@ -211,11 +211,29 @@ impl Clients {
     }
 
     async fn close(&self, process: ProcessKey) -> Result<(), EngineError> {
+        self.end(process, false).await
+    }
+
+    /// Ends the process at once, without asking its window: a stop the user
+    /// asked for.
+    async fn kill(&self, process: ProcessKey) -> Result<(), EngineError> {
+        self.end(process, true).await
+    }
+
+    async fn end(&self, process: ProcessKey, at_once: bool) -> Result<(), EngineError> {
         lock(&self.watch).expect_exit(process);
         self.stop_reading(Some(process));
         self.thaw(process);
         let processes = Arc::clone(&self.processes);
-        match blocking(move || processes.close(process)).await? {
+        let ended = blocking(move || {
+            if at_once {
+                processes.kill(process)
+            } else {
+                processes.close(process)
+            }
+        })
+        .await?;
+        match ended {
             Ok(()) | Err(WatchError::Gone) => Ok(()),
             Err(error) => {
                 lock(&self.watch).still_running(process);
@@ -768,7 +786,8 @@ impl Engine {
         Ok(all.map(|(id, status)| (*id, status.clone())).collect())
     }
 
-    /// Closes a client because the user asked. It is not relaunched.
+    /// Closes a client because the user asked. It is not relaunched, and the
+    /// process ends at once without asking its window.
     pub async fn close_client(&self, process: ProcessKey) -> Result<(), EngineError> {
         let clients = self.clients()?;
         let account = {
@@ -785,7 +804,7 @@ impl Engine {
         if let Some(account) = account {
             clients.queue.cancel(account);
         }
-        clients.close(process).await
+        clients.kill(process).await
     }
 
     /// What is running now: the account, where it was sent and its window.
