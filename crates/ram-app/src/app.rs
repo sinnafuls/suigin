@@ -50,6 +50,8 @@ const MAX_NOTICES: usize = 8;
 /// What the app needs from the desktop, replaced in tests.
 pub(crate) struct Platform {
     pub clipboard: Box<dyn FnMut() -> Option<SecretString>>,
+    /// Blocks until the user chose a script file or gave up. It is only read.
+    pub pick_script_file: Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>,
     /// Blocks until the user chose a file or gave up.
     pub pick_file: Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>,
     /// The same for a text file of cookies. It is only read.
@@ -78,6 +80,14 @@ impl Platform {
                 rfd::FileDialog::new()
                     .set_title("Choose AccountData.json of the original app")
                     .add_filter("Account file or backup", &["json", "backup", "bak"])
+                    .add_filter("All files", &["*"])
+                    .pick_file()
+            }),
+            pick_script_file: Arc::new(|| {
+                rfd::FileDialog::new()
+                    .set_title("Choose a script")
+                    .add_filter("Luau scripts", &["lua", "luau"])
+                    .add_filter("Text files", &["txt"])
                     .add_filter("All files", &["*"])
                     .pick_file()
             }),
@@ -291,6 +301,7 @@ pub(crate) struct App {
     pub config: ConfigPage,
     pub groups: GroupsPage,
     pub scripts: ScriptsPage,
+    pub script_view: crate::view::ScriptsView,
     /// The account tools, while that subpage is open.
     pub tools: Option<Tools>,
 
@@ -367,6 +378,7 @@ impl App {
             config: ConfigPage::default(),
             groups: GroupsPage::default(),
             scripts: ScriptsPage::default(),
+            script_view: crate::view::ScriptsView::default(),
             tools: None,
             favourites: Vec::new(),
             recent: Vec::new(),
@@ -591,6 +603,8 @@ impl App {
         self.load_schedules();
         self.load_groups();
         self.load_scripts();
+        self.script_view
+            .follow(self.engine.script_library().unwrap_or_default());
         self.time_presence();
         self.sync_services();
     }
@@ -1356,6 +1370,12 @@ impl App {
             self.dialog = Some(Dialog::ConfigUnsaved);
             return;
         }
+        if self.script_view.dirty() {
+            self.dialog = Some(Dialog::Scripts(crate::view::ScriptDialog::Leave {
+                to: crate::view::scripts::LeaveTo::Exit,
+            }));
+            return;
+        }
         if let Some(id) = self.unsavable_draft() {
             self.page = Page::Accounts;
             self.selection.set(id);
@@ -1730,6 +1750,13 @@ fn set_risky(settings: &mut Settings, risk: Risk, on: bool) {
         Risk::KeepAwake => {
             settings.power.keep_awake = on;
             settings.power.notice_accepted |= on;
+        }
+        Risk::AccountScripts => {
+            settings.scripts.per_account = on;
+            settings.scripts.per_account_accepted |= on;
+            if !on {
+                settings.scripts.per_account_accepted = false;
+            }
         }
         Risk::CloseTray => {
             settings.privacy.close_tray = on;

@@ -39,6 +39,7 @@ mod remote;
 mod safety;
 mod screens_games;
 mod screens_presets;
+mod scripts;
 mod settings_search;
 mod signin_list;
 mod states;
@@ -204,6 +205,7 @@ impl Rig {
         let platform = Platform {
             clipboard: Box::new(move || Some(text.lock().unwrap().as_str().into())),
             pick_file: Arc::new(|| None),
+            pick_script_file: Arc::new(|| None),
             pick_cookie_file: Arc::new(|| None),
             browser: None,
             copy_secret: Arc::new({
@@ -1023,6 +1025,7 @@ fn tab_goes_through_the_title_bar_from_left_to_right() {
         "Groups",
         "Games",
         "Schedules",
+        "Scripts",
         "Settings",
         "Filter accounts",
         "Sort",

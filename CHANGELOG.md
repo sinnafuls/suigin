@@ -5,6 +5,14 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 
 ## [Unreleased]
 
+### Added
+
+- **Scripts** page in the sidebar (Ctrl+5): keep scripts in the app in the same editor as Config, write or import them
+  from `.lua`/`.luau` files, and give each one the accounts whose client runs it. Nothing runs until **Run scripts in your
+  accounts' clients** is on in Settings, Scripts, behind its own notice. Then Suigin writes `suigin-account-*.lua` into
+  the autoexec folder of the approved script host for each account it is given to; every client loads it and only the
+  right account runs it. Your own files there are kept. Unverified on live Roblox.
+
 ### Fixed
 
 - The account menu is no longer cut off at the edge of a small window: it opens in a window of its own.

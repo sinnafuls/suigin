@@ -11,14 +11,17 @@ use ram_core::goals::{Goal as ScriptGoal, GoalProfile, Stats};
 use ram_core::instance::ProcessKey;
 use ram_core::schedule::ListOwner;
 use ram_core::scripts::{
-    AccountScripts, Heartbeat, HostControl, HostKind, STALE_AFTER, ScriptHost, ScriptSettings,
-    ScriptStatus, StatsRead,
+    AccountScript, AccountScripts, Heartbeat, HostControl, HostKind, MAX_SCRIPT_ACCOUNTS,
+    MAX_SCRIPT_BYTES, MAX_SCRIPTS, STALE_AFTER, ScriptHost, ScriptSettings, ScriptStatus,
+    StatsRead, account_file_name, account_script_text, script_name_problem,
 };
 use ram_core::settings::RemoteScope;
+use ram_core::traits::VaultData;
 use ram_core::{AccountId, ApiError, Event, SecretString, Severity, StateKind, UserId, WatchError};
 use ram_watch::workspace;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
+use uuid::Uuid;
 
 use super::{Clients, blocking, lock};
 use crate::{Engine, EngineError, store};
@@ -115,6 +118,28 @@ fn beat_time(bytes: &[u8], username: &str) -> Option<OffsetDateTime> {
     let beat: serde_json::Value = serde_json::from_slice(bytes).ok()?;
     let ours = beat["playerName"].as_str()?.eq_ignore_ascii_case(username);
     ours.then(|| OffsetDateTime::parse(beat["time"].as_str()?, &Rfc3339).ok())?
+}
+
+/// The per-account files to write, one per account and script that runs for
+/// it, while the setting is on. Nothing while it is off.
+fn placed_files(data: &VaultData) -> Vec<(String, String)> {
+    let scripts = &data.settings.scripts;
+    if !scripts.per_account_on() {
+        return Vec::new();
+    }
+    let mut files: Vec<(String, String)> = Vec::new();
+    for record in &data.accounts {
+        let account = &record.account;
+        for script in &scripts.library {
+            if script.accounts.contains(&account.id) {
+                files.push((
+                    account_file_name(account.id, script.id),
+                    account_script_text(account.user_id, &script.name, &script.body),
+                ));
+            }
+        }
+    }
+    files
 }
 
 #[derive(Default)]
@@ -215,6 +240,11 @@ impl Engine {
         env.ok_or_else(|| refused("Script hosts are not available here."))
     }
 
+    /// Whether the desktop app gave access to script hosts.
+    pub(crate) fn has_host_env(&self) -> bool {
+        self.scripted.env.get().is_some()
+    }
+
     pub fn script_status(&self) -> ScriptStatus {
         lock(&self.scripted.inner).status.clone()
     }
@@ -236,6 +266,110 @@ impl Engine {
                 .collect()
         })
         .await
+    }
+
+    /// Every script of the library, newest name order as saved.
+    pub fn script_library(&self) -> Result<Vec<AccountScript>, EngineError> {
+        self.store
+            .read(|data| data.settings.scripts.library.clone())
+    }
+
+    /// Adds a script, or saves the changed one with its id. Refused while the
+    /// script is not valid. Files for its accounts follow at once.
+    pub async fn save_script(
+        &self,
+        mut script: AccountScript,
+    ) -> Result<AccountScript, EngineError> {
+        let name = script.name.trim();
+        if let Some(why) = script_name_problem(name) {
+            return Err(refused(why));
+        }
+        if script.body.len() > MAX_SCRIPT_BYTES {
+            return Err(refused("A script has at most 64 KB of text."));
+        }
+        script.name = name.to_owned();
+        let kept = script.clone();
+        let saved: AccountScript = self
+            .change(|data| -> Result<AccountScript, EngineError> {
+                let scripts = &mut data.settings.scripts;
+                let existing = scripts.library.iter().position(|s| s.id == kept.id);
+                let same = scripts
+                    .library
+                    .iter()
+                    .any(|s| s.id != kept.id && s.name.to_lowercase() == kept.name.to_lowercase());
+                if same {
+                    return Err(refused("There is already a script with that name."));
+                }
+                if existing.is_none() && scripts.library.len() >= MAX_SCRIPTS {
+                    return Err(refused("The script library is full: at most 200 scripts."));
+                }
+                let known: HashSet<AccountId> =
+                    data.accounts.iter().map(|r| r.account.id).collect();
+                let mut accounts: Vec<AccountId> = Vec::new();
+                for id in &kept.accounts {
+                    if known.contains(id) && !accounts.contains(id) {
+                        accounts.push(*id);
+                    }
+                }
+                if accounts.len() > MAX_SCRIPT_ACCOUNTS {
+                    return Err(refused("A script can be given to at most 10000 accounts."));
+                }
+                let mut saved = kept.clone();
+                saved.accounts = accounts;
+                match existing {
+                    Some(at) => scripts.library[at] = saved.clone(),
+                    None => scripts.library.push(saved.clone()),
+                }
+                Ok(saved)
+            })
+            .await??;
+        self.sync_scripts().await?;
+        Ok(saved)
+    }
+
+    /// Removes a script from the library and the files it had for accounts.
+    pub async fn delete_script(&self, id: Uuid) -> Result<(), EngineError> {
+        self.change(|data| data.settings.scripts.library.retain(|s| s.id != id))
+            .await?;
+        self.sync_scripts().await
+    }
+
+    /// Replaces the accounts a script runs for. Unknown accounts are left out.
+    pub async fn set_script_accounts(
+        &self,
+        id: Uuid,
+        accounts: &[AccountId],
+    ) -> Result<(), EngineError> {
+        let found = self
+            .change(|data| -> Result<bool, EngineError> {
+                let known: HashSet<AccountId> =
+                    data.accounts.iter().map(|r| r.account.id).collect();
+                let mut kept: Vec<AccountId> = Vec::new();
+                for account in accounts {
+                    if known.contains(account) && !kept.contains(account) {
+                        kept.push(*account);
+                    }
+                }
+                kept.truncate(MAX_SCRIPT_ACCOUNTS);
+                match data
+                    .settings
+                    .scripts
+                    .library
+                    .iter_mut()
+                    .find(|s| s.id == id)
+                {
+                    Some(script) => {
+                        script.accounts = kept;
+                        Ok(true)
+                    }
+                    None => Ok(false),
+                }
+            })
+            .await??;
+        if !found {
+            return Err(refused("That script is no longer in the library."));
+        }
+        self.sync_scripts().await
     }
 
     /// What a folder the user typed holds.
@@ -293,6 +427,7 @@ impl Engine {
         let for_disk = settings.clone();
         let keep = approved.clone();
         let clear = saved.is_ok();
+        let placed = self.store.read(placed_files)?;
         let (files, left) = blocking(move || {
             let (mut files, mut left) = (Vec::new(), HashSet::new());
             for pair in folders {
@@ -310,6 +445,15 @@ impl Engine {
                     }
                 }
                 let mut synced = workspace::sync(&pair.0, &pair.1, wanted);
+                if wanted.is_some() {
+                    // Off means none: what was written for accounts goes.
+                    let wanted_files: &[(String, String)] = if for_disk.per_account_on() {
+                        &placed
+                    } else {
+                        &[]
+                    };
+                    synced.extend(workspace::sync_accounts(&pair.0, &pair.1, wanted_files));
+                }
                 if wanted.is_some() && !remote {
                     synced.extend(workspace::clear_remote(&pair.0, &pair.1));
                 }

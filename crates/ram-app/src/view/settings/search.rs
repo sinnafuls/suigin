@@ -171,6 +171,8 @@ pub(crate) static INDEX: &[Entry] = &[
     e(Tab::Scripts, "Tracker identity (optional, not a secret)", "", "remote loader"),
     e(Tab::Scripts, "Game change", "Runs code from the internet in every client.", "remote loader script"),
     e(Tab::Scripts, "Game change address", "", "remote loader url"),
+    e(Tab::Scripts, "Run scripts in your accounts' clients", "Off. The Scripts page keeps your scripts, and no client runs them.", "autoexec per-account executor luau"),
+    e(Tab::Scripts, "Scripts page", "Write a script, then choose the accounts whose client runs it.", "library editor luau"),
 
     e(Tab::LocalApi, "Let other programs control this app", "Only programs on this PC could connect.", "local api http enable mcp"),
     e(Tab::LocalApi, "Port", "", "api"),

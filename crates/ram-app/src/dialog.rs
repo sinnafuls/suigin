@@ -17,7 +17,9 @@ use crate::quick_login::{AddAccount, QuickLogin};
 use crate::refused::Anyway;
 use crate::signin_list::LoginWindow;
 use crate::view::batch::BatchDialog;
-use crate::view::{GameDialog, GroupDialog, PaletteState, ScheduleDialog, ToolDialog, Transfer};
+use crate::view::{
+    GameDialog, GroupDialog, PaletteState, ScheduleDialog, ScriptDialog, ToolDialog, Transfer,
+};
 
 /// The text of a password or cookie field. Wiped when dropped.
 #[derive(Default)]
@@ -151,6 +153,8 @@ pub(crate) enum Risk {
     InstallIds,
     CloseTray,
     KeepAwake,
+    /// A script of the library in its accounts' clients.
+    AccountScripts,
 }
 
 impl Risk {
@@ -180,6 +184,7 @@ impl Risk {
             Self::InstallIds => "Reset Roblox's install IDs?",
             Self::CloseTray => "Close Roblox's tray process?",
             Self::KeepAwake => "Keep this PC from sleeping?",
+            Self::AccountScripts => "Run scripts in your accounts' clients?",
         }
     }
 
@@ -360,6 +365,20 @@ impl Risk {
                     "The lid, the power button and a chosen Sleep still do what Windows is set to.",
                 ],
             ),
+            Self::AccountScripts => (
+                "For each account you give a script to, Suigin writes a small file into the \
+                 autoexec folder of the script host you approved. It runs your script only in \
+                 that account's client. Every client loads it, and those of other accounts do \
+                 nothing.",
+                &[
+                    "A script runs signed in as the account. One you did not write can do \
+                     anything that account can.",
+                    "Running scripts is against Roblox's rules and can get accounts banned.",
+                    "Suigin writes only files named suigin-account-*.lua, and an executor that \
+                     reads .luau only may not run them. This has not been tested on live \
+                     Roblox.",
+                ],
+            ),
             Self::CloseTray => (
                 "When only Roblox\u{2019}s idle tray process is in the way of a cleanup, \
                  Suigin ends it. Never while a client is open.",
@@ -436,6 +455,7 @@ pub(crate) enum Dialog {
     Tool(ToolDialog),
     Schedule(ScheduleDialog),
     Groups(GroupDialog),
+    Scripts(ScriptDialog),
     Browser(BrowserSignIn),
     BrowserAt(BrowserAt),
     /// Asks before a password or cookie is copied.

@@ -278,6 +278,14 @@ Constructors the engine and front ends rely on. Errors are the `ram-core` types.
   when the next account can start. An account with an enforcement state or kick code is not marked.
 - The condition endpoint is sent `{"user_id": n}` under the completion webhook's rules, at most once a minute for an
   account, and must answer `{"met": true}`.
+- A library of the user's own scripts (`AccountScript`) lives in the vault, with the accounts each runs for. The
+  Scripts page edits them; `save_script`, `set_script_accounts`, `delete_script` and `remove_accounts` keep it in line,
+  and `set_settings` keeps the library, so a stale settings draft cannot change it.
+- With `ScriptSettings::per_account_on` (off until its own notice is accepted), `sync_scripts` writes one file per
+  account and script, `suigin-account-<account id>-<script id>.lua`, into each approved autoexec folder. Its guard runs
+  the script only in the client whose `LocalPlayer.UserId` is the account's; other clients load it and stop. Turning
+  the setting off, unassigning, deleting, removing the account or the host removes those files only. A file's name
+  carries no user name or secret.
 - Only the desktop app does any of this (`Engine::scripts_with`).
 
 ## Server regions and password lines

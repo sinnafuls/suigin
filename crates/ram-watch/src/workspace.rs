@@ -28,6 +28,8 @@ const NAMES: [&str; 4] = [
 /// Scripts a remote command wrote start with this, so that only they can be
 /// replaced or removed by one.
 const REMOTE: &str = "suigin-remote-";
+/// Suigin's files for one account and one script start with this.
+const ACCOUNT: &str = "suigin-account-";
 const BOM: &[u8] = b"\xEF\xBB\xBF";
 const REPARSE_POINT: u32 = 0x400;
 /// How far below a root folders are looked for, and how many are looked at.
@@ -310,6 +312,70 @@ pub fn clear_remote(root: &Path, folder: &Path) -> Vec<SyncedFile> {
     remove_remote(folder)
 }
 
+/// Whether `name` is one of the files Suigin writes for one account and one
+/// script, and nothing else: no folder part, no other extension.
+fn is_account_file(name: &str) -> bool {
+    name.starts_with(ACCOUNT)
+        && name.ends_with(".lua")
+        && name.len() > ACCOUNT.len() + ".lua".len()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// Brings the per-account scripts in one approved folder in line with
+/// `wanted`, each a file name and its text. Files Suigin wrote there for an
+/// account or script that is no longer assigned are removed. Nothing else in
+/// the folder is touched.
+pub fn sync_accounts(root: &Path, folder: &Path, wanted: &[(String, String)]) -> Vec<SyncedFile> {
+    if matches!(folder.try_exists(), Ok(false)) {
+        return Vec::new();
+    }
+    if !inside(root, folder) {
+        return vec![SyncedFile {
+            path: folder.to_owned(),
+            problem: Some("It is gone, or a link now leads out of the approved folder.".to_owned()),
+        }];
+    }
+    let mut files = Vec::new();
+    for (name, text) in wanted {
+        if !is_account_file(name) {
+            continue;
+        }
+        let path = folder.join(name);
+        let problem = put(&path, text).err().map(|e| said(&e));
+        files.push(SyncedFile { path, problem });
+    }
+    files.extend(remove_account_files(folder, |name| {
+        wanted.iter().any(|(wanted, _)| wanted == name)
+    }));
+    files
+}
+
+/// Removes the per-account files in `folder` that `keep` does not name.
+fn remove_account_files(folder: &Path, keep: impl Fn(&str) -> bool) -> Vec<SyncedFile> {
+    let mut files = Vec::new();
+    let Ok(found) = fs::read_dir(folder) else {
+        return files;
+    };
+    for entry in found.flatten() {
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if !is_account_file(&name) || keep(&name) {
+            continue;
+        }
+        let path = entry.path();
+        if let Err(error) = remove(&path) {
+            files.push(SyncedFile {
+                path,
+                problem: Some(said(&error)),
+            });
+        }
+    }
+    files
+}
+
 /// Brings Suigin's scripts in one approved folder in line with the settings.
 /// With `settings` as `None`, all of them are removed.
 pub fn sync(root: &Path, folder: &Path, settings: Option<&ScriptSettings>) -> Vec<SyncedFile> {
@@ -321,7 +387,11 @@ pub fn sync(root: &Path, folder: &Path, settings: Option<&ScriptSettings>) -> Ve
     }
     let mut files = match settings {
         Some(_) => Vec::new(),
-        None => remove_remote(folder),
+        None => {
+            let mut files = remove_remote(folder);
+            files.extend(remove_account_files(folder, |_| false));
+            files
+        }
     };
     let wanted = settings.map(wanted).unwrap_or_default();
     for (name, wanted) in NAMES.into_iter().zip(wanted) {

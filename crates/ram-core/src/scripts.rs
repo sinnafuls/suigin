@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{AccountId, WatchError};
+use uuid::Uuid;
+
+use crate::{AccountId, UserId, WatchError};
 
 /// A heartbeat or stats file that has not moved on for this long, while the PC
 /// was awake, is stale. The script writes every few seconds; loading screens and
@@ -79,6 +81,13 @@ pub struct ScriptSettings {
     /// Written into the tracker's script when not empty. Not a secret.
     pub tracker_id: String,
     pub game_change: RemoteLoader,
+    /// Scripts the user wrote or brought in, kept in the vault, and which
+    /// accounts each runs for.
+    pub library: Vec<AccountScript>,
+    /// Per-account scripts are written into the approved folders. Off until
+    /// its own notice is accepted.
+    pub per_account: bool,
+    pub per_account_accepted: bool,
 }
 
 impl ScriptSettings {
@@ -113,6 +122,12 @@ impl ScriptSettings {
         self.stats = false;
         self.tracker.accepted_url = None;
         self.game_change.accepted_url = None;
+        self.per_account = false;
+        self.per_account_accepted = false;
+    }
+
+    pub fn per_account_on(&self) -> bool {
+        self.per_account && self.per_account_accepted
     }
 }
 
@@ -181,4 +196,81 @@ pub trait HostControl: Send + Sync {
     fn start(&self, exe: &Path) -> Result<(), WatchError>;
     /// Ends every process of exactly this program.
     fn stop(&self, exe: &Path) -> Result<(), WatchError>;
+}
+
+/// The most a script may be, in bytes of text.
+pub const MAX_SCRIPT_BYTES: usize = 64 * 1024;
+/// Scripts the library holds.
+pub const MAX_SCRIPTS: usize = 200;
+/// Accounts one script may be given to.
+pub const MAX_SCRIPT_ACCOUNTS: usize = 10_000;
+/// Characters of a script's name.
+pub const MAX_SCRIPT_NAME_CHARS: usize = 60;
+
+/// One script of the library and the accounts it runs for. It is code, not a
+/// secret, and the vault keeps it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountScript {
+    pub id: Uuid,
+    pub name: String,
+    pub body: String,
+    /// The accounts whose clients run it.
+    pub accounts: Vec<AccountId>,
+}
+
+/// What is wrong with a script's name, or `None` when it can be saved.
+pub fn script_name_problem(name: &str) -> Option<&'static str> {
+    let name = name.trim();
+    if name.is_empty() {
+        Some("Give the script a name.")
+    } else if name.chars().count() > MAX_SCRIPT_NAME_CHARS {
+        Some("A script's name has at most 60 characters.")
+    } else if name.chars().any(char::is_control) {
+        Some("A script's name has no control characters.")
+    } else {
+        None
+    }
+}
+
+/// The file name, under `suigin-account-`, that holds one script for one
+/// account. The account's own ID is the stable part; its Roblox user ID is in
+/// the file's guard and changes with a different sign-in.
+pub fn account_file_name(account: AccountId, script: Uuid) -> String {
+    format!("suigin-account-{account}-{script}.lua")
+}
+
+/// The guard at the top of every file Suigin writes for one account: it runs
+/// only in the client signed in as `user`. Every other client that loads it
+/// does nothing.
+pub fn account_guard(user: UserId) -> String {
+    format!(
+        "-- Written by Suigin for one account. Runs only in that account's client.\n\
+         local ok, players = pcall(function() return game:GetService(\"Players\") end)\n\
+         local me = ok and players and players.LocalPlayer\n\
+         if not me or tostring(me.UserId) ~= \"{}\" then return end\n",
+        user.0
+    )
+}
+
+/// The file Suigin writes for one account and one script: the guard, the
+/// script's name as a comment on one line, then the script itself.
+pub fn account_script_text(user: UserId, name: &str, body: &str) -> String {
+    let body = body.strip_prefix('\u{feff}').unwrap_or(body);
+    let name: String = name
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    format!(
+        "{}{}\n{body}",
+        account_guard(user),
+        format_args!("-- {name}")
+    )
+}
+
+/// The Roblox user a file Suigin wrote runs for, read back from its guard.
+pub fn guarded_user(text: &str) -> Option<UserId> {
+    let at = text.find("~= \"")? + 4;
+    let rest = &text[at..];
+    let end = rest.find('"')?;
+    rest[..end].parse().ok().map(UserId)
 }

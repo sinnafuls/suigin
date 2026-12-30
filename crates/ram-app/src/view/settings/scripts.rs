@@ -126,7 +126,39 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
         );
     });
     remote(app, ui);
+    per_account(app, ui);
     results(app, ui);
+}
+
+/// Scripts of the library, each written into the approved folders for the
+/// accounts it is given to. Off until its own notice is accepted.
+fn per_account(app: &mut App, ui: &mut Ui) {
+    let on = app.editing.scripts.per_account_on();
+    let saved = app.settings.scripts.per_account_on();
+    section(ui, "Scripts for each account", |ui| {
+        risky(
+            app,
+            ui,
+            Risk::AccountScripts,
+            on,
+            "Run scripts in your accounts' clients",
+            if saved {
+                "On. Scripts on the Scripts page are written into the approved folders."
+            } else {
+                "Off. The Scripts page keeps your scripts, and no client runs them."
+            },
+        );
+        setting_row(
+            ui,
+            "Scripts page",
+            "Write a script, then choose the accounts whose client runs it.",
+            |ui, _| {
+                if ui.add(Button::new("Open Scripts")).clicked() {
+                    app.open_page(crate::app::Page::Scripts);
+                }
+            },
+        );
+    });
 }
 
 fn hosts(app: &mut App, ui: &mut Ui) {

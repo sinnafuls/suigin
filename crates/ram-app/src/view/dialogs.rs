@@ -94,6 +94,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) -> Option<Rect> {
         Dialog::Import(d) if matches!(d.step, ImportStep::Choose) => 660.0,
         Dialog::Import(_) => 600.0,
         Dialog::QuickLogin(_) => 360.0,
+        Dialog::Scripts(crate::view::ScriptDialog::Leave { .. }) => 460.0,
         _ => 420.0,
     };
     let mut act = None;
@@ -249,6 +250,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) -> Option<Rect> {
         Dialog::Transfer(d) => act = super::transfer::dialog(app, ui, d).map(Act::Run),
         Dialog::Schedule(d) => act = super::schedules::dialog(app, ui, d).map(Act::Run),
         Dialog::Groups(d) => act = super::groups::dialog(app, ui, d).map(Act::Run),
+        Dialog::Scripts(d) => act = super::scripts::dialog(app, ui, d).map(Act::Run),
         Dialog::Browser(d) => match d.account.map(|id| app.name_of(id)) {
             Some(name) => {
                 widgets::dialog_title(ui, &format!("Sign in to {name} again"));

@@ -15,6 +15,7 @@ use time::macros::datetime;
 
 use super::*;
 
+mod account_scripts;
 mod arrange;
 mod ban;
 mod challenges;

@@ -52,6 +52,7 @@ or 11 (x64). The programs have no code-signing certificate, so Windows may warn 
 | **Windows** | A grid with a fixed size or gaps, usernames in window titles, no minimise or maximise buttons, global hotkeys, and per-account CPU limits and mute. Off by default. |
 | **Games** | Search games, browse servers, create a free private server, find a player and keep favourites. |
 | **Script hosts** | For a script host you already use: Suigin's heartbeat and stats scripts in folders you approve, and goals that mark an account as finished. Running one is against Roblox's rules. Off by default. |
+| **Scripts** | Keep your scripts in the app and give each one the accounts whose client runs it, from the approved script host's autoexec folder. Unverified on live Roblox. Off by default. |
 | **Security checks** | A check at launch stops and asks you. You can opt in to answering proof-of-work puzzles, or to a solver you run or pay for. Unverified on live Roblox. Off by default. |
 | **FPS unlocker** | Starts another maker's unlocker you point to while clients run. It may change Roblox's memory. Off by default. |
 | **Error reports** | Copy a report without account data, or have warnings and errors sent to your own `https` address. Sending is off by default. |

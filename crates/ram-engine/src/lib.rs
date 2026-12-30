@@ -463,8 +463,13 @@ impl Engine {
             data.accounts.retain(|r| !ids.contains(&r.account.id));
             data.schedules.forget(ids);
             data.grouping.forget(ids);
+            for script in &mut data.settings.scripts.library {
+                script.accounts.retain(|id| !ids.contains(id));
+            }
         })
-        .await
+        .await?;
+        // Their files go with them, and no longer wait for the next visit.
+        self.sync_scripts().await
     }
 
     /// Accounts missing from `order` keep their relative order at the end.
@@ -727,6 +732,7 @@ impl Engine {
 
     pub async fn set_settings(&self, settings: Settings) -> Result<(), EngineError> {
         let before = self.settings()?.remote;
+        let scripts_before = self.settings()?.scripts;
         // What a server wrote goes with its permission, or with the server.
         let taken_back = before.allows(RemoteScope::Scripts)
             && (!settings.remote.allows(RemoteScope::Scripts)
@@ -737,15 +743,24 @@ impl Engine {
                 // so that a save made meanwhile cannot undo or add one.
                 let hosts = std::mem::take(&mut data.settings.scripts.hosts);
                 let retired = std::mem::take(&mut data.settings.scripts.retired);
+                let library = std::mem::take(&mut data.settings.scripts.library);
                 data.settings = settings;
                 data.settings.scripts.hosts = hosts;
                 data.settings.scripts.retired = retired;
+                // Scripts are saved and deleted by their own calls only.
+                data.settings.scripts.library = library;
             })
             .await;
         if taken_back {
             self.clear_remote_scripts().await;
         }
-        saved
+        saved?;
+        let after = self.settings()?.scripts;
+        let turned = scripts_before.per_account_on() != after.per_account_on();
+        if turned && self.has_host_env() {
+            self.sync_scripts().await?;
+        }
+        Ok(())
     }
 
     /// The bearer token of the local API. `None` until one is made.
