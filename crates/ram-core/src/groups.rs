@@ -148,6 +148,11 @@ pub struct GroupConfig {
     pub rotation: GroupRotation,
     /// Rejoin rules for the group's accounts that follow the group. Off by default.
     pub relaunch: RelaunchPolicy,
+    /// Gives each client open for this group an even share of the PC's
+    /// processors. An account with its own processor limit keeps that.
+    pub split_processors: bool,
+    /// Frame-rate cap for this group's clients that have none of their own.
+    pub fps_cap: Option<u16>,
 }
 
 /// Every group there is: those of the accounts, and those with settings that

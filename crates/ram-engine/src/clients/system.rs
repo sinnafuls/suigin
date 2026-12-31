@@ -48,12 +48,21 @@ struct Dealt {
     ours: bool,
 }
 
+/// What was last asked of Windows about one client's processors.
+#[derive(Clone, PartialEq, Eq)]
+enum Applied {
+    /// Its own limit, or the default, as the `slot`-th client to take one.
+    Fixed { limit: u32, slot: usize },
+    /// An even share of the processors of the group it plays in.
+    Split { limit: u32, first: usize },
+}
+
 #[derive(Default)]
 pub(super) struct State {
     /// Windows that had their one chance to be sized.
     sized: HashSet<ProcessKey>,
-    /// The limit in force and which share of the processors it took.
-    limited: HashMap<ProcessKey, (u32, usize)>,
+    /// What was last asked of each client's processors.
+    limited: HashMap<ProcessKey, Applied>,
     /// Audio sessions already dealt with. Each is changed once per change of
     /// the setting: what the user does in the Windows mixer stands.
     heard: HashMap<ProcessKey, HashMap<String, Dealt>>,
@@ -71,6 +80,9 @@ struct Wanted {
     alias: String,
     saved_window: bool,
     cpu_limit: Option<u32>,
+    /// The group whose processors its clients share evenly, when it plays in
+    /// one that splits them and has no limit of its own.
+    split: Option<String>,
     mute: bool,
 }
 
@@ -93,14 +105,8 @@ fn notice(message: &str, next_step: &str) -> Event {
     }
 }
 
-/// The processors for the client that takes share `slot`: one per core before a
-/// second one on any core, and the next client goes on where this one ends.
-/// Empty, which is no limit, when `limit` leaves none out.
-fn share(cpus: &[Cpu], limit: u32, slot: usize) -> Vec<u32> {
-    let limit = limit as usize;
-    if limit >= cpus.len() {
-        return Vec::new();
-    }
+/// The logical processors, one per core before a second one on any core.
+fn ranked_cpus(cpus: &[Cpu]) -> Vec<u32> {
     let mut seen: HashMap<u32, u32> = HashMap::new();
     let mut ranked: Vec<_> = cpus
         .iter()
@@ -111,9 +117,50 @@ fn share(cpus: &[Cpu], limit: u32, slot: usize) -> Vec<u32> {
         })
         .collect();
     ranked.sort_unstable();
+    ranked.into_iter().map(|(_, _, id)| id).collect()
+}
+
+/// The processors for the client that takes share `slot`: one per core before a
+/// second one on any core, and the next client goes on where this one ends.
+/// Empty, which is no limit, when `limit` leaves none out.
+fn share(ranked: &[u32], limit: u32, slot: usize) -> Vec<u32> {
+    let limit = limit as usize;
+    if limit >= ranked.len() {
+        return Vec::new();
+    }
+    let first = (slot * limit) % ranked.len();
     (0..limit)
-        .map(|i| ranked[(slot * limit + i) % ranked.len()].2)
+        .map(|i| ranked[(first + i) % ranked.len()])
         .collect()
+}
+
+/// The even share of `total` processors for the client at `at` of `count`, and
+/// where its share starts: every client gets the same, the first few one more.
+fn split_share(total: usize, count: usize, at: usize) -> (usize, usize) {
+    if total == 0 || count == 0 {
+        return (0, 0);
+    }
+    let base = total / count;
+    let extra = total % count;
+    let limit = (base + usize::from(at < extra)).max(1);
+    let first: usize = (0..at)
+        .map(|i| (base + usize::from(i < extra)).max(1))
+        .sum();
+    (limit, first)
+}
+
+/// The logical processors, ranked, read once and kept.
+fn ranks<'a>(
+    tuning: &dyn ClientTuning,
+    cpus: &'a mut Option<Result<Vec<u32>, ()>>,
+) -> Result<&'a [u32], ()> {
+    let read = cpus.get_or_insert_with(|| {
+        tuning
+            .cpus()
+            .map(|all| ranked_cpus(&all))
+            .map_err(|error| tracing::warn!(%error, "the processors could not be read"))
+    });
+    read.as_deref().map_err(|_| ())
 }
 
 impl State {
@@ -222,35 +269,90 @@ impl State {
     // shortcut: a limit set before Suigin restarted is not lifted by switching
     // the setting off, only by restarting that client; upgrade when users ask.
     fn limit_cpus(&mut self, job: &Job, tuning: &dyn ClientTuning, events: &mut Vec<Event>) {
-        let mut cpus = None;
+        // The clients of each group that share its processors, in a fixed order.
+        let mut sharing: HashMap<&str, Vec<ProcessKey>> = HashMap::new();
+        for client in &job.tracked {
+            let group = client
+                .account
+                .and_then(|id| job.wanted.get(&id))
+                .and_then(|w| w.split.as_deref());
+            if let Some(group) = group {
+                sharing.entry(group).or_default().push(client.process);
+            }
+        }
+        for list in sharing.values_mut() {
+            list.sort_by_key(|key| (key.pid, key.started));
+        }
+        let mut cpus: Option<Result<Vec<u32>, ()>> = None;
         for client in &job.tracked {
             let Some(account) = client.account.and_then(|id| job.wanted.get(&id)) else {
                 continue;
             };
-            let applied = self.limited.get(&client.process).copied();
-            if account.cpu_limit == applied.map(|(limit, _)| limit) {
+            let applied = self.limited.get(&client.process).cloned();
+            let want = if let Some(group) = account.split.as_deref() {
+                let list = sharing.get(group).map_or(&[][..], Vec::as_slice);
+                let at = list
+                    .iter()
+                    .position(|key| *key == client.process)
+                    .unwrap_or(0);
+                let total = ranks(tuning, &mut cpus).map_or(0, <[u32]>::len);
+                let (limit, first) = split_share(total, list.len(), at);
+                Some(Applied::Split {
+                    limit: u32::try_from(limit).unwrap_or(u32::MAX),
+                    first,
+                })
+            } else if let Some(limit) = account.cpu_limit {
+                let slot = match applied {
+                    Some(Applied::Fixed { slot, .. }) => slot,
+                    _ => {
+                        let taken: HashSet<usize> = self
+                            .limited
+                            .values()
+                            .filter_map(|a| match a {
+                                Applied::Fixed { slot, .. } => Some(*slot),
+                                Applied::Split { .. } => None,
+                            })
+                            .collect();
+                        (0..).find(|slot| !taken.contains(slot)).unwrap_or(0)
+                    }
+                };
+                Some(Applied::Fixed { limit, slot })
+            } else {
+                None
+            };
+            if want == applied {
                 continue;
             }
-            let slot = applied.map_or_else(
-                || {
-                    let taken: HashSet<_> = self.limited.values().map(|(_, s)| *s).collect();
-                    (0..).find(|slot| !taken.contains(slot)).unwrap_or(0)
-                },
-                |(_, slot)| slot,
-            );
-            let done = match account.cpu_limit {
+            let done = match &want {
                 None => tuning.limit_cpus(client.process, &[]),
-                Some(limit) => cpus
-                    .get_or_insert_with(|| tuning.cpus())
-                    .as_ref()
-                    .map_err(|_| WatchError::AccessDenied)
-                    .and_then(|cpus| tuning.limit_cpus(client.process, &share(cpus, limit, slot))),
+                Some(Applied::Fixed { limit, slot }) => match ranks(tuning, &mut cpus) {
+                    Ok(ranked) => tuning.limit_cpus(client.process, &share(ranked, *limit, *slot)),
+                    Err(()) => Err(WatchError::AccessDenied),
+                },
+                Some(Applied::Split { limit, first }) => match ranks(tuning, &mut cpus) {
+                    Ok(ranked) => {
+                        let limit = *limit as usize;
+                        let ids: Vec<u32> = if limit == 0 || limit >= ranked.len() {
+                            Vec::new()
+                        } else {
+                            (0..limit)
+                                .map(|i| ranked[(first + i) % ranked.len()])
+                                .collect()
+                        };
+                        tuning.limit_cpus(client.process, &ids)
+                    }
+                    Err(()) => Err(WatchError::AccessDenied),
+                },
             };
             // Noted even after a failure, so that it is not tried every scan.
-            match account.cpu_limit {
-                Some(limit) => self.limited.insert(client.process, (limit, slot)),
-                None => self.limited.remove(&client.process),
-            };
+            match want {
+                Some(want) => {
+                    self.limited.insert(client.process, want);
+                }
+                None => {
+                    self.limited.remove(&client.process);
+                }
+            }
             if let Err(error) = done {
                 tracing::warn!(%error, "the CPU limit was not set");
                 if !std::mem::replace(&mut self.told_cpu, true) {
@@ -363,13 +465,37 @@ impl State {
     }
 }
 
-fn wanted(data: &VaultData, account: &Account, window_in_goal: bool) -> Wanted {
+fn wanted(
+    data: &VaultData,
+    account: &Account,
+    window_in_goal: bool,
+    group: Option<&str>,
+) -> Wanted {
     let system = &data.settings.system;
+    // A limit of its own wins; then a group that splits its processors; then
+    // the default. 0 is no limit at all.
+    let split = match account.client.cpu_limit {
+        Some(_) => None,
+        None => group
+            .filter(|name| {
+                data.grouping
+                    .config(name)
+                    .is_some_and(|c| c.split_processors)
+            })
+            .map(str::to_owned),
+    };
+    let cpu_limit = match account.client.cpu_limit {
+        Some(0) => None,
+        Some(limit) => Some(limit),
+        None if split.is_some() => None,
+        None => system.cpu_limit.filter(|&n| n > 0),
+    };
     Wanted {
         username: account.username.clone(),
         alias: account.alias.clone(),
         saved_window: account.window.is_some() || window_in_goal,
-        cpu_limit: account.client.cpu_limit(system),
+        cpu_limit,
+        split,
         mute: account.client.muted(system),
     }
 }
@@ -451,19 +577,29 @@ impl Engine {
         any_client: bool,
     ) -> Result<(), EngineError> {
         let tracked = lock(&clients.watch).tracked();
-        let goals: HashSet<AccountId> = {
+        let (goals, groups) = {
             let watch = lock(&clients.watch);
-            let accounts = tracked.iter().filter_map(|c| c.account);
-            accounts
-                .filter(|&id| watch.goal_of(id).is_some_and(|g| g.window.is_some()))
-                .collect()
+            let mut goals = HashSet::new();
+            let mut groups: HashMap<AccountId, String> = HashMap::new();
+            for id in tracked.iter().filter_map(|c| c.account) {
+                if let Some(goal) = watch.goal_of(id) {
+                    if goal.window.is_some() {
+                        goals.insert(id);
+                    }
+                    if let Some(group) = goal.group {
+                        groups.insert(id, group);
+                    }
+                }
+            }
+            (goals, groups)
         };
         let (settings, wanted) = self.store.read(|data| {
             let wanted = tracked.iter().filter_map(|c| {
                 let account = &store::find(data, c.account?)?.account;
+                let group = groups.get(&account.id).map(String::as_str);
                 Some((
                     account.id,
-                    wanted(data, account, goals.contains(&account.id)),
+                    wanted(data, account, goals.contains(&account.id), group),
                 ))
             });
             (data.settings.clone(), wanted.collect())

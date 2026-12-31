@@ -565,9 +565,19 @@ impl Engine {
         // Read again: the cookie may have been replaced meanwhile. The ticket
         // comes last because it is short-lived.
         let ticket = self.launch_ticket(id).await?;
-        let account = self
+        let (account, group_fps) = self
             .store
-            .read(|data| store::find(data, id).map(|r| r.account.clone()))?
+            .read(|data| {
+                let record = store::find(data, id)?;
+                // A cap of its own wins over the group's; the default launch cap
+                // is used after both.
+                let group_fps = goal
+                    .group
+                    .as_deref()
+                    .and_then(|group| data.grouping.config(group))
+                    .and_then(|config| config.fps_cap);
+                Some((record.account.clone(), group_fps))
+            })?
             .ok_or(EngineError::NoSuchAccount)?;
         // Twelve digits at most, like the website's.
         let tracker = BrowserTrackerId((Uuid::new_v4().as_u128() % 1_000_000_000_000) as u64);
@@ -580,7 +590,7 @@ impl Engine {
             target: resolved,
             ticket,
             tracker,
-            fps_cap: account.fps_cap,
+            fps_cap: account.fps_cap.or(group_fps),
             priority: account.priority,
         };
         let process = clients.launcher.launch(request).await?;

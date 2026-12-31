@@ -5,6 +5,14 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 
 ## [Unreleased]
 
+### Added
+
+- On the Groups page, under Performance: **Split the processors** gives each open client of the group an even share of this
+  PC's processors (an account with its own limit, in Edit, keeps it), and **Frame rate cap** sets one for the group's
+  clients that have none of their own (5 to 240; the default cap in Settings, Launching applies after it). Both can be set
+  in the config editor under the group's section. Opening or closing one of the group's clients shares the processors out
+  again.
+
 ## [1.2.2] - 2026-12-30
 
 ### Changed

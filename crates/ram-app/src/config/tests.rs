@@ -129,6 +129,9 @@ fn values_reach_only_their_group() {
         Some(PlaceId(1234))
     );
     assert!(group("fit_to_screen", "true").fit.is_some());
+    assert!(group("split_processors", "true").split_processors);
+    assert_eq!(group("fps_cap", "30").fps_cap, Some(30));
+    assert_eq!(group("fps_cap", "\"off\"").fps_cap, None);
     let quiet = group("quiet_hours", "\"23:00-07:30\"").relaunch.quiet_hours;
     assert_eq!(quiet.unwrap().until, Time::from_hms(7, 30, 0).unwrap());
 }

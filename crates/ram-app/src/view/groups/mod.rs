@@ -92,6 +92,7 @@ struct Typed {
     place: String,
     done: String,
     region: String,
+    fps: String,
     rules: crate::draft::Rules,
 }
 
@@ -171,6 +172,15 @@ impl App {
             config.rotation.done_group = (!done.is_empty()).then(|| done.to_owned());
         }
         typed.region.trim().clone_into(&mut config.server_region);
+        match crate::draft::fps_cap(&typed.fps) {
+            Ok(None) => config.fps_cap = None,
+            Ok(Some(cap)) if (5..=240).contains(&cap) => config.fps_cap = Some(cap),
+            Ok(Some(_)) => self.warn(
+                "The frame rate cap must be between 5 and 240.",
+                "The group's frame rate cap was not changed.",
+            ),
+            Err(why) => self.warn(why, "The group's frame rate cap was not changed."),
+        }
         match typed.rules.policy() {
             Ok(policy) => {
                 // The switch is saved at once; only the typed numbers are saved here.
@@ -688,6 +698,7 @@ fn settings(app: &mut App, ui: &mut Ui, group: &str) {
             .map_or_else(String::new, |p: PlaceId| p.to_string()),
         done: config.rotation.done_group.clone().unwrap_or_default(),
         region: config.server_region.clone(),
+        fps: config.fps_cap.map(|c| c.to_string()).unwrap_or_default(),
         rules: crate::draft::Rules::of(&config.relaunch),
     });
     let (mut editing, mut changed) = (false, false);
@@ -802,6 +813,25 @@ fn settings(app: &mut App, ui: &mut Ui, group: &str) {
             "Done group",
             "Finished accounts move here. Empty keeps them in the group.",
             |ui, label| field(ui, label, "For example Done", &mut typed.done),
+        );
+    });
+    section(ui, "Performance", |ui| {
+        setting_row(
+            ui,
+            "Split the processors",
+            "Each open client of the group gets an even share of this PC's processors. An \
+             account with a processor limit of its own keeps that.",
+            |ui, _| {
+                let name = "Split the processors";
+                switch(ui, &mut config.split_processors, name);
+            },
+        );
+        setting_row(
+            ui,
+            "Frame rate cap",
+            "For the clients of this group that have none of their own. Empty uses the \
+             default cap; 5 to 240.",
+            |ui, label| field(ui, label, "From Settings", &mut typed.fps),
         );
     });
     let typing = changed_before || changed;

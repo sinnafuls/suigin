@@ -43,11 +43,13 @@ struct Launcher {
     processes: Arc<MockProcesses>,
     count: Mutex<u32>,
     settled: Mutex<Vec<bool>>,
+    caps: Mutex<Vec<Option<u16>>>,
 }
 
 #[async_trait]
 impl ClientLauncher for Launcher {
-    async fn launch(&self, _: LaunchRequest) -> Result<Option<ProcessKey>, LaunchError> {
+    async fn launch(&self, request: LaunchRequest) -> Result<Option<ProcessKey>, LaunchError> {
+        self.caps.lock().unwrap().push(request.fps_cap);
         let mut count = self.count.lock().unwrap();
         *count += 1;
         let key = ProcessKey {
@@ -434,6 +436,102 @@ async fn cpu_limits_are_spread_set_once_and_lifted() {
             .iter()
             .all(|p| lifted.iter().any(|c| c.0 == *p))
     );
+}
+
+/// Both accounts in a group "Farm" that splits the processors.
+async fn splitting(rig: &mut Rig) {
+    for id in [rig.accounts[0], rig.accounts[1]] {
+        rig.engine
+            .edit_account(id, |a| a.group = "Farm".into())
+            .await
+            .unwrap();
+    }
+    let config = ram_core::groups::GroupConfig {
+        group: "Farm".into(),
+        default_place: Some(PlaceId(1)),
+        split_processors: true,
+        ..Default::default()
+    };
+    rig.engine.save_group_config(config).await.unwrap();
+    rig.engine.launch_group("Farm").unwrap();
+    let mut started = 0;
+    while started < 2 {
+        let next = tokio::time::timeout(Duration::from_secs(5), rig.events.recv());
+        if let Event::Launch {
+            stage: LaunchStage::Started { .. },
+            ..
+        } = next.await.unwrap().unwrap()
+        {
+            started += 1;
+        }
+    }
+    rig.scan().await;
+    rig.scan().await;
+}
+
+#[tokio::test]
+async fn a_group_split_gives_each_client_an_equal_share_of_the_processors() {
+    let mut rig = Rig::new().await;
+    splitting(&mut rig).await;
+    let calls = rig.tuning.cpu_calls.lock().unwrap().clone();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    // Eight logical processors shared by two: four each, none in both.
+    for (_, ids) in &calls {
+        assert_eq!(ids.len(), 4, "{calls:?}");
+    }
+    let all: HashSet<u32> = calls.iter().flat_map(|c| c.1.clone()).collect();
+    assert_eq!(all.len(), 8, "{calls:?}");
+    assert!(all.is_subset(&(100..108).collect()));
+}
+
+#[tokio::test]
+async fn an_accounts_own_limit_wins_over_the_groups_split() {
+    let mut rig = Rig::new().await;
+    rig.engine
+        .edit_account(rig.accounts[0], |a| a.client.cpu_limit = Some(2))
+        .await
+        .unwrap();
+    splitting(&mut rig).await;
+    let mut calls = rig.tuning.cpu_calls.lock().unwrap().clone();
+    calls.sort_by_key(|c| c.1.len());
+    // The first keeps its own two; the second splits the processors alone,
+    // which is all of them, so no limit for it.
+    assert_eq!(calls.iter().map(|c| c.1.len()).collect::<Vec<_>>(), [0, 2]);
+    assert_eq!(calls[0].0, 2, "the second client runs on every processor");
+    assert_eq!(calls[1].0, 1, "the first keeps its own limit");
+}
+
+#[tokio::test]
+async fn a_group_that_does_not_split_leaves_the_processors_alone() {
+    let mut rig = Rig::new().await;
+    for id in [rig.accounts[0], rig.accounts[1]] {
+        rig.engine
+            .edit_account(id, |a| a.group = "Farm".into())
+            .await
+            .unwrap();
+    }
+    let config = ram_core::groups::GroupConfig {
+        group: "Farm".into(),
+        default_place: Some(PlaceId(1)),
+        ..Default::default()
+    };
+    rig.engine.save_group_config(config).await.unwrap();
+    rig.engine.launch_group("Farm").unwrap();
+    let mut started = 0;
+    while started < 2 {
+        let next = tokio::time::timeout(Duration::from_secs(5), rig.events.recv());
+        if matches!(
+            next.await.unwrap().unwrap(),
+            Event::Launch {
+                stage: LaunchStage::Started { .. },
+                ..
+            }
+        ) {
+            started += 1;
+        }
+    }
+    rig.scan().await;
+    assert!(rig.tuning.cpu_calls.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

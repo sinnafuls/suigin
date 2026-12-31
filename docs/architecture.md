@@ -97,6 +97,12 @@ Constructors the engine and front ends rely on. Errors are the `ram-core` types.
 - Titles, CPU sets and sound go through `ClientTuning` (`ram_core::tuning`),
   which the app hands the engine with `Engine::tune_with`. The engine applies
   them after each scan. Title rules judge the title without Suigin's addition.
+- Processor limits: an account's own limit (0 for none) wins, then a group that
+  splits its processors among its open clients, then the default limit. A split
+  gives each client of that group an even share of the logical processors of
+  the group's clients, in process order, and is applied again when one opens or
+  closes. A group's frame-rate cap is used for its clients that have none of
+  their own, before the default cap.
 - A fixed window size is applied once to a client this run started. A saved
   position wins over it; "Arrange windows" on the Running page and its
   hotkey move every window; on a group, only those of clients playing for it

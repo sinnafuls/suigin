@@ -750,6 +750,18 @@ Turn on **A launch fails** and launch an account without a sign-in. Pass: one no
 4. Press Escape, click in the app, click another program, press the three-dot button twice. Pass: each closes the menu.
 5. With Narrator on. Pass: the menu opens inside the app and is read out.
 
+### 111. A group's processors and frame rate
+
+1. Put three accounts in a group, set **Split the processors** on. Launch the group. In Task Manager, Details, set the
+   Processor column and compare the Affinity of the three Roblox clients. Pass: together they use the logical processors
+   without overlapping, as evenly as the count allows (8 threads and 3 clients: 3, 3, 2).
+2. Close one. Pass: the other two take the freed share within a scan or two.
+3. Give one account its own limit in Edit. Pass: it keeps that, and the others share the rest.
+4. Set **Frame rate cap** to 20 and launch. Pass: the clients report about 20 FPS in the Shift+F5 stats, unless the
+   account has its own cap or the default in Settings, Launching is set. An account with no cap and no group takes the
+   default.
+5. Set the cap to 300. Pass: refused with no change.
+
 ### 110. Scripts for each account
 
 UNVERIFIED LIVE. Needs a script host you approved in Settings, Scripts, and test accounts only.

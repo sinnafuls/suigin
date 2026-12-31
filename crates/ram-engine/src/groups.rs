@@ -254,6 +254,11 @@ impl Engine {
             ));
         }
         rotation.source_group = rotation.source_group.take().filter(|n| *n != config.group);
+        if let Some(cap) = config.fps_cap
+            && !(5..=240).contains(&cap)
+        {
+            return Err(refused("The FPS cap must be between 5 and 240."));
+        }
         self.change(|data| {
             // A late save must not bring a renamed or removed group back.
             known(data, &config.group)?;

@@ -24,6 +24,7 @@ mod client_path;
 mod close_kinds;
 mod finished;
 mod fit;
+mod group_performance;
 mod group_rejoin;
 mod helper;
 mod history;
@@ -66,6 +67,8 @@ struct FakeLauncher {
     /// Every cleanup, and whether install IDs were part of it.
     cleans: Mutex<Vec<bool>>,
     clean_fails: AtomicBool,
+    /// The frame-rate cap each launch asked for.
+    caps: Mutex<Vec<Option<u16>>>,
 }
 
 #[async_trait]
@@ -93,6 +96,7 @@ impl ClientLauncher for FakeLauncher {
         let mut launched = self.launched.lock().unwrap();
         launched.push((request.account, request.tracker));
         self.targets.lock().unwrap().push(request.target);
+        self.caps.lock().unwrap().push(request.fps_cap);
         if self.lost.load(Ordering::SeqCst) {
             return Ok(None);
         }
@@ -159,6 +163,7 @@ impl Rig {
             lost: AtomicBool::new(false),
             cleans: Mutex::default(),
             clean_fails: AtomicBool::new(false),
+            caps: Mutex::default(),
         });
         let guard = Arc::new(MockGuard::default());
         let logs = tempfile::tempdir().unwrap();

@@ -945,6 +945,16 @@ impl Group {
                 },
             ),
             flag(
+                "split_processors",
+                "Share this PC's processors evenly among the group's clients",
+                &mut config.split_processors,
+            ),
+            field(
+                "fps_cap",
+                "Frame rate cap for the group's clients without one, 5 to 240",
+                maybe(&mut config.fps_cap, "off", 5..=240),
+            ),
+            flag(
                 "arrange_after_launch",
                 "Tile its windows once it is launched",
                 &mut config.arrange_after_launch,
