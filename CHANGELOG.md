@@ -5,6 +5,8 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 
 ## [Unreleased]
 
+## [1.2.3] - 2026-12-31
+
 ### Added
 
 - On the Groups page, under Performance: **Split the processors** gives each open client of the group an even share of this
